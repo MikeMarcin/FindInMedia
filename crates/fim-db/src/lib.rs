@@ -1,0 +1,3379 @@
+use anyhow::{bail, Context, Result};
+#[cfg(feature = "semantic")]
+use fim_core::SearchScoreBreakdown;
+use fim_core::{
+    CollectionId, CollectionSummary, CueDraft, MediaId, MediaSummary, PersistedCue, SearchResult,
+    SegmentDraft, SegmentId, TextTrackSummary, TimeMs, TrackId, TranscriptDocument,
+};
+use fim_query::{
+    build_match_query, build_terms_query, collapse_overlapping_results, QueryMode, SearchOptions,
+};
+#[cfg(feature = "semantic")]
+use fim_semantic::{
+    cosine_similarity, decode_vector, encode_vector,
+    hybrid::{merge_candidate_rank, reciprocal_rank, CandidateRanks},
+    DefaultRetrievalDocBuilder, DistanceMetric, EmbeddingProvider, FakeEmbeddingProvider,
+    FakeRerankerProvider, FastEmbedEmbeddingProvider, FastEmbedRerankerProvider, RerankCandidate,
+    RerankerProvider, RetrievalDocBuildOptions, RetrievalDocBuilder, RetrievalDocHashContext,
+    SegmentWithContext,
+};
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+#[cfg(feature = "semantic")]
+use sha2::{Digest, Sha256};
+#[cfg(feature = "semantic")]
+use std::collections::HashMap;
+use std::path::Path;
+
+const MIGRATION_V1: &str = include_str!("migrations/v1.sql");
+const MIGRATION_V2: &str = include_str!("migrations/v2.sql");
+
+pub struct Database {
+    conn: Connection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTarget {
+    pub media_id: MediaId,
+    pub segment_id: Option<SegmentId>,
+    pub target: String,
+    pub timestamp: TimeMs,
+    pub is_url: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewMediaItem {
+    pub source_kind: String,
+    pub source_id: Option<String>,
+    pub source_url: Option<String>,
+    pub canonical_url: Option<String>,
+    pub local_path: Option<String>,
+    pub content_hash: Option<String>,
+    pub title: String,
+    pub author: Option<String>,
+    pub duration_ms: Option<TimeMs>,
+    pub thumbnail_url: Option<String>,
+    pub metadata_json: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewTextTrack {
+    pub media_id: MediaId,
+    pub kind: String,
+    pub language: Option<String>,
+    pub format: String,
+    pub source_path: Option<String>,
+    pub is_preferred: bool,
+    pub metadata_json: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewCollection {
+    pub kind: String,
+    pub source_id: Option<String>,
+    pub source_url: Option<String>,
+    pub title: String,
+    pub author: Option<String>,
+    pub metadata_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchEvalCaseCreate {
+    pub query: String,
+    pub kind: String,
+    pub expected_media_id: Option<MediaId>,
+    pub expected_segment_id: Option<SegmentId>,
+    pub expected_start_ms: Option<TimeMs>,
+    pub tolerance_ms: i64,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SearchEvalCaseSummary {
+    pub id: i64,
+    pub query: String,
+    pub kind: String,
+    pub expected_media_id: Option<MediaId>,
+    pub expected_segment_id: Option<SegmentId>,
+    pub expected_start_ms: Option<TimeMs>,
+    pub tolerance_ms: i64,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SearchEvalMetrics {
+    pub case_count: usize,
+    pub recall_at_5: f32,
+    pub recall_at_10: f32,
+    pub mrr_at_10: f32,
+    pub precision_at_5: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SearchEvalRunSummary {
+    pub run_id: i64,
+    pub search_mode: String,
+    pub profile_key: Option<String>,
+    pub metrics: SearchEvalMetrics,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticClearSummary {
+    pub profile_id: i64,
+    pub profile_key: String,
+    pub retrieval_docs_deleted: usize,
+    pub embeddings_deleted: usize,
+    pub vector_rows_deleted: usize,
+    pub index_states_deleted: usize,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticProfileSummary {
+    pub id: i64,
+    pub profile_key: String,
+    pub embedding_model_key: String,
+    pub embedding_provider: String,
+    pub dims: i64,
+    pub distance_metric: String,
+    pub reranker_model_key: Option<String>,
+    pub reranker_provider: Option<String>,
+    pub vector_backend: String,
+    pub retrieval_doc_version: String,
+    pub is_default: bool,
+    pub retrieval_doc_count: i64,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticProfileCreateOptions {
+    pub profile_key: String,
+    pub embedding_model_key: String,
+    pub embedding_provider: String,
+    pub dims: i64,
+    pub distance_metric: String,
+    pub reranker_model_key: Option<String>,
+    pub vector_backend: String,
+    pub retrieval_doc_version: String,
+    pub document_instruction: Option<String>,
+    pub query_instruction: Option<String>,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticModelSummary {
+    pub id: i64,
+    pub model_key: String,
+    pub provider: String,
+    pub dims: i64,
+    pub distance_metric: String,
+    pub model_path: Option<String>,
+    pub model_sha256: Option<String>,
+    pub license: Option<String>,
+    pub quantization: Option<String>,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticModelImportOptions {
+    pub model_key: String,
+    pub provider: String,
+    pub dims: i64,
+    pub distance_metric: String,
+    pub model_path: String,
+    pub model_sha256: Option<String>,
+    pub license: Option<String>,
+    pub quantization: Option<String>,
+    pub document_instruction: Option<String>,
+    pub query_instruction: Option<String>,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticRerankerModelSummary {
+    pub id: i64,
+    pub model_key: String,
+    pub provider: String,
+    pub model_path: Option<String>,
+    pub model_sha256: Option<String>,
+    pub license: Option<String>,
+    pub quantization: Option<String>,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticRerankerModelImportOptions {
+    pub model_key: String,
+    pub provider: String,
+    pub model_path: String,
+    pub model_sha256: Option<String>,
+    pub license: Option<String>,
+    pub quantization: Option<String>,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticIndexBuildSummary {
+    pub profile_id: i64,
+    pub profile_key: String,
+    pub segments_seen: usize,
+    pub docs_written: usize,
+    pub docs_skipped: usize,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticEmbeddingIndexSummary {
+    pub profile_id: i64,
+    pub profile_key: String,
+    pub docs_seen: usize,
+    pub embeddings_written: usize,
+    pub embeddings_skipped: usize,
+    pub embeddings_failed: usize,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticVectorRebuildSummary {
+    pub profile_id: i64,
+    pub profile_key: String,
+    pub embeddings_seen: usize,
+    pub vector_rows_indexed: usize,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticGeneratedFieldsUpdate {
+    pub segment_id: SegmentId,
+    pub generated_keywords: Option<String>,
+    pub generated_summary: Option<String>,
+    pub generator_model_key: String,
+    pub generator_prompt_version: String,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticGeneratedFieldsSummary {
+    pub profile_id: i64,
+    pub profile_key: String,
+    pub docs_seen: usize,
+    pub docs_updated: usize,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone)]
+struct SemanticProfileForBuild {
+    id: i64,
+    profile_key: String,
+    embedding_model_key: String,
+    embedding_provider: String,
+    embedding_model_path: Option<String>,
+    dims: i64,
+    distance_metric: String,
+    reranker_model_key: Option<String>,
+    reranker_provider: Option<String>,
+    reranker_model_path: Option<String>,
+    vector_backend: String,
+    document_instruction: Option<String>,
+    retrieval_doc_version: String,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone)]
+struct RetrievalDocForEmbedding {
+    segment_id: SegmentId,
+    retrieval_text: String,
+    retrieval_text_sha256: String,
+    embedding_status: Option<String>,
+    existing_embedding_count: i64,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone)]
+struct SemanticVectorCandidate {
+    segment_id: SegmentId,
+    media_id: MediaId,
+    track_id: TrackId,
+    title: String,
+    author: Option<String>,
+    start_ms: TimeMs,
+    end_ms: TimeMs,
+    segment_text: String,
+    source_kind: String,
+    source_id: Option<String>,
+    source_url: Option<String>,
+    collection_titles: Vec<String>,
+    vector: Vec<u8>,
+    similarity: f32,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone)]
+struct HybridSearchCandidate {
+    result: SearchResult,
+    ranks: CandidateRanks,
+    vector_similarity: Option<f32>,
+    fusion_score: f32,
+}
+
+impl Database {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating database directory {}", parent.display()))?;
+        }
+
+        let conn = Connection::open(path)
+            .with_context(|| format!("opening SQLite database {}", path.display()))?;
+        configure_connection(&conn)?;
+        let database = Self { conn };
+        database.migrate()?;
+        Ok(database)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory().context("opening in-memory SQLite database")?;
+        configure_connection(&conn)?;
+        let database = Self { conn };
+        database.migrate()?;
+        Ok(database)
+    }
+
+    pub fn migrate(&self) -> Result<()> {
+        let version = self.current_user_version()?;
+        if version < 1 {
+            self.conn
+                .execute_batch(MIGRATION_V1)
+                .context("applying database migration v1")?;
+        }
+        if version < 2 {
+            self.conn
+                .execute_batch(MIGRATION_V2)
+                .context("applying database migration v2")?;
+        }
+        Ok(())
+    }
+
+    fn current_user_version(&self) -> Result<i64> {
+        self.conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .context("reading database user_version")
+    }
+
+    pub fn upsert_media(&self, input: &NewMediaItem) -> Result<MediaId> {
+        if let Some(source_id) = &input.source_id {
+            if let Some(id) = self.find_media_by_source(&input.source_kind, source_id)? {
+                self.conn.execute(
+                    "UPDATE media_item
+                     SET source_url = ?2,
+                         canonical_url = ?3,
+                         local_path = ?4,
+                         content_hash = ?5,
+                         title = ?6,
+                         author = ?7,
+                         duration_ms = ?8,
+                         thumbnail_url = ?9,
+                         metadata_json = ?10,
+                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?1",
+                    params![
+                        id.0,
+                        input.source_url,
+                        input.canonical_url,
+                        input.local_path,
+                        input.content_hash,
+                        input.title,
+                        input.author,
+                        input.duration_ms.map(|value| value.0),
+                        input.thumbnail_url,
+                        input.metadata_json,
+                    ],
+                )?;
+                return Ok(id);
+            }
+        }
+
+        self.conn.execute(
+            "INSERT INTO media_item
+             (source_kind, source_id, source_url, canonical_url, local_path, content_hash,
+              title, author, duration_ms, thumbnail_url, metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                input.source_kind,
+                input.source_id,
+                input.source_url,
+                input.canonical_url,
+                input.local_path,
+                input.content_hash,
+                input.title,
+                input.author,
+                input.duration_ms.map(|value| value.0),
+                input.thumbnail_url,
+                input.metadata_json,
+            ],
+        )?;
+
+        Ok(MediaId(self.conn.last_insert_rowid()))
+    }
+
+    pub fn find_media_by_source(
+        &self,
+        source_kind: &str,
+        source_id: &str,
+    ) -> Result<Option<MediaId>> {
+        self.conn
+            .query_row(
+                "SELECT id FROM media_item WHERE source_kind = ?1 AND source_id = ?2",
+                params![source_kind, source_id],
+                |row| row.get::<_, i64>(0).map(MediaId),
+            )
+            .optional()
+            .context("looking up media by source")
+    }
+
+    pub fn upsert_collection(&self, input: &NewCollection) -> Result<CollectionId> {
+        if let Some(source_id) = &input.source_id {
+            if let Some(id) = self.find_collection_by_source(&input.kind, source_id)? {
+                self.conn.execute(
+                    "UPDATE collection
+                     SET source_url = ?2,
+                         title = ?3,
+                         author = ?4,
+                         metadata_json = ?5,
+                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?1",
+                    params![
+                        id.0,
+                        input.source_url,
+                        input.title,
+                        input.author,
+                        input.metadata_json,
+                    ],
+                )?;
+                return Ok(id);
+            }
+        }
+
+        self.conn.execute(
+            "INSERT INTO collection (kind, source_id, source_url, title, author, metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                input.kind,
+                input.source_id,
+                input.source_url,
+                input.title,
+                input.author,
+                input.metadata_json,
+            ],
+        )?;
+
+        Ok(CollectionId(self.conn.last_insert_rowid()))
+    }
+
+    pub fn find_collection_by_source(
+        &self,
+        kind: &str,
+        source_id: &str,
+    ) -> Result<Option<CollectionId>> {
+        self.conn
+            .query_row(
+                "SELECT id FROM collection WHERE kind = ?1 AND source_id = ?2",
+                params![kind, source_id],
+                |row| row.get::<_, i64>(0).map(CollectionId),
+            )
+            .optional()
+            .context("looking up collection by source")
+    }
+
+    pub fn link_collection_item(
+        &self,
+        collection_id: CollectionId,
+        media_id: MediaId,
+        position: Option<i64>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO collection_item (collection_id, media_id, position)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(collection_id, media_id)
+             DO UPDATE SET position = excluded.position",
+            params![collection_id.0, media_id.0, position],
+        )?;
+        Ok(())
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn create_semantic_profile(&self, options: &SemanticProfileCreateOptions) -> Result<i64> {
+        validate_distance_metric(&options.distance_metric)?;
+        if options.dims <= 0 {
+            bail!("embedding model dimensions must be positive");
+        }
+        if let Some(reranker_model_key) = &options.reranker_model_key {
+            let reranker_count: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM reranker_model WHERE model_key = ?1",
+                params![reranker_model_key],
+                |row| row.get(0),
+            )?;
+            if reranker_count == 0 {
+                bail!("reranker model {reranker_model_key:?} has not been imported");
+            }
+        }
+
+        let existing_profile_count: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM semantic_profile", [], |row| {
+                    row.get(0)
+                })?;
+        self.conn.execute(
+            "INSERT INTO embedding_model
+             (model_key, provider, dims, distance_metric, document_instruction, query_instruction)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(model_key) DO UPDATE SET
+               provider = excluded.provider,
+               dims = excluded.dims,
+               distance_metric = excluded.distance_metric,
+               document_instruction = excluded.document_instruction,
+               query_instruction = excluded.query_instruction",
+            params![
+                options.embedding_model_key,
+                options.embedding_provider,
+                options.dims,
+                options.distance_metric,
+                options.document_instruction,
+                options.query_instruction,
+            ],
+        )?;
+        let embedding_model_id: i64 = self.conn.query_row(
+            "SELECT id FROM embedding_model WHERE model_key = ?1",
+            params![options.embedding_model_key],
+            |row| row.get(0),
+        )?;
+
+        let is_default = existing_profile_count == 0;
+        if is_default {
+            self.conn
+                .execute("UPDATE semantic_profile SET is_default = 0", [])?;
+        }
+
+        self.conn.execute(
+            "INSERT INTO semantic_profile
+             (profile_key, embedding_model_id, reranker_model_key, vector_backend,
+              retrieval_doc_version, is_default)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(profile_key) DO UPDATE SET
+               embedding_model_id = excluded.embedding_model_id,
+               reranker_model_key = excluded.reranker_model_key,
+               vector_backend = excluded.vector_backend,
+               retrieval_doc_version = excluded.retrieval_doc_version,
+               is_default = CASE
+                 WHEN semantic_profile.is_default = 1 THEN 1
+                 ELSE excluded.is_default
+               END",
+            params![
+                options.profile_key,
+                embedding_model_id,
+                options.reranker_model_key,
+                options.vector_backend,
+                options.retrieval_doc_version,
+                if is_default { 1 } else { 0 },
+            ],
+        )?;
+
+        self.conn
+            .query_row(
+                "SELECT id FROM semantic_profile WHERE profile_key = ?1",
+                params![options.profile_key],
+                |row| row.get(0),
+            )
+            .context("loading created semantic profile id")
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn import_semantic_embedding_model(
+        &self,
+        options: &SemanticModelImportOptions,
+    ) -> Result<i64> {
+        validate_distance_metric(&options.distance_metric)?;
+        if options.dims <= 0 {
+            bail!("embedding model dimensions must be positive");
+        }
+
+        self.conn.execute(
+            "INSERT INTO embedding_model
+             (model_key, provider, dims, distance_metric, document_instruction,
+              query_instruction, quantization, model_path, model_sha256, license)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(model_key) DO UPDATE SET
+               provider = excluded.provider,
+               dims = excluded.dims,
+               distance_metric = excluded.distance_metric,
+               document_instruction = excluded.document_instruction,
+               query_instruction = excluded.query_instruction,
+               quantization = excluded.quantization,
+               model_path = excluded.model_path,
+               model_sha256 = excluded.model_sha256,
+               license = excluded.license",
+            params![
+                options.model_key,
+                options.provider,
+                options.dims,
+                options.distance_metric,
+                options.document_instruction,
+                options.query_instruction,
+                options.quantization,
+                options.model_path,
+                options.model_sha256,
+                options.license,
+            ],
+        )?;
+
+        self.conn
+            .query_row(
+                "SELECT id FROM embedding_model WHERE model_key = ?1",
+                params![options.model_key],
+                |row| row.get(0),
+            )
+            .context("loading imported embedding model id")
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn list_semantic_embedding_models(&self) -> Result<Vec<SemanticModelSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, model_key, provider, dims, distance_metric, model_path,
+                    model_sha256, license, quantization
+             FROM embedding_model
+             ORDER BY model_key",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(SemanticModelSummary {
+                id: row.get(0)?,
+                model_key: row.get(1)?,
+                provider: row.get(2)?,
+                dims: row.get(3)?,
+                distance_metric: row.get(4)?,
+                model_path: row.get(5)?,
+                model_sha256: row.get(6)?,
+                license: row.get(7)?,
+                quantization: row.get(8)?,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("listing semantic embedding models")
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn import_semantic_reranker_model(
+        &self,
+        options: &SemanticRerankerModelImportOptions,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO reranker_model
+             (model_key, provider, model_path, model_sha256, license, quantization)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(model_key) DO UPDATE SET
+               provider = excluded.provider,
+               model_path = excluded.model_path,
+               model_sha256 = excluded.model_sha256,
+               license = excluded.license,
+               quantization = excluded.quantization",
+            params![
+                options.model_key,
+                options.provider,
+                options.model_path,
+                options.model_sha256,
+                options.license,
+                options.quantization,
+            ],
+        )?;
+
+        self.conn
+            .query_row(
+                "SELECT id FROM reranker_model WHERE model_key = ?1",
+                params![options.model_key],
+                |row| row.get(0),
+            )
+            .context("loading imported reranker model id")
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn list_semantic_reranker_models(&self) -> Result<Vec<SemanticRerankerModelSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, model_key, provider, model_path, model_sha256, license, quantization
+             FROM reranker_model
+             ORDER BY model_key",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(SemanticRerankerModelSummary {
+                id: row.get(0)?,
+                model_key: row.get(1)?,
+                provider: row.get(2)?,
+                model_path: row.get(3)?,
+                model_sha256: row.get(4)?,
+                license: row.get(5)?,
+                quantization: row.get(6)?,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("listing semantic reranker models")
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn list_semantic_profiles(&self) -> Result<Vec<SemanticProfileSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               semantic_profile.id,
+               semantic_profile.profile_key,
+               embedding_model.model_key,
+               embedding_model.provider,
+               embedding_model.dims,
+               embedding_model.distance_metric,
+               semantic_profile.reranker_model_key,
+               reranker_model.provider,
+               semantic_profile.vector_backend,
+               semantic_profile.retrieval_doc_version,
+               semantic_profile.is_default,
+               (
+                 SELECT COUNT(*)
+                 FROM segment_retrieval_doc
+                 WHERE segment_retrieval_doc.profile_id = semantic_profile.id
+               ) AS retrieval_doc_count
+             FROM semantic_profile
+             JOIN embedding_model ON embedding_model.id = semantic_profile.embedding_model_id
+             LEFT JOIN reranker_model
+               ON reranker_model.model_key = semantic_profile.reranker_model_key
+             ORDER BY semantic_profile.is_default DESC, semantic_profile.profile_key",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(SemanticProfileSummary {
+                id: row.get(0)?,
+                profile_key: row.get(1)?,
+                embedding_model_key: row.get(2)?,
+                embedding_provider: row.get(3)?,
+                dims: row.get(4)?,
+                distance_metric: row.get(5)?,
+                reranker_model_key: row.get(6)?,
+                reranker_provider: row.get(7)?,
+                vector_backend: row.get(8)?,
+                retrieval_doc_version: row.get(9)?,
+                is_default: row.get::<_, i64>(10)? == 1,
+                retrieval_doc_count: row.get(11)?,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("listing semantic profiles")
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn build_retrieval_docs(
+        &mut self,
+        profile_key: &str,
+        media_id: Option<MediaId>,
+    ) -> Result<SemanticIndexBuildSummary> {
+        let profile = self.semantic_profile_for_build(profile_key)?;
+        let segments = self.load_segments_for_retrieval_docs(media_id)?;
+        let options = RetrievalDocBuildOptions {
+            retrieval_doc_version: profile.retrieval_doc_version.clone(),
+            ..RetrievalDocBuildOptions::default()
+        };
+        let hash_context = RetrievalDocHashContext {
+            profile_key: &profile.profile_key,
+            embedding_model_key: &profile.embedding_model_key,
+            document_instruction: profile.document_instruction.as_deref(),
+        };
+        let builder = DefaultRetrievalDocBuilder;
+        let transaction = self.conn.transaction()?;
+        let mut docs_written = 0usize;
+        let mut docs_skipped = 0usize;
+
+        for segment in &segments {
+            let draft = builder.build_for_segment(segment, &options, &hash_context)?;
+            let existing_hash = transaction
+                .query_row(
+                    "SELECT retrieval_text_sha256
+                     FROM segment_retrieval_doc
+                     WHERE segment_id = ?1 AND profile_id = ?2",
+                    params![draft.segment_id.0, profile.id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+
+            if existing_hash.as_deref() == Some(draft.retrieval_text_sha256.as_str()) {
+                docs_skipped += 1;
+            } else {
+                transaction.execute(
+                    "INSERT INTO segment_retrieval_doc
+                     (segment_id, profile_id, retrieval_text, retrieval_text_sha256)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(segment_id, profile_id) DO UPDATE SET
+                       retrieval_text = excluded.retrieval_text,
+                       retrieval_text_sha256 = excluded.retrieval_text_sha256,
+                       generated_keywords = NULL,
+                       generated_summary = NULL,
+                       generator_model_key = NULL,
+                       generator_prompt_version = NULL",
+                    params![
+                        draft.segment_id.0,
+                        profile.id,
+                        draft.retrieval_text,
+                        draft.retrieval_text_sha256,
+                    ],
+                )?;
+                docs_written += 1;
+            }
+
+            transaction.execute(
+                "INSERT INTO semantic_index_state
+                 (profile_id, segment_id, retrieval_text_sha256, embedding_status, vector_status)
+                 VALUES (?1, ?2, ?3, 'pending', 'pending')
+                 ON CONFLICT(profile_id, segment_id) DO UPDATE SET
+                   retrieval_text_sha256 = excluded.retrieval_text_sha256,
+                   embedding_status = CASE
+                     WHEN semantic_index_state.retrieval_text_sha256 = excluded.retrieval_text_sha256
+                     THEN semantic_index_state.embedding_status
+                     ELSE 'pending'
+                   END,
+                   vector_status = CASE
+                     WHEN semantic_index_state.retrieval_text_sha256 = excluded.retrieval_text_sha256
+                     THEN semantic_index_state.vector_status
+                     ELSE 'pending'
+                   END,
+                   error_message = NULL,
+                   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                params![profile.id, segment.segment_id.0, draft.retrieval_text_sha256],
+            )?;
+        }
+
+        transaction.commit()?;
+        Ok(SemanticIndexBuildSummary {
+            profile_id: profile.id,
+            profile_key: profile.profile_key,
+            segments_seen: segments.len(),
+            docs_written,
+            docs_skipped,
+        })
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn update_semantic_generated_fields(
+        &mut self,
+        profile_key: &str,
+        updates: &[SemanticGeneratedFieldsUpdate],
+    ) -> Result<SemanticGeneratedFieldsSummary> {
+        let profile = self.semantic_profile_for_build(profile_key)?;
+        let transaction = self.conn.transaction()?;
+        let mut docs_updated = 0usize;
+
+        for update in updates {
+            let changed = transaction.execute(
+                "UPDATE segment_retrieval_doc
+                 SET generated_keywords = ?3,
+                     generated_summary = ?4,
+                     generator_model_key = ?5,
+                     generator_prompt_version = ?6,
+                     metadata_json = '{\"generated_fields_are_derived_non_evidence\":true}'
+                 WHERE profile_id = ?1
+                   AND segment_id = ?2",
+                params![
+                    profile.id,
+                    update.segment_id.0,
+                    update.generated_keywords,
+                    update.generated_summary,
+                    update.generator_model_key,
+                    update.generator_prompt_version,
+                ],
+            )?;
+            docs_updated += changed;
+        }
+
+        transaction.commit()?;
+        Ok(SemanticGeneratedFieldsSummary {
+            profile_id: profile.id,
+            profile_key: profile.profile_key,
+            docs_seen: updates.len(),
+            docs_updated,
+        })
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn write_semantic_embeddings(
+        &mut self,
+        profile_key: &str,
+        media_id: Option<MediaId>,
+        provider: &mut dyn EmbeddingProvider,
+    ) -> Result<SemanticEmbeddingIndexSummary> {
+        let profile = self.semantic_profile_for_build(profile_key)?;
+        validate_embedding_provider(&profile, provider)?;
+        let docs = self.load_retrieval_docs_for_embedding(profile.id, media_id)?;
+        let transaction = self.conn.transaction()?;
+        let mut embeddings_written = 0usize;
+        let mut embeddings_skipped = 0usize;
+        let mut embeddings_failed = 0usize;
+
+        for doc in &docs {
+            if doc.embedding_status.as_deref() == Some("indexed")
+                && doc.existing_embedding_count > 0
+            {
+                embeddings_skipped += 1;
+                continue;
+            }
+
+            match provider.embed_documents(std::slice::from_ref(&doc.retrieval_text)) {
+                Ok(mut vectors) => {
+                    let vector = vectors
+                        .pop()
+                        .context("embedding provider returned no document vector")?;
+                    if vector.len() != profile.dims as usize {
+                        embeddings_failed += 1;
+                        mark_embedding_failed(
+                            &transaction,
+                            profile.id,
+                            doc.segment_id,
+                            &doc.retrieval_text_sha256,
+                            "embedding provider returned wrong dimensions",
+                        )?;
+                        continue;
+                    }
+
+                    let vector_blob = encode_vector(&vector);
+                    let vector_sha256 = sha256_hex(&vector_blob);
+                    transaction.execute(
+                        "INSERT INTO segment_embedding
+                         (segment_id, profile_id, dims, vector, vector_sha256)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT(segment_id, profile_id) DO UPDATE SET
+                           dims = excluded.dims,
+                           vector = excluded.vector,
+                           vector_sha256 = excluded.vector_sha256,
+                           created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                        params![
+                            doc.segment_id.0,
+                            profile.id,
+                            profile.dims,
+                            vector_blob,
+                            vector_sha256,
+                        ],
+                    )?;
+                    transaction.execute(
+                        "INSERT INTO semantic_index_state
+                         (profile_id, segment_id, retrieval_text_sha256, embedding_status, vector_status)
+                         VALUES (?1, ?2, ?3, 'indexed', 'pending')
+                         ON CONFLICT(profile_id, segment_id) DO UPDATE SET
+                           retrieval_text_sha256 = excluded.retrieval_text_sha256,
+                           embedding_status = 'indexed',
+                           vector_status = CASE
+                             WHEN semantic_index_state.vector_status = 'indexed'
+                             THEN 'stale'
+                             ELSE semantic_index_state.vector_status
+                           END,
+                           error_message = NULL,
+                           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                        params![profile.id, doc.segment_id.0, doc.retrieval_text_sha256],
+                    )?;
+                    embeddings_written += 1;
+                }
+                Err(error) => {
+                    embeddings_failed += 1;
+                    mark_embedding_failed(
+                        &transaction,
+                        profile.id,
+                        doc.segment_id,
+                        &doc.retrieval_text_sha256,
+                        &error.to_string(),
+                    )?;
+                }
+            }
+        }
+
+        transaction.commit()?;
+        Ok(SemanticEmbeddingIndexSummary {
+            profile_id: profile.id,
+            profile_key: profile.profile_key,
+            docs_seen: docs.len(),
+            embeddings_written,
+            embeddings_skipped,
+            embeddings_failed,
+        })
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn rebuild_semantic_vector_index(
+        &self,
+        profile_key: &str,
+    ) -> Result<SemanticVectorRebuildSummary> {
+        let profile = self.semantic_profile_for_build(profile_key)?;
+        if !matches!(
+            profile.vector_backend.as_str(),
+            "sqlite-blob" | "sqlite-vec"
+        ) {
+            bail!(
+                "vector backend {} is not available in the local S3 implementation",
+                profile.vector_backend
+            );
+        }
+        let embeddings_seen: i64 = self.conn.query_row(
+            "SELECT COUNT(*)
+             FROM segment_embedding
+             WHERE profile_id = ?1",
+            params![profile.id],
+            |row| row.get(0),
+        )?;
+        self.conn.execute(
+            "DELETE FROM semantic_vector_index
+             WHERE profile_id = ?1",
+            params![profile.id],
+        )?;
+        let vector_rows_indexed = self.conn.execute(
+            "INSERT INTO semantic_vector_index
+             (profile_id, segment_id, dims, vector, retrieval_text_sha256)
+             SELECT
+               segment_embedding.profile_id,
+               segment_embedding.segment_id,
+               segment_embedding.dims,
+               segment_embedding.vector,
+               semantic_index_state.retrieval_text_sha256
+             FROM segment_embedding
+             JOIN semantic_index_state
+               ON semantic_index_state.profile_id = segment_embedding.profile_id
+              AND semantic_index_state.segment_id = segment_embedding.segment_id
+             WHERE segment_embedding.profile_id = ?1
+               AND semantic_index_state.embedding_status = 'indexed'",
+            params![profile.id],
+        )?;
+        self.conn.execute(
+            "UPDATE semantic_index_state
+             SET vector_status = 'indexed',
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE profile_id = ?1
+               AND embedding_status = 'indexed'
+               AND EXISTS (
+                 SELECT 1
+                 FROM semantic_vector_index
+                 WHERE semantic_vector_index.profile_id = semantic_index_state.profile_id
+                   AND semantic_vector_index.segment_id = semantic_index_state.segment_id
+               )",
+            params![profile.id],
+        )?;
+
+        Ok(SemanticVectorRebuildSummary {
+            profile_id: profile.id,
+            profile_key: profile.profile_key,
+            embeddings_seen: embeddings_seen as usize,
+            vector_rows_indexed,
+        })
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn clear_semantic_derived_data(&self, profile_key: &str) -> Result<SemanticClearSummary> {
+        let profile = self.semantic_profile_for_build(profile_key)?;
+        let vector_rows_deleted = self.conn.execute(
+            "DELETE FROM semantic_vector_index WHERE profile_id = ?1",
+            params![profile.id],
+        )?;
+        let embeddings_deleted = self.conn.execute(
+            "DELETE FROM segment_embedding WHERE profile_id = ?1",
+            params![profile.id],
+        )?;
+        let retrieval_docs_deleted = self.conn.execute(
+            "DELETE FROM segment_retrieval_doc WHERE profile_id = ?1",
+            params![profile.id],
+        )?;
+        let index_states_deleted = self.conn.execute(
+            "DELETE FROM semantic_index_state WHERE profile_id = ?1",
+            params![profile.id],
+        )?;
+
+        Ok(SemanticClearSummary {
+            profile_id: profile.id,
+            profile_key: profile.profile_key,
+            retrieval_docs_deleted,
+            embeddings_deleted,
+            vector_rows_deleted,
+            index_states_deleted,
+        })
+    }
+
+    pub fn clear_media_tracks(&self, media_id: MediaId) -> Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM text_track WHERE media_id = ?1",
+                params![media_id.0],
+            )
+            .context("clearing existing tracks for media")?;
+        Ok(())
+    }
+
+    pub fn clear_media_tracks_by_kind(&self, media_id: MediaId, kind: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM text_track WHERE media_id = ?1 AND kind = ?2",
+                params![media_id.0, kind],
+            )
+            .with_context(|| format!("clearing {kind} tracks for media {}", media_id.0))?;
+        Ok(())
+    }
+
+    pub fn insert_track_with_cues(
+        &mut self,
+        input: &NewTextTrack,
+        cues: &[CueDraft],
+    ) -> Result<(TrackId, Vec<PersistedCue>)> {
+        let transaction = self.conn.transaction()?;
+        transaction.execute(
+            "INSERT INTO text_track
+             (media_id, kind, language, format, source_path, is_preferred, metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                input.media_id.0,
+                input.kind,
+                input.language,
+                input.format,
+                input.source_path,
+                if input.is_preferred { 1 } else { 0 },
+                input.metadata_json,
+            ],
+        )?;
+        let track_id = TrackId(transaction.last_insert_rowid());
+        let mut persisted = Vec::with_capacity(cues.len());
+
+        for (position, cue) in cues.iter().enumerate() {
+            transaction.execute(
+                "INSERT INTO cue (track_id, position, start_ms, end_ms, text, raw_text)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    track_id.0,
+                    position as i64,
+                    cue.start_ms.0,
+                    cue.end_ms.0,
+                    cue.text,
+                    cue.raw_text,
+                ],
+            )?;
+            persisted.push(PersistedCue {
+                id: fim_core::CueId(transaction.last_insert_rowid()),
+                track_id,
+                position: position as i64,
+                start_ms: cue.start_ms,
+                end_ms: cue.end_ms,
+                text: cue.text.clone(),
+                raw_text: cue.raw_text.clone(),
+            });
+        }
+
+        transaction.commit()?;
+        Ok((track_id, persisted))
+    }
+
+    pub fn replace_segments(
+        &mut self,
+        media_id: MediaId,
+        track_id: TrackId,
+        segments: &[SegmentDraft],
+    ) -> Result<()> {
+        let transaction = self.conn.transaction()?;
+        transaction.execute(
+            "DELETE FROM segment WHERE track_id = ?1",
+            params![track_id.0],
+        )?;
+
+        for segment in segments {
+            transaction.execute(
+                "INSERT INTO segment
+                 (media_id, track_id, position, start_ms, end_ms, text, normalized_text,
+                  cue_start_id, cue_end_id, segmenter_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    media_id.0,
+                    track_id.0,
+                    segment.position,
+                    segment.start_ms.0,
+                    segment.end_ms.0,
+                    segment.text,
+                    segment.normalized_text,
+                    segment.cue_start_id.0,
+                    segment.cue_end_id.0,
+                    segment.segmenter_version,
+                ],
+            )?;
+        }
+
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn insert_artifact(
+        &self,
+        media_id: Option<MediaId>,
+        kind: &str,
+        path: &str,
+        sha256: Option<&str>,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO artifact (media_id, kind, path, sha256)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![media_id.map(|id| id.0), kind, path, sha256],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn search(&self, options: &SearchOptions) -> Result<Vec<SearchResult>> {
+        let limit = options.normalized_limit();
+        match options.mode {
+            QueryMode::Semantic => self.semantic_search(options, limit),
+            QueryMode::Hybrid => self.hybrid_search(options, limit),
+            QueryMode::Auto => self.auto_search(options, limit),
+            QueryMode::Lexical => self.lexical_search(options, limit),
+            mode => {
+                let query = build_match_query(&options.query, mode)?;
+                let results = self.search_once(&query, options, limit * 4)?;
+                Ok(collapse_overlapping_results(results, 7_000, limit))
+            }
+        }
+    }
+
+    pub fn create_search_eval_case(&self, input: &SearchEvalCaseCreate) -> Result<i64> {
+        validate_eval_kind(&input.kind)?;
+        if input.query.trim().is_empty() {
+            bail!("eval query cannot be empty");
+        }
+        if input.tolerance_ms < 0 {
+            bail!("eval tolerance must be non-negative");
+        }
+
+        self.conn.execute(
+            "INSERT INTO search_eval_case
+             (query, kind, expected_media_id, expected_segment_id, expected_start_ms,
+              tolerance_ms, notes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                input.query,
+                input.kind,
+                input.expected_media_id.map(|id| id.0),
+                input.expected_segment_id.map(|id| id.0),
+                input.expected_start_ms.map(|time| time.0),
+                input.tolerance_ms,
+                input.notes,
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn list_search_eval_cases(&self) -> Result<Vec<SearchEvalCaseSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, query, kind, expected_media_id, expected_segment_id,
+                    expected_start_ms, tolerance_ms, notes
+             FROM search_eval_case
+             ORDER BY id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(SearchEvalCaseSummary {
+                id: row.get(0)?,
+                query: row.get(1)?,
+                kind: row.get(2)?,
+                expected_media_id: row.get::<_, Option<i64>>(3)?.map(MediaId),
+                expected_segment_id: row.get::<_, Option<i64>>(4)?.map(SegmentId),
+                expected_start_ms: row.get::<_, Option<i64>>(5)?.map(TimeMs),
+                tolerance_ms: row.get(6)?,
+                notes: row.get(7)?,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("listing search eval cases")
+    }
+
+    pub fn run_search_eval(
+        &self,
+        mode: QueryMode,
+        profile_key: Option<String>,
+        limit: usize,
+    ) -> Result<SearchEvalRunSummary> {
+        let cases = self.list_search_eval_cases()?;
+        let profile_id = match profile_key.as_deref() {
+            Some(profile_key) => self
+                .conn
+                .query_row(
+                    "SELECT id FROM semantic_profile WHERE profile_key = ?1",
+                    params![profile_key],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        let search_limit = limit.clamp(10, 100);
+        let mut outcomes = Vec::with_capacity(cases.len());
+        let mut hits_at_5 = 0usize;
+        let mut hits_at_10 = 0usize;
+        let mut reciprocal_rank_sum = 0.0f32;
+
+        for case in &cases {
+            let results = self.search(&SearchOptions {
+                query: case.query.clone(),
+                mode,
+                semantic_profile: profile_key.clone(),
+                explain: true,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: search_limit,
+            })?;
+            let matched = results
+                .iter()
+                .enumerate()
+                .find(|(_, result)| eval_result_matches(case, result))
+                .map(|(index, result)| {
+                    (
+                        index + 1,
+                        result.segment_id,
+                        result.media_id,
+                        serde_json::to_string(&result.scores).unwrap_or_else(|_| "{}".to_string()),
+                    )
+                });
+            if let Some((rank, _, _, _)) = matched {
+                if rank <= 5 {
+                    hits_at_5 += 1;
+                }
+                if rank <= 10 {
+                    hits_at_10 += 1;
+                    reciprocal_rank_sum += 1.0 / rank as f32;
+                }
+            }
+            outcomes.push((case.id, matched));
+        }
+
+        let case_count = cases.len();
+        let denominator = case_count.max(1) as f32;
+        let metrics = SearchEvalMetrics {
+            case_count,
+            recall_at_5: hits_at_5 as f32 / denominator,
+            recall_at_10: hits_at_10 as f32 / denominator,
+            mrr_at_10: reciprocal_rank_sum / denominator,
+            precision_at_5: hits_at_5 as f32 / (case_count.max(1) * 5) as f32,
+        };
+        let metrics_json = serde_json::to_string(&metrics)?;
+        let search_mode = query_mode_key(mode).to_string();
+        self.conn.execute(
+            "INSERT INTO search_eval_run (profile_id, search_mode, metrics_json)
+             VALUES (?1, ?2, ?3)",
+            params![profile_id, search_mode, metrics_json],
+        )?;
+        let run_id = self.conn.last_insert_rowid();
+
+        for (case_id, matched) in outcomes {
+            let (rank, matched_segment_id, matched_media_id, score_json, passed) =
+                if let Some((rank, segment_id, media_id, score_json)) = matched {
+                    (
+                        Some(rank as i64),
+                        Some(segment_id.0),
+                        Some(media_id.0),
+                        score_json,
+                        rank <= 10,
+                    )
+                } else {
+                    (None, None, None, "{}".to_string(), false)
+                };
+            self.conn.execute(
+                "INSERT INTO search_eval_result
+                 (run_id, case_id, rank, matched_segment_id, matched_media_id, score_json, passed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    run_id,
+                    case_id,
+                    rank,
+                    matched_segment_id,
+                    matched_media_id,
+                    score_json,
+                    if passed { 1 } else { 0 },
+                ],
+            )?;
+        }
+
+        Ok(SearchEvalRunSummary {
+            run_id,
+            search_mode,
+            profile_key,
+            metrics,
+        })
+    }
+
+    fn lexical_search(&self, options: &SearchOptions, limit: usize) -> Result<Vec<SearchResult>> {
+        let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
+        let phrase_results = self.search_once(&phrase_query, options, limit * 4)?;
+        if !phrase_results.is_empty() {
+            return Ok(collapse_overlapping_results(phrase_results, 7_000, limit));
+        }
+
+        let terms_query = build_terms_query(&options.query)?;
+        let term_results = self.search_once(&terms_query, options, limit * 4)?;
+        Ok(collapse_overlapping_results(term_results, 7_000, limit))
+    }
+
+    fn auto_search(&self, options: &SearchOptions, limit: usize) -> Result<Vec<SearchResult>> {
+        let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
+        let phrase_results = self.search_once(&phrase_query, options, limit * 4)?;
+        if !phrase_results.is_empty() {
+            return Ok(collapse_overlapping_results(phrase_results, 7_000, limit));
+        }
+
+        #[cfg(feature = "semantic")]
+        if self.semantic_search_available(options.semantic_profile.as_deref())? {
+            return self.hybrid_search(options, limit);
+        }
+
+        let terms_query = build_terms_query(&options.query)?;
+        let term_results = self.search_once(&terms_query, options, limit * 4)?;
+        Ok(collapse_overlapping_results(term_results, 7_000, limit))
+    }
+
+    pub fn list_media(&self) -> Result<Vec<MediaSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, source_kind, source_url, title, author, duration_ms
+             FROM media_item
+             ORDER BY imported_at DESC, id DESC",
+        )?;
+        let rows = statement.query_map([], media_summary_from_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("listing media")
+    }
+
+    pub fn list_collections(&self) -> Result<Vec<CollectionSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, kind, title
+             FROM collection
+             ORDER BY imported_at DESC, id DESC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(CollectionSummary {
+                id: CollectionId(row.get(0)?),
+                kind: row.get(1)?,
+                title: row.get(2)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("listing collections")
+    }
+
+    pub fn load_transcript(&self, media_id: MediaId) -> Result<TranscriptDocument> {
+        let media = self
+            .conn
+            .query_row(
+                "SELECT id, source_kind, source_url, title, author, duration_ms
+                 FROM media_item
+                 WHERE id = ?1",
+                params![media_id.0],
+                media_summary_from_row,
+            )
+            .with_context(|| format!("loading media {}", media_id.0))?;
+
+        let track = self
+            .conn
+            .query_row(
+                "SELECT id, media_id, kind, language, format, source_path
+                 FROM text_track
+                 WHERE media_id = ?1
+                 ORDER BY is_preferred DESC, id DESC
+                 LIMIT 1",
+                params![media_id.0],
+                |row| {
+                    Ok(TextTrackSummary {
+                        id: TrackId(row.get(0)?),
+                        media_id: MediaId(row.get(1)?),
+                        kind: row.get(2)?,
+                        language: row.get(3)?,
+                        format: row.get(4)?,
+                        source_path: row.get(5)?,
+                    })
+                },
+            )
+            .with_context(|| format!("loading preferred track for media {}", media_id.0))?;
+
+        let mut statement = self.conn.prepare(
+            "SELECT id, track_id, position, start_ms, end_ms, text, raw_text
+             FROM cue
+             WHERE track_id = ?1
+             ORDER BY position",
+        )?;
+        let cue_rows = statement.query_map(params![track.id.0], |row| {
+            Ok(PersistedCue {
+                id: fim_core::CueId(row.get(0)?),
+                track_id: TrackId(row.get(1)?),
+                position: row.get(2)?,
+                start_ms: TimeMs(row.get(3)?),
+                end_ms: TimeMs(row.get(4)?),
+                text: row.get(5)?,
+                raw_text: row.get(6)?,
+            })
+        })?;
+        let cues = cue_rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading cues")?;
+
+        Ok(TranscriptDocument { media, track, cues })
+    }
+
+    pub fn open_target_for_segment(&self, segment_id: SegmentId) -> Result<OpenTarget> {
+        self.conn
+            .query_row(
+                "SELECT
+                   media_item.id,
+                   media_item.source_kind,
+                   media_item.source_id,
+                   media_item.source_url,
+                   media_item.local_path,
+                   segment.start_ms
+                 FROM segment
+                 JOIN media_item ON media_item.id = segment.media_id
+                 WHERE segment.id = ?1",
+                params![segment_id.0],
+                |row| {
+                    let media_id = MediaId(row.get(0)?);
+                    let source_kind: String = row.get(1)?;
+                    let source_id: Option<String> = row.get(2)?;
+                    let source_url: Option<String> = row.get(3)?;
+                    let local_path: Option<String> = row.get(4)?;
+                    let timestamp = TimeMs(row.get(5)?);
+                    let (target, is_url) = build_target(
+                        &source_kind,
+                        source_id.as_deref(),
+                        source_url.as_deref(),
+                        local_path.as_deref(),
+                        timestamp,
+                    )
+                    .ok_or_else(|| rusqlite::Error::QueryReturnedNoRows)?;
+
+                    Ok(OpenTarget {
+                        media_id,
+                        segment_id: Some(segment_id),
+                        target,
+                        timestamp,
+                        is_url,
+                    })
+                },
+            )
+            .with_context(|| format!("loading open target for segment {}", segment_id.0))
+    }
+
+    pub fn open_target_for_media(
+        &self,
+        media_id: MediaId,
+        timestamp: TimeMs,
+    ) -> Result<OpenTarget> {
+        self.conn
+            .query_row(
+                "SELECT source_kind, source_id, source_url, local_path
+                 FROM media_item
+                 WHERE id = ?1",
+                params![media_id.0],
+                |row| {
+                    let source_kind: String = row.get(0)?;
+                    let source_id: Option<String> = row.get(1)?;
+                    let source_url: Option<String> = row.get(2)?;
+                    let local_path: Option<String> = row.get(3)?;
+                    let (target, is_url) = build_target(
+                        &source_kind,
+                        source_id.as_deref(),
+                        source_url.as_deref(),
+                        local_path.as_deref(),
+                        timestamp,
+                    )
+                    .ok_or_else(|| rusqlite::Error::QueryReturnedNoRows)?;
+
+                    Ok(OpenTarget {
+                        media_id,
+                        segment_id: None,
+                        target,
+                        timestamp,
+                        is_url,
+                    })
+                },
+            )
+            .with_context(|| format!("loading open target for media {}", media_id.0))
+    }
+
+    #[cfg(feature = "semantic")]
+    fn semantic_profile_for_build(&self, profile_key: &str) -> Result<SemanticProfileForBuild> {
+        self.conn
+            .query_row(
+                "SELECT
+                   semantic_profile.id,
+                   semantic_profile.profile_key,
+                   embedding_model.model_key,
+                   embedding_model.provider,
+                   embedding_model.model_path,
+                   embedding_model.dims,
+                   embedding_model.distance_metric,
+                   semantic_profile.vector_backend,
+                   embedding_model.document_instruction,
+                   semantic_profile.retrieval_doc_version,
+                   semantic_profile.reranker_model_key,
+                   reranker_model.provider,
+                   reranker_model.model_path
+                 FROM semantic_profile
+                 JOIN embedding_model ON embedding_model.id = semantic_profile.embedding_model_id
+                 LEFT JOIN reranker_model
+                   ON reranker_model.model_key = semantic_profile.reranker_model_key
+                 WHERE semantic_profile.profile_key = ?1",
+                params![profile_key],
+                |row| {
+                    Ok(SemanticProfileForBuild {
+                        id: row.get(0)?,
+                        profile_key: row.get(1)?,
+                        embedding_model_key: row.get(2)?,
+                        embedding_provider: row.get(3)?,
+                        embedding_model_path: row.get(4)?,
+                        dims: row.get(5)?,
+                        distance_metric: row.get(6)?,
+                        vector_backend: row.get(7)?,
+                        document_instruction: row.get(8)?,
+                        retrieval_doc_version: row.get(9)?,
+                        reranker_model_key: row.get(10)?,
+                        reranker_provider: row.get(11)?,
+                        reranker_model_path: row.get(12)?,
+                    })
+                },
+            )
+            .with_context(|| format!("loading semantic profile {profile_key:?}"))
+    }
+
+    #[cfg(feature = "semantic")]
+    fn load_segments_for_retrieval_docs(
+        &self,
+        media_id: Option<MediaId>,
+    ) -> Result<Vec<SegmentWithContext>> {
+        let mut sql = String::from(
+            "SELECT
+               segment.id,
+               media_item.title,
+               media_item.author,
+               text_track.language,
+               media_item.source_kind,
+               segment.start_ms,
+               segment.text,
+               (
+                 SELECT previous.text
+                 FROM segment previous
+                 WHERE previous.track_id = segment.track_id
+                   AND previous.position < segment.position
+                 ORDER BY previous.position DESC
+                 LIMIT 1
+               ) AS previous_text,
+               (
+                 SELECT next.text
+                 FROM segment next
+                 WHERE next.track_id = segment.track_id
+                   AND next.position > segment.position
+                 ORDER BY next.position
+                 LIMIT 1
+               ) AS next_text,
+               (
+                 SELECT group_concat(collection.title, X'1F')
+                 FROM collection
+                 JOIN collection_item ON collection_item.collection_id = collection.id
+                 WHERE collection_item.media_id = media_item.id
+               ) AS collection_titles
+             FROM segment
+             JOIN media_item ON media_item.id = segment.media_id
+             JOIN text_track ON text_track.id = segment.track_id",
+        );
+
+        let mut values = Vec::new();
+        if let Some(media_id) = media_id {
+            values.push(Value::Integer(media_id.0));
+            sql.push_str(" WHERE media_item.id = ?1");
+        }
+        sql.push_str(" ORDER BY media_item.id, text_track.id, segment.position");
+
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+            let start_ms = TimeMs(row.get(5)?);
+            let collection_titles = row
+                .get::<_, Option<String>>(9)?
+                .map(|joined| joined.split('\u{1F}').map(str::to_string).collect())
+                .unwrap_or_else(Vec::new);
+
+            Ok(SegmentWithContext {
+                segment_id: SegmentId(row.get(0)?),
+                title: row.get(1)?,
+                author: row.get(2)?,
+                language: row.get(3)?,
+                source_kind: row.get(4)?,
+                timestamp: start_ms.format_display(),
+                previous_context: row.get(7)?,
+                transcript: row.get(6)?,
+                next_context: row.get(8)?,
+                collection_titles,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading segments for retrieval docs")
+    }
+
+    #[cfg(feature = "semantic")]
+    fn load_retrieval_docs_for_embedding(
+        &self,
+        profile_id: i64,
+        media_id: Option<MediaId>,
+    ) -> Result<Vec<RetrievalDocForEmbedding>> {
+        let mut sql = String::from(
+            "SELECT
+               segment_retrieval_doc.segment_id,
+               segment_retrieval_doc.retrieval_text,
+               segment_retrieval_doc.retrieval_text_sha256,
+               semantic_index_state.embedding_status,
+               (
+                 SELECT COUNT(*)
+                 FROM segment_embedding
+                 WHERE segment_embedding.profile_id = segment_retrieval_doc.profile_id
+                   AND segment_embedding.segment_id = segment_retrieval_doc.segment_id
+               ) AS existing_embedding_count
+             FROM segment_retrieval_doc
+             JOIN segment ON segment.id = segment_retrieval_doc.segment_id
+             LEFT JOIN semantic_index_state
+               ON semantic_index_state.profile_id = segment_retrieval_doc.profile_id
+              AND semantic_index_state.segment_id = segment_retrieval_doc.segment_id
+             WHERE segment_retrieval_doc.profile_id = ?1",
+        );
+
+        let mut values = vec![Value::Integer(profile_id)];
+        if let Some(media_id) = media_id {
+            values.push(Value::Integer(media_id.0));
+            sql.push_str(&format!(" AND segment.media_id = ?{}", values.len()));
+        }
+        sql.push_str(" ORDER BY segment_retrieval_doc.segment_id");
+
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+            Ok(RetrievalDocForEmbedding {
+                segment_id: SegmentId(row.get(0)?),
+                retrieval_text: row.get(1)?,
+                retrieval_text_sha256: row.get(2)?,
+                embedding_status: row.get(3)?,
+                existing_embedding_count: row.get(4)?,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading retrieval docs for embedding")
+    }
+
+    #[cfg(not(feature = "semantic"))]
+    fn semantic_search(
+        &self,
+        _options: &SearchOptions,
+        _limit: usize,
+    ) -> Result<Vec<SearchResult>> {
+        bail!("semantic search support is not compiled; rebuild with `--features semantic`")
+    }
+
+    #[cfg(not(feature = "semantic"))]
+    fn hybrid_search(&self, _options: &SearchOptions, _limit: usize) -> Result<Vec<SearchResult>> {
+        bail!("hybrid search support is not compiled; rebuild with `--features semantic`")
+    }
+
+    #[cfg(feature = "semantic")]
+    fn semantic_search(&self, options: &SearchOptions, limit: usize) -> Result<Vec<SearchResult>> {
+        let profile = self.semantic_profile_for_search(options.semantic_profile.as_deref())?;
+        let candidates = self.ranked_semantic_vector_candidates(&profile, options, limit * 4)?;
+
+        let mut results = Vec::new();
+        for (index, candidate) in candidates.into_iter().enumerate() {
+            let vector_rank = index + 1;
+            let profile_key = profile.profile_key.clone();
+            let final_score = candidate.similarity;
+            let mut result = search_result_from_semantic_candidate(candidate);
+            result.scores = Some(SearchScoreBreakdown {
+                fts_phrase_rank: None,
+                fts_terms_rank: None,
+                retrieval_doc_fts_rank: None,
+                vector_rank: Some(vector_rank),
+                fusion_score: None,
+                reranker_score: None,
+                final_score,
+                semantic_profile: Some(profile_key.clone()),
+                warnings: Vec::new(),
+            });
+            result.semantic_profile = Some(profile_key);
+            results.push(result);
+        }
+
+        Ok(collapse_overlapping_results(results, 7_000, limit))
+    }
+
+    #[cfg(feature = "semantic")]
+    fn hybrid_search(&self, options: &SearchOptions, limit: usize) -> Result<Vec<SearchResult>> {
+        const FTS_PHRASE_LIMIT: usize = 100;
+        const FTS_TERMS_LIMIT: usize = 200;
+        const RETRIEVAL_DOC_FTS_LIMIT: usize = 200;
+        const VECTOR_LIMIT: usize = 200;
+        const FUSION_LIMIT: usize = 200;
+
+        let profile = self.semantic_profile_for_search(options.semantic_profile.as_deref())?;
+        let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
+        let terms_query = build_terms_query(&options.query)?;
+        let phrase_results = self.search_once(&phrase_query, options, FTS_PHRASE_LIMIT)?;
+        let term_results = self.search_once(&terms_query, options, FTS_TERMS_LIMIT)?;
+        let retrieval_doc_results = self.retrieval_doc_search_once(
+            &terms_query,
+            profile.id,
+            options,
+            RETRIEVAL_DOC_FTS_LIMIT,
+        )?;
+        let vector_results =
+            self.ranked_semantic_vector_candidates(&profile, options, VECTOR_LIMIT)?;
+
+        let mut ranks_by_segment: HashMap<SegmentId, CandidateRanks> = HashMap::new();
+        let mut results_by_segment: HashMap<SegmentId, SearchResult> = HashMap::new();
+        let mut vector_similarity_by_segment: HashMap<SegmentId, f32> = HashMap::new();
+
+        for (index, result) in phrase_results.into_iter().enumerate() {
+            let segment_id = result.segment_id;
+            results_by_segment.entry(segment_id).or_insert(result);
+            merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
+                ranks.fts_phrase_rank = Some(index + 1);
+            });
+        }
+
+        for (index, result) in term_results.into_iter().enumerate() {
+            let segment_id = result.segment_id;
+            results_by_segment.entry(segment_id).or_insert(result);
+            merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
+                ranks.fts_terms_rank = Some(index + 1);
+            });
+        }
+
+        for (index, result) in retrieval_doc_results.into_iter().enumerate() {
+            let segment_id = result.segment_id;
+            results_by_segment.entry(segment_id).or_insert(result);
+            merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
+                ranks.retrieval_doc_fts_rank = Some(index + 1);
+            });
+        }
+
+        for (index, candidate) in vector_results.into_iter().enumerate() {
+            let segment_id = candidate.segment_id;
+            vector_similarity_by_segment.insert(segment_id, candidate.similarity);
+            results_by_segment
+                .entry(segment_id)
+                .or_insert_with(|| search_result_from_semantic_candidate(candidate));
+            merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
+                ranks.vector_rank = Some(index + 1);
+            });
+        }
+
+        let query_terms = explain_query_terms(&options.query);
+        let mut candidates = Vec::new();
+        for (segment_id, ranks) in ranks_by_segment {
+            let Some(mut result) = results_by_segment.remove(&segment_id) else {
+                continue;
+            };
+            let fusion_score = hybrid_fusion_score(&ranks);
+            let vector_similarity = vector_similarity_by_segment.get(&segment_id).copied();
+            result.score = fusion_score as f64;
+            result.matched_terms = matched_query_terms(&result, &query_terms);
+            result.semantic_profile = Some(profile.profile_key.clone());
+            result.scores = Some(SearchScoreBreakdown {
+                fts_phrase_rank: ranks.fts_phrase_rank,
+                fts_terms_rank: ranks.fts_terms_rank,
+                retrieval_doc_fts_rank: ranks.retrieval_doc_fts_rank,
+                vector_rank: ranks.vector_rank,
+                fusion_score: Some(fusion_score),
+                reranker_score: None,
+                final_score: fusion_score,
+                semantic_profile: Some(profile.profile_key.clone()),
+                warnings: Vec::new(),
+            });
+            candidates.push(HybridSearchCandidate {
+                result,
+                ranks,
+                vector_similarity,
+                fusion_score,
+            });
+        }
+
+        candidates.sort_by(|left, right| {
+            right
+                .fusion_score
+                .partial_cmp(&left.fusion_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    right
+                        .vector_similarity
+                        .partial_cmp(&left.vector_similarity)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| {
+                    left.ranks
+                        .fts_phrase_rank
+                        .unwrap_or(usize::MAX)
+                        .cmp(&right.ranks.fts_phrase_rank.unwrap_or(usize::MAX))
+                })
+        });
+        apply_hybrid_rerank(&profile, &options.query, &mut candidates);
+        candidates.sort_by(|left, right| {
+            right
+                .result
+                .score
+                .partial_cmp(&left.result.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    left.ranks
+                        .fts_phrase_rank
+                        .unwrap_or(usize::MAX)
+                        .cmp(&right.ranks.fts_phrase_rank.unwrap_or(usize::MAX))
+                })
+        });
+
+        let results = candidates
+            .into_iter()
+            .take(FUSION_LIMIT)
+            .map(|candidate| candidate.result)
+            .collect();
+        Ok(collapse_overlapping_results(results, 7_000, limit))
+    }
+
+    #[cfg(feature = "semantic")]
+    fn ranked_semantic_vector_candidates(
+        &self,
+        profile: &SemanticProfileForBuild,
+        options: &SearchOptions,
+        vector_limit: usize,
+    ) -> Result<Vec<SemanticVectorCandidate>> {
+        let query_vector = embed_semantic_query(profile, &options.query)?;
+        let mut candidates = self.semantic_vector_candidates(profile, options)?;
+
+        for candidate in &mut candidates {
+            let vector = decode_vector(&candidate.vector, profile.dims as usize)
+                .context("decoding segment embedding")?;
+            candidate.similarity = cosine_similarity(&query_vector, &vector);
+        }
+        candidates.sort_by(|left, right| {
+            right
+                .similarity
+                .partial_cmp(&left.similarity)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        candidates.truncate(vector_limit);
+        Ok(candidates)
+    }
+
+    #[cfg(feature = "semantic")]
+    fn semantic_search_available(&self, profile_key: Option<&str>) -> Result<bool> {
+        if let Some(profile_key) = profile_key {
+            self.semantic_profile_for_build(profile_key)?;
+            return Ok(true);
+        }
+
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*)
+             FROM semantic_profile
+             WHERE is_default = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    #[cfg(feature = "semantic")]
+    fn retrieval_doc_search_once(
+        &self,
+        match_query: &str,
+        profile_id: i64,
+        options: &SearchOptions,
+        query_limit: usize,
+    ) -> Result<Vec<SearchResult>> {
+        let mut sql = String::from(
+            "SELECT
+               segment.id AS segment_id,
+               media_item.id AS media_id,
+               text_track.id AS track_id,
+               media_item.title,
+               media_item.author,
+               segment.start_ms,
+               segment.end_ms,
+               segment.text,
+               bm25(segment_retrieval_doc_fts) AS score,
+               media_item.source_kind,
+               media_item.source_id,
+               media_item.source_url,
+               (
+                 SELECT group_concat(collection.title, X'1F')
+                 FROM collection
+                 JOIN collection_item ON collection_item.collection_id = collection.id
+                 WHERE collection_item.media_id = media_item.id
+               ) AS collection_titles
+             FROM segment_retrieval_doc_fts
+             JOIN segment_retrieval_doc
+               ON segment_retrieval_doc_fts.rowid = segment_retrieval_doc.id
+             JOIN segment ON segment.id = segment_retrieval_doc.segment_id
+             JOIN media_item ON media_item.id = segment.media_id
+             JOIN text_track ON text_track.id = segment.track_id",
+        );
+
+        let mut values = vec![
+            Value::Text(match_query.to_string()),
+            Value::Integer(profile_id),
+        ];
+        if options.collection_id.is_some() {
+            sql.push_str(
+                " JOIN collection_item scope_collection
+                  ON scope_collection.media_id = media_item.id",
+            );
+        }
+
+        sql.push_str(
+            " WHERE segment_retrieval_doc_fts MATCH ?1
+                AND segment_retrieval_doc.profile_id = ?2",
+        );
+
+        if let Some(media_id) = options.media_id {
+            values.push(Value::Integer(media_id.0));
+            sql.push_str(&format!(" AND media_item.id = ?{}", values.len()));
+        }
+
+        if let Some(collection_id) = options.collection_id {
+            values.push(Value::Integer(collection_id));
+            sql.push_str(&format!(
+                " AND scope_collection.collection_id = ?{}",
+                values.len()
+            ));
+        }
+
+        values.push(Value::Integer(query_limit as i64));
+        sql.push_str(&format!(" ORDER BY score LIMIT ?{}", values.len()));
+
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+            let source_kind: String = row.get(9)?;
+            let source_id: Option<String> = row.get(10)?;
+            let source_url: Option<String> = row.get(11)?;
+            let start_ms = TimeMs(row.get(5)?);
+            let segment_text: String = row.get(7)?;
+            let collection_titles = row
+                .get::<_, Option<String>>(12)?
+                .map(|joined| joined.split('\u{1F}').map(str::to_string).collect())
+                .unwrap_or_else(Vec::new);
+
+            Ok(SearchResult {
+                segment_id: SegmentId(row.get(0)?),
+                media_id: MediaId(row.get(1)?),
+                track_id: TrackId(row.get(2)?),
+                title: row.get(3)?,
+                author: row.get(4)?,
+                start_ms,
+                end_ms: TimeMs(row.get(6)?),
+                timestamp: start_ms.format_display(),
+                snippet: semantic_snippet(&segment_text),
+                score: row.get(8)?,
+                source_url: source_url.clone(),
+                open_url: build_open_url(
+                    &source_kind,
+                    source_id.as_deref(),
+                    source_url.as_deref(),
+                    start_ms,
+                ),
+                collection_titles,
+                scores: Some(SearchScoreBreakdown {
+                    fts_phrase_rank: None,
+                    fts_terms_rank: None,
+                    retrieval_doc_fts_rank: None,
+                    vector_rank: None,
+                    fusion_score: None,
+                    reranker_score: None,
+                    final_score: 0.0,
+                    semantic_profile: None,
+                    warnings: Vec::new(),
+                }),
+                matched_terms: Vec::new(),
+                semantic_profile: None,
+                collapsed_segment_ids: Vec::new(),
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("executing retrieval-doc FTS search")
+    }
+
+    #[cfg(feature = "semantic")]
+    fn semantic_profile_for_search(
+        &self,
+        profile_key: Option<&str>,
+    ) -> Result<SemanticProfileForBuild> {
+        if let Some(profile_key) = profile_key {
+            return self.semantic_profile_for_build(profile_key);
+        }
+
+        self.conn
+            .query_row(
+                "SELECT profile_key FROM semantic_profile WHERE is_default = 1 LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|profile_key| self.semantic_profile_for_build(&profile_key))
+            .transpose()?
+            .context("semantic search requires a configured semantic profile")
+    }
+
+    #[cfg(feature = "semantic")]
+    fn semantic_vector_candidates(
+        &self,
+        profile: &SemanticProfileForBuild,
+        options: &SearchOptions,
+    ) -> Result<Vec<SemanticVectorCandidate>> {
+        let mut sql = String::from(
+            "SELECT
+               segment.id,
+               media_item.id,
+               text_track.id,
+               media_item.title,
+               media_item.author,
+               segment.start_ms,
+               segment.end_ms,
+               segment.text,
+               media_item.source_kind,
+               media_item.source_id,
+               media_item.source_url,
+               (
+                 SELECT group_concat(collection.title, X'1F')
+                 FROM collection
+                 JOIN collection_item ON collection_item.collection_id = collection.id
+                 WHERE collection_item.media_id = media_item.id
+               ) AS collection_titles,
+               semantic_vector_index.vector
+             FROM semantic_vector_index
+             JOIN segment ON segment.id = semantic_vector_index.segment_id
+             JOIN media_item ON media_item.id = segment.media_id
+             JOIN text_track ON text_track.id = segment.track_id
+             JOIN segment_retrieval_doc
+               ON segment_retrieval_doc.profile_id = semantic_vector_index.profile_id
+              AND segment_retrieval_doc.segment_id = semantic_vector_index.segment_id
+             JOIN semantic_index_state
+               ON semantic_index_state.profile_id = semantic_vector_index.profile_id
+              AND semantic_index_state.segment_id = semantic_vector_index.segment_id",
+        );
+
+        let mut values = vec![Value::Integer(profile.id), Value::Integer(profile.dims)];
+        if options.collection_id.is_some() {
+            sql.push_str(
+                " JOIN collection_item scope_collection
+                  ON scope_collection.media_id = media_item.id",
+            );
+        }
+
+        sql.push_str(
+            " WHERE semantic_vector_index.profile_id = ?1
+                AND semantic_vector_index.dims = ?2
+                AND semantic_index_state.embedding_status = 'indexed'
+                AND semantic_index_state.vector_status = 'indexed'
+                AND semantic_vector_index.retrieval_text_sha256 = segment_retrieval_doc.retrieval_text_sha256
+                AND semantic_index_state.retrieval_text_sha256 = segment_retrieval_doc.retrieval_text_sha256",
+        );
+
+        if let Some(media_id) = options.media_id {
+            values.push(Value::Integer(media_id.0));
+            sql.push_str(&format!(" AND media_item.id = ?{}", values.len()));
+        }
+        if let Some(collection_id) = options.collection_id {
+            values.push(Value::Integer(collection_id));
+            sql.push_str(&format!(
+                " AND scope_collection.collection_id = ?{}",
+                values.len()
+            ));
+        }
+        sql.push_str(" ORDER BY segment.id");
+
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+            let collection_titles = row
+                .get::<_, Option<String>>(11)?
+                .map(|joined| joined.split('\u{1F}').map(str::to_string).collect())
+                .unwrap_or_else(Vec::new);
+
+            Ok(SemanticVectorCandidate {
+                segment_id: SegmentId(row.get(0)?),
+                media_id: MediaId(row.get(1)?),
+                track_id: TrackId(row.get(2)?),
+                title: row.get(3)?,
+                author: row.get(4)?,
+                start_ms: TimeMs(row.get(5)?),
+                end_ms: TimeMs(row.get(6)?),
+                segment_text: row.get(7)?,
+                source_kind: row.get(8)?,
+                source_id: row.get(9)?,
+                source_url: row.get(10)?,
+                collection_titles,
+                vector: row.get(12)?,
+                similarity: 0.0,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading semantic vector candidates")
+    }
+
+    fn search_once(
+        &self,
+        match_query: &str,
+        options: &SearchOptions,
+        query_limit: usize,
+    ) -> Result<Vec<SearchResult>> {
+        let mut sql = String::from(
+            "SELECT
+               segment.id AS segment_id,
+               media_item.id AS media_id,
+               text_track.id AS track_id,
+               media_item.title,
+               media_item.author,
+               segment.start_ms,
+               segment.end_ms,
+               snippet(segment_fts, 0, '[[', ']]', '...', 16) AS snippet,
+               bm25(segment_fts) AS score,
+               media_item.source_kind,
+               media_item.source_id,
+               media_item.source_url,
+               (
+                 SELECT group_concat(collection.title, X'1F')
+                 FROM collection
+                 JOIN collection_item ON collection_item.collection_id = collection.id
+                 WHERE collection_item.media_id = media_item.id
+               ) AS collection_titles
+             FROM segment_fts
+             JOIN segment ON segment_fts.rowid = segment.id
+             JOIN media_item ON media_item.id = segment.media_id
+             JOIN text_track ON text_track.id = segment.track_id",
+        );
+
+        let mut values = vec![Value::Text(match_query.to_string())];
+        if options.collection_id.is_some() {
+            sql.push_str(
+                " JOIN collection_item scope_collection
+                  ON scope_collection.media_id = media_item.id",
+            );
+        }
+
+        sql.push_str(" WHERE segment_fts MATCH ?1");
+
+        if let Some(media_id) = options.media_id {
+            values.push(Value::Integer(media_id.0));
+            sql.push_str(&format!(" AND media_item.id = ?{}", values.len()));
+        }
+
+        if let Some(collection_id) = options.collection_id {
+            values.push(Value::Integer(collection_id));
+            sql.push_str(&format!(
+                " AND scope_collection.collection_id = ?{}",
+                values.len()
+            ));
+        }
+
+        values.push(Value::Integer(query_limit as i64));
+        sql.push_str(&format!(" ORDER BY score LIMIT ?{}", values.len()));
+
+        let mut statement = self.conn.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+            let source_kind: String = row.get(9)?;
+            let source_id: Option<String> = row.get(10)?;
+            let source_url: Option<String> = row.get(11)?;
+            let start_ms = TimeMs(row.get(5)?);
+            let collection_titles = row
+                .get::<_, Option<String>>(12)?
+                .map(|joined| joined.split('\u{1F}').map(str::to_string).collect())
+                .unwrap_or_else(Vec::new);
+
+            Ok(SearchResult {
+                segment_id: SegmentId(row.get(0)?),
+                media_id: MediaId(row.get(1)?),
+                track_id: TrackId(row.get(2)?),
+                title: row.get(3)?,
+                author: row.get(4)?,
+                start_ms,
+                end_ms: TimeMs(row.get(6)?),
+                timestamp: start_ms.format_display(),
+                snippet: row.get(7)?,
+                score: row.get(8)?,
+                source_url: source_url.clone(),
+                open_url: build_open_url(
+                    &source_kind,
+                    source_id.as_deref(),
+                    source_url.as_deref(),
+                    start_ms,
+                ),
+                collection_titles,
+                scores: None,
+                matched_terms: Vec::new(),
+                semantic_profile: None,
+                collapsed_segment_ids: Vec::new(),
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("executing search")
+    }
+}
+
+fn configure_connection(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 5000;",
+    )
+    .context("configuring SQLite connection")?;
+    Ok(())
+}
+
+fn media_summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MediaSummary> {
+    Ok(MediaSummary {
+        id: MediaId(row.get(0)?),
+        source_kind: row.get(1)?,
+        source_url: row.get(2)?,
+        title: row.get(3)?,
+        author: row.get(4)?,
+        duration_ms: row.get::<_, Option<i64>>(5)?.map(TimeMs),
+    })
+}
+
+fn validate_eval_kind(kind: &str) -> Result<()> {
+    match kind {
+        "exact" | "paraphrase" | "concept" | "entity" | "acronym" | "fuzzy_memory" | "title"
+        | "author" => Ok(()),
+        other => bail!("unsupported eval case kind: {other}"),
+    }
+}
+
+fn query_mode_key(mode: QueryMode) -> &'static str {
+    match mode {
+        QueryMode::Auto => "auto",
+        QueryMode::Lexical => "lexical",
+        QueryMode::Phrase => "phrase",
+        QueryMode::Terms => "terms",
+        QueryMode::Semantic => "semantic",
+        QueryMode::Hybrid => "hybrid",
+    }
+}
+
+fn eval_result_matches(case: &SearchEvalCaseSummary, result: &SearchResult) -> bool {
+    if let Some(expected_segment_id) = case.expected_segment_id {
+        if result.segment_id != expected_segment_id {
+            return false;
+        }
+    }
+    if let Some(expected_media_id) = case.expected_media_id {
+        if result.media_id != expected_media_id {
+            return false;
+        }
+    }
+    if let Some(expected_start_ms) = case.expected_start_ms {
+        if (result.start_ms.0 - expected_start_ms.0).abs() > case.tolerance_ms {
+            return false;
+        }
+    }
+    case.expected_segment_id.is_some()
+        || case.expected_media_id.is_some()
+        || case.expected_start_ms.is_some()
+}
+
+#[cfg(feature = "semantic")]
+fn validate_distance_metric(metric: &str) -> Result<()> {
+    match metric {
+        "cosine" | "dot" | "l2" => Ok(()),
+        other => bail!("unsupported distance metric: {other}"),
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn validate_embedding_provider(
+    profile: &SemanticProfileForBuild,
+    provider: &dyn EmbeddingProvider,
+) -> Result<()> {
+    if profile.embedding_model_key != provider.model_key() {
+        bail!(
+            "embedding provider model mismatch: profile uses {}, provider is {}",
+            profile.embedding_model_key,
+            provider.model_key()
+        );
+    }
+    if !matches!(
+        profile.embedding_provider.as_str(),
+        "fake-local" | "fastembed-local"
+    ) {
+        bail!(
+            "embedding provider {} is not available in the local semantic implementation",
+            profile.embedding_provider
+        );
+    }
+    if profile.dims != provider.dims() as i64 {
+        bail!(
+            "embedding provider dimension mismatch: profile uses {}, provider is {}",
+            profile.dims,
+            provider.dims()
+        );
+    }
+    if profile.distance_metric != provider.distance_metric().as_str() {
+        bail!(
+            "embedding provider metric mismatch: profile uses {}, provider is {}",
+            profile.distance_metric,
+            provider.distance_metric().as_str()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn embed_semantic_query(profile: &SemanticProfileForBuild, query: &str) -> Result<Vec<f32>> {
+    match profile.embedding_provider.as_str() {
+        "fake-local" => {
+            let mut provider = FakeEmbeddingProvider::new(
+                profile.embedding_model_key.clone(),
+                profile
+                    .dims
+                    .try_into()
+                    .context("invalid embedding dimensions")?,
+            );
+            validate_embedding_provider(profile, &provider)?;
+            provider.embed_query(query)
+        }
+        "fastembed-local" => {
+            let model_path = profile.embedding_model_path.as_deref().with_context(|| {
+                format!(
+                    "embedding model {} does not have a local model_path",
+                    profile.embedding_model_key
+                )
+            })?;
+            let mut provider = FastEmbedEmbeddingProvider::from_model_dir(
+                profile.embedding_model_key.clone(),
+                model_path,
+                profile
+                    .dims
+                    .try_into()
+                    .context("invalid embedding dimensions")?,
+                DistanceMetric::parse(&profile.distance_metric)?,
+            )?;
+            validate_embedding_provider(profile, &provider)?;
+            provider.embed_query(query)
+        }
+        other => bail!("embedding provider {other} is not available for local search"),
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn mark_embedding_failed(
+    transaction: &rusqlite::Transaction<'_>,
+    profile_id: i64,
+    segment_id: SegmentId,
+    retrieval_text_sha256: &str,
+    error_message: &str,
+) -> Result<()> {
+    transaction.execute(
+        "INSERT INTO semantic_index_state
+         (profile_id, segment_id, retrieval_text_sha256, embedding_status, vector_status, error_message)
+         VALUES (?1, ?2, ?3, 'failed', 'pending', ?4)
+         ON CONFLICT(profile_id, segment_id) DO UPDATE SET
+           retrieval_text_sha256 = excluded.retrieval_text_sha256,
+           embedding_status = 'failed',
+           error_message = excluded.error_message,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+        params![profile_id, segment_id.0, retrieval_text_sha256, error_message],
+    )?;
+    Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_snippet(text: &str) -> String {
+    const MAX_CHARS: usize = 220;
+    let mut end = 0usize;
+    for (count, (index, ch)) in text.char_indices().enumerate() {
+        if count == MAX_CHARS {
+            return format!("{}...", text[..end].trim_end());
+        }
+        end = index + ch.len_utf8();
+    }
+    text.to_string()
+}
+
+#[cfg(feature = "semantic")]
+fn search_result_from_semantic_candidate(candidate: SemanticVectorCandidate) -> SearchResult {
+    let start_ms = candidate.start_ms;
+    let open_url = build_open_url(
+        &candidate.source_kind,
+        candidate.source_id.as_deref(),
+        candidate.source_url.as_deref(),
+        start_ms,
+    );
+
+    SearchResult {
+        segment_id: candidate.segment_id,
+        media_id: candidate.media_id,
+        track_id: candidate.track_id,
+        title: candidate.title,
+        author: candidate.author,
+        start_ms,
+        end_ms: candidate.end_ms,
+        timestamp: start_ms.format_display(),
+        snippet: semantic_snippet(&candidate.segment_text),
+        score: candidate.similarity as f64,
+        source_url: candidate.source_url,
+        open_url,
+        collection_titles: candidate.collection_titles,
+        scores: None,
+        matched_terms: Vec::new(),
+        semantic_profile: None,
+        collapsed_segment_ids: Vec::new(),
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn hybrid_fusion_score(ranks: &CandidateRanks) -> f32 {
+    let mut score = 0.0;
+    if let Some(rank) = ranks.fts_phrase_rank {
+        score += 1.00 * reciprocal_rank(rank, 60.0);
+    }
+    if let Some(rank) = ranks.fts_terms_rank {
+        score += 0.85 * reciprocal_rank(rank, 60.0);
+    }
+    if let Some(rank) = ranks.retrieval_doc_fts_rank {
+        score += 0.65 * reciprocal_rank(rank, 60.0);
+    }
+    if let Some(rank) = ranks.vector_rank {
+        score += 0.95 * reciprocal_rank(rank, 60.0);
+    }
+    score
+}
+
+#[cfg(feature = "semantic")]
+fn explain_query_terms(query: &str) -> Vec<String> {
+    let mut terms = Vec::new();
+    for term in query
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '_'))
+        .map(|term| term.trim_matches('\'').to_ascii_lowercase())
+        .filter(|term| !term.is_empty())
+    {
+        if !terms.contains(&term) {
+            terms.push(term);
+        }
+    }
+    terms
+}
+
+#[cfg(feature = "semantic")]
+fn matched_query_terms(result: &SearchResult, query_terms: &[String]) -> Vec<String> {
+    let mut haystack = format!("{} {}", result.title, result.snippet).to_ascii_lowercase();
+    if let Some(author) = &result.author {
+        haystack.push(' ');
+        haystack.push_str(&author.to_ascii_lowercase());
+    }
+    for collection in &result.collection_titles {
+        haystack.push(' ');
+        haystack.push_str(&collection.to_ascii_lowercase());
+    }
+
+    query_terms
+        .iter()
+        .filter(|term| haystack.contains(term.as_str()))
+        .cloned()
+        .collect()
+}
+
+#[cfg(feature = "semantic")]
+fn apply_hybrid_rerank(
+    profile: &SemanticProfileForBuild,
+    query: &str,
+    candidates: &mut [HybridSearchCandidate],
+) {
+    const RERANK_LIMIT: usize = 80;
+
+    let Some(model_key) = profile.reranker_model_key.as_deref() else {
+        return;
+    };
+    let Some(provider_name) = profile.reranker_provider.as_deref() else {
+        add_rerank_warning(
+            candidates,
+            format!("reranker model {model_key} is missing provider metadata"),
+        );
+        return;
+    };
+    let rerank_count = candidates.len().min(RERANK_LIMIT);
+    if rerank_count == 0 {
+        return;
+    }
+
+    let rerank_candidates = candidates
+        .iter()
+        .take(rerank_count)
+        .enumerate()
+        .map(|(index, candidate)| RerankCandidate {
+            segment_id: candidate.result.segment_id,
+            text: rerank_document(&candidate.result),
+            initial_rank: index + 1,
+            initial_score: candidate.fusion_score,
+        })
+        .collect::<Vec<_>>();
+
+    let hits = match provider_name {
+        "fake-local" => {
+            let mut provider = FakeRerankerProvider::new(model_key);
+            provider.rerank(query, &rerank_candidates)
+        }
+        "fastembed-local" => {
+            let Some(model_path) = profile.reranker_model_path.as_deref() else {
+                add_rerank_warning(
+                    candidates,
+                    format!("reranker model {model_key} does not have a local model_path"),
+                );
+                return;
+            };
+            match FastEmbedRerankerProvider::from_model_dir(model_key, model_path) {
+                Ok(mut provider) => provider.rerank(query, &rerank_candidates),
+                Err(error) => Err(error),
+            }
+        }
+        other => {
+            add_rerank_warning(
+                candidates,
+                format!("reranker provider {other} is unavailable; using fused order"),
+            );
+            return;
+        }
+    };
+    let hits = match hits {
+        Ok(hits) => hits,
+        Err(error) => {
+            add_rerank_warning(
+                candidates,
+                format!("reranker {model_key} failed: {error}; using fused order"),
+            );
+            return;
+        }
+    };
+    let hits_by_segment = hits
+        .into_iter()
+        .map(|hit| (hit.segment_id, hit))
+        .collect::<HashMap<_, _>>();
+    let max_fusion_score = candidates
+        .iter()
+        .take(rerank_count)
+        .map(|candidate| candidate.fusion_score)
+        .fold(0.0_f32, f32::max)
+        .max(f32::EPSILON);
+
+    for candidate in candidates.iter_mut().take(rerank_count) {
+        let Some(hit) = hits_by_segment.get(&candidate.result.segment_id) else {
+            continue;
+        };
+        let normalized_fusion_score = candidate.fusion_score / max_fusion_score;
+        let final_score = 0.35 * normalized_fusion_score + 0.65 * hit.score;
+        candidate.result.score = final_score as f64;
+        if let Some(scores) = candidate.result.scores.as_mut() {
+            scores.reranker_score = Some(hit.score);
+            scores.final_score = final_score;
+        }
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn rerank_document(result: &SearchResult) -> String {
+    let author = result.author.as_deref().unwrap_or("unknown author");
+    let snippet = result.snippet.replace("[[", "").replace("]]", "");
+    bounded_text(
+        &format!(
+            "{} - {}\n[{}]\n{}",
+            result.title, author, result.timestamp, snippet
+        ),
+        2_000,
+    )
+}
+
+#[cfg(feature = "semantic")]
+fn bounded_text(text: &str, max_chars: usize) -> String {
+    let mut end = text.len();
+    for (count, (index, _)) in text.char_indices().enumerate() {
+        if count == max_chars {
+            end = index;
+            break;
+        }
+    }
+    text[..end].to_string()
+}
+
+#[cfg(feature = "semantic")]
+fn add_rerank_warning(candidates: &mut [HybridSearchCandidate], warning: String) {
+    for candidate in candidates {
+        if let Some(scores) = candidate.result.scores.as_mut() {
+            if !scores.warnings.contains(&warning) {
+                scores.warnings.push(warning.clone());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    format!("{digest:x}")
+}
+
+fn build_open_url(
+    source_kind: &str,
+    source_id: Option<&str>,
+    source_url: Option<&str>,
+    start_ms: TimeMs,
+) -> Option<String> {
+    if source_kind == "youtube" {
+        let seconds = start_ms.seconds_floor();
+        if let Some(source_id) = source_id {
+            return Some(format!(
+                "https://www.youtube.com/watch?v={source_id}&t={seconds}s"
+            ));
+        }
+        if let Some(source_url) = source_url {
+            let separator = if source_url.contains('?') { '&' } else { '?' };
+            return Some(format!("{source_url}{separator}t={seconds}s"));
+        }
+    }
+    None
+}
+
+fn build_target(
+    source_kind: &str,
+    source_id: Option<&str>,
+    source_url: Option<&str>,
+    local_path: Option<&str>,
+    start_ms: TimeMs,
+) -> Option<(String, bool)> {
+    build_open_url(source_kind, source_id, source_url, start_ms)
+        .map(|url| (url, true))
+        .or_else(|| local_path.map(|path| (path.to_string(), false)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fim_caption::{build_segments, SegmentOptions};
+
+    #[test]
+    fn imports_segments_and_searches_with_fts() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "manual_caption".to_string(),
+                source_id: Some("fixture".to_string()),
+                source_url: Some("https://example.com/demo".to_string()),
+                canonical_url: None,
+                local_path: None,
+                content_hash: None,
+                title: "Demo Video".to_string(),
+                author: Some("Example".to_string()),
+                duration_ms: Some(TimeMs(6_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+
+        let cues = vec![
+            CueDraft {
+                start_ms: TimeMs(1_000),
+                end_ms: TimeMs(3_000),
+                text: "Rollback".to_string(),
+                raw_text: "Rollback".to_string(),
+            },
+            CueDraft {
+                start_ms: TimeMs(3_000),
+                end_ms: TimeMs(5_000),
+                text: "networking lets the client predict.".to_string(),
+                raw_text: "networking lets the client predict.".to_string(),
+            },
+        ];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "manual_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segments = build_segments(
+            &persisted,
+            SegmentOptions {
+                min_duration_ms: 1_000,
+                ..SegmentOptions::default()
+            },
+        );
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+
+        let results = database
+            .search(&SearchOptions {
+                query: "rollback networking".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Demo Video");
+        assert_eq!(results[0].timestamp, "00:01");
+        assert!(results[0].snippet.contains("[[rollback networking]]"));
+    }
+
+    #[test]
+    fn migrates_to_v2_semantic_schema_without_feature_runtime() {
+        let database = Database::open_in_memory().unwrap();
+        let user_version: i64 = database
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let table_count: i64 = database
+            .conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM sqlite_master
+                 WHERE type = 'table' AND name = 'semantic_profile'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(user_version, 2);
+        assert_eq!(table_count, 1);
+    }
+
+    #[test]
+    fn clears_only_tracks_matching_kind() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "local_file".to_string(),
+                source_id: Some("local-file".to_string()),
+                source_url: None,
+                canonical_url: None,
+                local_path: Some("/tmp/local-file.mp4".to_string()),
+                content_hash: Some("local-file".to_string()),
+                title: "Local File".to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(2_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let cues = vec![CueDraft {
+            start_ms: TimeMs(0),
+            end_ms: TimeMs(2_000),
+            text: "rollback networking".to_string(),
+            raw_text: "rollback networking".to_string(),
+        }];
+
+        for kind in ["manual_captions", "asr"] {
+            database
+                .insert_track_with_cues(
+                    &NewTextTrack {
+                        media_id,
+                        kind: kind.to_string(),
+                        language: Some("en".to_string()),
+                        format: "vtt".to_string(),
+                        source_path: None,
+                        is_preferred: kind == "manual_captions",
+                        metadata_json: "{}".to_string(),
+                    },
+                    &cues,
+                )
+                .unwrap();
+        }
+
+        database
+            .clear_media_tracks_by_kind(media_id, "asr")
+            .unwrap();
+
+        let remaining_kinds = database
+            .conn
+            .prepare("SELECT kind FROM text_track WHERE media_id = ?1 ORDER BY kind")
+            .unwrap()
+            .query_map(params![media_id.0], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(remaining_kinds, vec!["manual_captions"]);
+    }
+
+    #[test]
+    fn resolves_youtube_segment_open_target() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "youtube".to_string(),
+                source_id: Some("abc123".to_string()),
+                source_url: Some("https://www.youtube.com/watch?v=abc123".to_string()),
+                canonical_url: None,
+                local_path: None,
+                content_hash: None,
+                title: "Demo Video".to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(6_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let cues = vec![CueDraft {
+            start_ms: TimeMs(1_234),
+            end_ms: TimeMs(3_000),
+            text: "Rollback networking.".to_string(),
+            raw_text: "Rollback networking.".to_string(),
+        }];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "manual_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segments = build_segments(&persisted, SegmentOptions::default());
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+
+        let target = database.open_target_for_segment(SegmentId(1)).unwrap();
+
+        assert_eq!(target.media_id, media_id);
+        assert_eq!(target.target, "https://www.youtube.com/watch?v=abc123&t=1s");
+        assert!(target.is_url);
+    }
+
+    #[test]
+    fn links_collection_items_and_filters_search_results() {
+        let mut database = Database::open_in_memory().unwrap();
+        let collection_id = database
+            .upsert_collection(&NewCollection {
+                kind: "youtube_playlist".to_string(),
+                source_id: Some("PL123".to_string()),
+                source_url: Some("https://www.youtube.com/playlist?list=PL123".to_string()),
+                title: "Playlist".to_string(),
+                author: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+
+        let first_media = insert_searchable_fixture_media(&mut database, "first", "Rollback");
+        let second_media = insert_searchable_fixture_media(&mut database, "second", "Prediction");
+        database
+            .link_collection_item(collection_id, first_media, Some(0))
+            .unwrap();
+
+        let scoped = database
+            .search(&SearchOptions {
+                query: "rollback".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: Some(collection_id.0),
+                limit: 10,
+            })
+            .unwrap();
+        let unscoped = database
+            .search(&SearchOptions {
+                query: "prediction".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: Some(collection_id.0),
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].media_id, first_media);
+        assert!(scoped[0]
+            .collection_titles
+            .contains(&"Playlist".to_string()));
+        assert!(unscoped.is_empty());
+        assert_eq!(database.list_collections().unwrap()[0].id, collection_id);
+        assert_ne!(first_media, second_media);
+    }
+
+    #[cfg(not(feature = "semantic"))]
+    #[test]
+    fn semantic_search_is_not_silently_handled_before_vector_phase() {
+        let database = Database::open_in_memory().unwrap();
+        let error = database
+            .search(&SearchOptions {
+                query: "prediction client".to_string(),
+                mode: QueryMode::Semantic,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("not compiled"));
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn creates_profile_builds_retrieval_docs_and_writes_embeddings() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id =
+            insert_searchable_fixture_media(&mut database, "semantic-docs", "Rollback networking");
+
+        let model_id = database
+            .import_semantic_embedding_model(&SemanticModelImportOptions {
+                model_key: "fake-embedding".to_string(),
+                provider: "fake-local".to_string(),
+                dims: 64,
+                distance_metric: "cosine".to_string(),
+                model_path: "/tmp/fake-embedding".to_string(),
+                model_sha256: Some("abc123".to_string()),
+                license: Some("test-only".to_string()),
+                quantization: None,
+                document_instruction: Some("embed for semantic recall".to_string()),
+                query_instruction: None,
+            })
+            .unwrap();
+        let reranker_model_id = database
+            .import_semantic_reranker_model(&SemanticRerankerModelImportOptions {
+                model_key: "fake-reranker".to_string(),
+                provider: "fake-local".to_string(),
+                model_path: "/tmp/fake-reranker".to_string(),
+                model_sha256: Some("def456".to_string()),
+                license: Some("test-only".to_string()),
+                quantization: None,
+            })
+            .unwrap();
+        let profile_id = database
+            .create_semantic_profile(&SemanticProfileCreateOptions {
+                profile_key: "default-local-v1".to_string(),
+                embedding_model_key: "fake-embedding".to_string(),
+                embedding_provider: "fake-local".to_string(),
+                dims: 64,
+                distance_metric: "cosine".to_string(),
+                reranker_model_key: Some("fake-reranker".to_string()),
+                vector_backend: "sqlite-blob".to_string(),
+                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                document_instruction: Some("embed for semantic recall".to_string()),
+                query_instruction: None,
+            })
+            .unwrap();
+
+        let summary = database
+            .build_retrieval_docs("default-local-v1", None)
+            .unwrap();
+        let second_summary = database
+            .build_retrieval_docs("default-local-v1", Some(media_id))
+            .unwrap();
+        let mut provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
+        let embedding_summary = database
+            .write_semantic_embeddings("default-local-v1", None, &mut provider)
+            .unwrap();
+        let vector_summary = database
+            .rebuild_semantic_vector_index("default-local-v1")
+            .unwrap();
+        let second_embedding_summary = database
+            .write_semantic_embeddings("default-local-v1", Some(media_id), &mut provider)
+            .unwrap();
+        let profiles = database.list_semantic_profiles().unwrap();
+        let models = database.list_semantic_embedding_models().unwrap();
+        let reranker_models = database.list_semantic_reranker_models().unwrap();
+        let retrieval_text: String = database
+            .conn
+            .query_row(
+                "SELECT retrieval_text
+                 FROM segment_retrieval_doc
+                 WHERE profile_id = ?1",
+                params![profile_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let (embedding_count, dims, vector): (i64, i64, Vec<u8>) = database
+            .conn
+            .query_row(
+                "SELECT COUNT(*), MAX(dims), MAX(vector)
+                 FROM segment_embedding
+                 WHERE profile_id = ?1",
+                params![profile_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        let semantic_results = database
+            .search(&SearchOptions {
+                query: "rollback networking".to_string(),
+                mode: QueryMode::Semantic,
+                semantic_profile: Some("default-local-v1".to_string()),
+                explain: true,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+        let hybrid_results = database
+            .search(&SearchOptions {
+                query: "rollback networking".to_string(),
+                mode: QueryMode::Hybrid,
+                semantic_profile: Some("default-local-v1".to_string()),
+                explain: true,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+        let generated_summary = database
+            .update_semantic_generated_fields(
+                "default-local-v1",
+                &[SemanticGeneratedFieldsUpdate {
+                    segment_id: SegmentId(1),
+                    generated_keywords: Some("prediction reconciliation netcode".to_string()),
+                    generated_summary: Some(
+                        "generated summary: rollback networking concept".to_string(),
+                    ),
+                    generator_model_key: "fake-keywords".to_string(),
+                    generator_prompt_version: "fake-keywords-v1".to_string(),
+                }],
+            )
+            .unwrap();
+        let generated_keyword_results = database
+            .search(&SearchOptions {
+                query: "reconciliation".to_string(),
+                mode: QueryMode::Hybrid,
+                semantic_profile: Some("default-local-v1".to_string()),
+                explain: true,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+        let eval_case_id = database
+            .create_search_eval_case(&SearchEvalCaseCreate {
+                query: "rollback networking".to_string(),
+                kind: "exact".to_string(),
+                expected_media_id: Some(media_id),
+                expected_segment_id: Some(SegmentId(1)),
+                expected_start_ms: Some(TimeMs(0)),
+                tolerance_ms: 1_000,
+                notes: Some("hybrid exact fixture".to_string()),
+            })
+            .unwrap();
+        let eval_run = database
+            .run_search_eval(QueryMode::Hybrid, Some("default-local-v1".to_string()), 10)
+            .unwrap();
+
+        assert_eq!(model_id, 1);
+        assert_eq!(reranker_model_id, 1);
+        assert_eq!(summary.profile_id, profile_id);
+        assert_eq!(summary.segments_seen, 1);
+        assert_eq!(summary.docs_written, 1);
+        assert_eq!(second_summary.docs_skipped, 1);
+        assert_eq!(embedding_summary.docs_seen, 1);
+        assert_eq!(embedding_summary.embeddings_written, 1);
+        assert_eq!(embedding_summary.embeddings_failed, 0);
+        assert_eq!(vector_summary.vector_rows_indexed, 1);
+        assert_eq!(second_embedding_summary.embeddings_skipped, 1);
+        assert_eq!(profiles[0].retrieval_doc_count, 1);
+        assert_eq!(models[0].model_sha256.as_deref(), Some("abc123"));
+        assert_eq!(reranker_models[0].model_sha256.as_deref(), Some("def456"));
+        assert!(profiles[0].is_default);
+        assert_eq!(
+            profiles[0].reranker_model_key.as_deref(),
+            Some("fake-reranker")
+        );
+        assert!(retrieval_text.contains("title: semantic-docs"));
+        assert!(retrieval_text.contains("transcript: Rollback networking networking."));
+        assert_eq!(embedding_count, 1);
+        assert_eq!(dims, 64);
+        assert_eq!(fim_semantic::decode_vector(&vector, 64).unwrap().len(), 64);
+        assert_eq!(semantic_results.len(), 1);
+        assert_eq!(semantic_results[0].media_id, media_id);
+        assert_eq!(semantic_results[0].timestamp, "00:00");
+        assert_eq!(
+            semantic_results[0]
+                .scores
+                .as_ref()
+                .and_then(|scores| scores.vector_rank),
+            Some(1)
+        );
+        assert_eq!(
+            semantic_results[0].semantic_profile.as_deref(),
+            Some("default-local-v1")
+        );
+        assert_eq!(hybrid_results.len(), 1);
+        let hybrid_scores = hybrid_results[0].scores.as_ref().unwrap();
+        assert_eq!(hybrid_scores.fts_phrase_rank, Some(1));
+        assert_eq!(hybrid_scores.fts_terms_rank, Some(1));
+        assert_eq!(hybrid_scores.retrieval_doc_fts_rank, Some(1));
+        assert_eq!(hybrid_scores.vector_rank, Some(1));
+        assert!(hybrid_scores.fusion_score.unwrap() > 0.0);
+        assert_eq!(hybrid_scores.reranker_score, Some(1.0));
+        assert!(hybrid_scores.final_score > hybrid_scores.fusion_score.unwrap());
+        assert_eq!(
+            hybrid_results[0].semantic_profile.as_deref(),
+            Some("default-local-v1")
+        );
+        assert_eq!(
+            hybrid_results[0].matched_terms,
+            vec!["rollback".to_string(), "networking".to_string()]
+        );
+        assert_eq!(generated_summary.docs_seen, 1);
+        assert_eq!(generated_summary.docs_updated, 1);
+        let generated_scores = generated_keyword_results[0].scores.as_ref().unwrap();
+        assert_eq!(generated_scores.retrieval_doc_fts_rank, Some(1));
+        assert!(!generated_keyword_results[0]
+            .snippet
+            .contains("reconciliation"));
+        assert!(generated_keyword_results[0].matched_terms.is_empty());
+        assert_eq!(eval_case_id, 1);
+        assert_eq!(eval_run.metrics.case_count, 1);
+        assert_eq!(eval_run.metrics.recall_at_5, 1.0);
+        assert_eq!(eval_run.metrics.mrr_at_10, 1.0);
+        let clear_summary = database
+            .clear_semantic_derived_data("default-local-v1")
+            .unwrap();
+        assert_eq!(clear_summary.retrieval_docs_deleted, 1);
+        assert_eq!(clear_summary.embeddings_deleted, 1);
+        assert_eq!(clear_summary.vector_rows_deleted, 1);
+        assert_eq!(clear_summary.index_states_deleted, 1);
+        assert_eq!(database.list_media().unwrap().len(), 1);
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn unavailable_reranker_preserves_fused_result_with_warning() {
+        let profile = SemanticProfileForBuild {
+            id: 1,
+            profile_key: "degraded".to_string(),
+            embedding_model_key: "fake-embedding".to_string(),
+            embedding_provider: "fake-local".to_string(),
+            embedding_model_path: None,
+            dims: 64,
+            distance_metric: "cosine".to_string(),
+            reranker_model_key: Some("offline-reranker".to_string()),
+            reranker_provider: Some("unsupported-local".to_string()),
+            reranker_model_path: None,
+            vector_backend: "sqlite-blob".to_string(),
+            document_instruction: None,
+            retrieval_doc_version: "retrieval-doc-v1".to_string(),
+        };
+        let scores = SearchScoreBreakdown {
+            fts_phrase_rank: Some(1),
+            fts_terms_rank: None,
+            retrieval_doc_fts_rank: None,
+            vector_rank: Some(2),
+            fusion_score: Some(0.04),
+            reranker_score: None,
+            final_score: 0.04,
+            semantic_profile: Some("degraded".to_string()),
+            warnings: Vec::new(),
+        };
+        let mut candidates = vec![HybridSearchCandidate {
+            result: SearchResult {
+                segment_id: SegmentId(1),
+                media_id: MediaId(1),
+                track_id: TrackId(1),
+                title: "Demo".to_string(),
+                author: None,
+                start_ms: TimeMs(0),
+                end_ms: TimeMs(1_000),
+                timestamp: "00:00".to_string(),
+                snippet: "rollback networking".to_string(),
+                score: 0.04,
+                source_url: None,
+                open_url: None,
+                collection_titles: Vec::new(),
+                scores: Some(scores),
+                matched_terms: Vec::new(),
+                semantic_profile: Some("degraded".to_string()),
+                collapsed_segment_ids: Vec::new(),
+            },
+            ranks: CandidateRanks {
+                fts_phrase_rank: Some(1),
+                fts_terms_rank: None,
+                retrieval_doc_fts_rank: None,
+                vector_rank: Some(2),
+            },
+            vector_similarity: Some(0.5),
+            fusion_score: 0.04,
+        }];
+
+        apply_hybrid_rerank(&profile, "rollback", &mut candidates);
+
+        let scores = candidates[0].result.scores.as_ref().unwrap();
+        assert_eq!(candidates[0].result.score, 0.04);
+        assert_eq!(scores.reranker_score, None);
+        assert_eq!(scores.final_score, 0.04);
+        assert!(scores.warnings[0].contains("unsupported-local"));
+    }
+
+    fn insert_searchable_fixture_media(
+        database: &mut Database,
+        source_id: &str,
+        text: &str,
+    ) -> MediaId {
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "manual_caption".to_string(),
+                source_id: Some(source_id.to_string()),
+                source_url: None,
+                canonical_url: None,
+                local_path: None,
+                content_hash: None,
+                title: source_id.to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(2_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let cues = vec![CueDraft {
+            start_ms: TimeMs(0),
+            end_ms: TimeMs(2_000),
+            text: format!("{text} networking."),
+            raw_text: format!("{text} networking."),
+        }];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "manual_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segments = build_segments(&persisted, SegmentOptions::default());
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+        media_id
+    }
+}

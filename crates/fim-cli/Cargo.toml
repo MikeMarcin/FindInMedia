@@ -1,0 +1,37 @@
+[package]
+name = "fim-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+semantic = ["fim-db/semantic", "fim-query/semantic", "dep:fim-semantic", "fim-semantic/semantic"]
+semantic-qwen3 = ["semantic", "fim-db/semantic-qwen3", "fim-semantic/semantic-qwen3"]
+local-llm = ["fim-db/local-llm", "fim-semantic/local-llm"]
+experimental-gllm = ["fim-db/experimental-gllm", "fim-semantic/experimental-gllm"]
+
+[[bin]]
+name = "fim"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+directories.workspace = true
+fim-core = { path = "../fim-core" }
+fim-db = { path = "../fim-db" }
+fim-export = { path = "../fim-export" }
+fim-ingest = { path = "../fim-ingest" }
+fim-query = { path = "../fim-query" }
+fim-semantic = { path = "../fim-semantic", optional = true }
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+predicates.workspace = true
+tempfile.workspace = true

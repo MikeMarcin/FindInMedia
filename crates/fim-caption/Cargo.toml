@@ -1,0 +1,10 @@
+[package]
+name = "fim-caption"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+fim-core = { path = "../fim-core" }
+thiserror.workspace = true

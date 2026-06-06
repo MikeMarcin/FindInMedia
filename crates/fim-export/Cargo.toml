@@ -1,0 +1,12 @@
+[package]
+name = "fim-export"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+fim-core = { path = "../fim-core" }
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,9 @@
+pub mod fake;
+#[cfg(feature = "semantic")]
+pub mod fastembed;
+#[cfg(feature = "experimental-gllm")]
+pub mod gllm;
+#[cfg(feature = "local-llm")]
+pub mod local_llm_http;
+#[cfg(feature = "semantic")]
+pub mod sqlite_vec;

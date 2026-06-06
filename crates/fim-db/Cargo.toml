@@ -1,0 +1,27 @@
+[package]
+name = "fim-db"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+semantic = ["dep:fim-semantic", "fim-semantic/semantic"]
+semantic-qwen3 = ["semantic", "fim-semantic/semantic-qwen3"]
+local-llm = ["fim-semantic/local-llm"]
+experimental-gllm = ["fim-semantic/experimental-gllm"]
+
+[dependencies]
+anyhow.workspace = true
+fim-core = { path = "../fim-core" }
+fim-query = { path = "../fim-query" }
+fim-semantic = { path = "../fim-semantic", optional = true }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+fim-caption = { path = "../fim-caption" }
+tempfile.workspace = true

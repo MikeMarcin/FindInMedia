@@ -1,0 +1,1185 @@
+import {
+    AboutSlint,
+    Button,
+    CheckBox,
+    ComboBox,
+    LineEdit,
+    ListView,
+    SpinBox,
+    TextEdit
+} from "std-widgets.slint";
+import { Palette } from "std-widgets.slint";
+
+export struct ResultRowData {
+    segment-id: int,
+    media-id: int,
+    title: string,
+    timestamp: string,
+    snippet: string,
+    meta: string,
+    score: string,
+}
+
+export struct MediaRowData {
+    media-id: int,
+    title: string,
+    meta: string,
+}
+
+export struct CollectionRowData {
+    collection-id: int,
+    title: string,
+    meta: string,
+}
+
+component SectionLabel inherits Text {
+    in property <string> value;
+    text: value;
+    color: Palette.foreground.with-alpha(58%);
+    font-size: 11pt;
+    font-weight: 700;
+}
+
+component NavItem inherits Rectangle {
+    in property <string> value;
+    in property <bool> active;
+    callback clicked();
+
+    height: 26px;
+    min-width: 66px;
+    border-radius: 6px;
+    background: root.active ? Palette.selection-background.with-alpha(14%) : #00000000;
+    border-width: root.active ? 1px : 0px;
+    border-color: Palette.border.with-alpha(30%);
+
+    Text {
+        text: root.value;
+        color: root.active ? Palette.foreground : Palette.foreground.with-alpha(68%);
+        font-size: 10pt;
+        font-weight: root.active ? 650 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component SettingsNavItem inherits Rectangle {
+    in property <string> value;
+    in property <bool> active;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 8px;
+    background: root.active ? Palette.selection-background.with-alpha(22%) : #00000000;
+
+    Text {
+        text: root.value;
+        color: root.active ? Palette.foreground : Palette.foreground.with-alpha(72%);
+        font-size: 12pt;
+        font-weight: root.active ? 700 : 600;
+        x: 14px;
+        width: parent.width - 28px;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Settings";
+    preferred-width: 780px;
+    preferred-height: 560px;
+    min-width: 700px;
+    min-height: 480px;
+
+    in-out property <int> active-section: 0;
+    in-out property <int> theme-index: 0;
+    in-out property <int> search-mode-index: 0;
+    in-out property <string> semantic-profile;
+    in-out property <bool> explain-search: false;
+    in-out property <bool> offline-search: true;
+    in-out property <int> export-format-index: 0;
+    in-out property <bool> cleanup-enabled: false;
+    in-out property <string> cleanup-command;
+    in-out property <string> cleanup-args;
+    in-out property <string> cleanup-model;
+    in-out property <string> database-path: "Loading";
+    in-out property <string> data-dir: "Loading";
+    in-out property <string> ytdlp-status: "Checking";
+    in-out property <string> ffmpeg-status: "Checking";
+    in-out property <string> semantic-status: "Checking";
+
+    callback apply-settings();
+    callback theme-changed(int);
+    callback close-requested();
+
+    changed theme-index => {
+        Palette.color-scheme = root.theme-index == 1 ? ColorScheme.dark : root.theme-index == 2 ? ColorScheme.light : ColorScheme.unknown;
+        root.theme-changed(root.theme-index);
+    }
+
+    background: Palette.background;
+
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        background: Palette.background;
+
+        HorizontalLayout {
+            spacing: 0px;
+
+            Rectangle {
+                width: 190px;
+                background: Palette.background;
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+
+                    SettingsNavItem {
+                        value: "General";
+                        active: root.active-section == 0;
+                        clicked => {
+                            root.active-section = 0;
+                        }
+                    }
+                    SettingsNavItem {
+                        value: "Appearance";
+                        active: root.active-section == 1;
+                        clicked => {
+                            root.active-section = 1;
+                        }
+                    }
+                    SettingsNavItem {
+                        value: "Search";
+                        active: root.active-section == 2;
+                        clicked => {
+                            root.active-section = 2;
+                        }
+                    }
+                    SettingsNavItem {
+                        value: "Export";
+                        active: root.active-section == 3;
+                        clicked => {
+                            root.active-section = 3;
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+
+            Rectangle {
+                width: 1px;
+                background: Palette.border.with-alpha(24%);
+            }
+
+            Rectangle {
+                background: Palette.alternate-background;
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 16px;
+
+                if root.active-section == 0 : VerticalLayout {
+                    spacing: 14px;
+
+                    Text {
+                        text: "General";
+                        font-size: 18pt;
+                        font-weight: 800;
+                    }
+
+                    Rectangle {
+                        height: 250px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Palette.border.with-alpha(45%);
+                        background: Palette.control-background;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            SectionLabel { value: "APPLICATION"; }
+                            Text { text: "Database"; font-weight: 700; }
+                            Text { text: root.database-path; wrap: word-wrap; color: Palette.foreground.with-alpha(66%); }
+                            Text { text: "Data directory"; font-weight: 700; }
+                            Text { text: root.data-dir; wrap: word-wrap; color: Palette.foreground.with-alpha(66%); }
+                            Text { text: "yt-dlp: " + root.ytdlp-status; color: Palette.foreground.with-alpha(78%); }
+                            Text { text: "ffmpeg: " + root.ffmpeg-status; color: Palette.foreground.with-alpha(78%); }
+                            Text { text: "Semantic: " + root.semantic-status; wrap: word-wrap; color: Palette.foreground.with-alpha(78%); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 92px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Palette.border.with-alpha(45%);
+                        background: Palette.control-background;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+                            SectionLabel { value: "ABOUT"; }
+                            AboutSlint {}
+                        }
+                    }
+                }
+
+                if root.active-section == 1 : VerticalLayout {
+                    spacing: 14px;
+
+                    Text {
+                        text: "Appearance";
+                        font-size: 18pt;
+                        font-weight: 800;
+                    }
+
+                    Rectangle {
+                        height: 92px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Palette.border.with-alpha(45%);
+                        background: Palette.control-background;
+
+                        HorizontalLayout {
+                            padding: 14px;
+                            spacing: 18px;
+
+                            VerticalLayout {
+                                spacing: 4px;
+                                Text { text: "Theme"; font-weight: 700; }
+                                Text {
+                                    text: "Use the system appearance or choose an explicit app theme.";
+                                    color: Palette.foreground.with-alpha(62%);
+                                }
+                            }
+
+                            ComboBox {
+                                model: ["System", "Dark", "Light"];
+                                current-index <=> root.theme-index;
+                                width: 150px;
+                            }
+                        }
+                    }
+                }
+
+                if root.active-section == 2 : VerticalLayout {
+                    spacing: 14px;
+
+                    Text {
+                        text: "Search";
+                        font-size: 18pt;
+                        font-weight: 800;
+                    }
+
+                    Rectangle {
+                        height: 220px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Palette.border.with-alpha(45%);
+                        background: Palette.control-background;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+
+                            SectionLabel { value: "DEFAULTS"; }
+                            ComboBox {
+                                model: ["Auto", "Lexical", "Phrase", "Terms", "Semantic", "Hybrid"];
+                                current-index <=> root.search-mode-index;
+                            }
+                            LineEdit {
+                                text <=> root.semantic-profile;
+                                placeholder-text: "Semantic profile";
+                            }
+                            CheckBox {
+                                text: "Explain ranking";
+                                checked <=> root.explain-search;
+                            }
+                            CheckBox {
+                                text: "Offline semantic search";
+                                checked <=> root.offline-search;
+                            }
+                        }
+                    }
+                }
+
+                if root.active-section == 3 : VerticalLayout {
+                    spacing: 14px;
+
+                    Text {
+                        text: "Export";
+                        font-size: 18pt;
+                        font-weight: 800;
+                    }
+
+                    Rectangle {
+                        height: 260px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Palette.border.with-alpha(45%);
+                        background: Palette.control-background;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+
+                            SectionLabel { value: "TRANSCRIPT EXPORTS"; }
+                            ComboBox {
+                                model: ["Markdown", "Text", "JSON", "VTT", "SRT"];
+                                current-index <=> root.export-format-index;
+                            }
+                            CheckBox {
+                                text: "Cleanup Markdown/Text exports";
+                                checked <=> root.cleanup-enabled;
+                            }
+                            LineEdit {
+                                text <=> root.cleanup-command;
+                                placeholder-text: "Cleanup command";
+                                enabled: root.cleanup-enabled;
+                            }
+                            LineEdit {
+                                text <=> root.cleanup-args;
+                                placeholder-text: "Cleanup args";
+                                enabled: root.cleanup-enabled;
+                            }
+                            LineEdit {
+                                text <=> root.cleanup-model;
+                                placeholder-text: "Cleanup model";
+                                enabled: root.cleanup-enabled;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 10px;
+
+                    Button {
+                        text: "Apply";
+                        clicked => {
+                            root.apply-settings();
+                        }
+                    }
+                    Button {
+                        text: "Done";
+                        clicked => {
+                            root.apply-settings();
+                            root.close-requested();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+}
+
+component TimePill inherits Rectangle {
+    in property <string> value;
+    background: Palette.selection-background.with-alpha(28%);
+    border-color: Palette.border.with-alpha(70%);
+    border-width: 1px;
+    border-radius: 6px;
+    min-width: 58px;
+    height: 24px;
+
+    Text {
+        text: root.value;
+        color: Palette.foreground;
+        font-size: 9pt;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component ResultRow inherits Rectangle {
+    in property <ResultRowData> data;
+    in property <int> active-segment-id;
+    callback chosen(int, int, string, string, string);
+
+    height: 74px;
+    border-width: 1px;
+    border-color: root.data.segment-id == root.active-segment-id ? Palette.accent-background : Palette.border.with-alpha(72%);
+    border-radius: 8px;
+    background: root.data.segment-id == root.active-segment-id ? Palette.selection-background.with-alpha(26%) : Palette.control-background;
+
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 10px;
+
+        TimePill { value: root.data.timestamp; }
+
+        VerticalLayout {
+            spacing: 5px;
+            Text {
+                text: root.data.title;
+                color: Palette.foreground;
+                font-size: 11pt;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.snippet;
+                color: Palette.foreground.with-alpha(84%);
+                font-size: 10pt;
+                wrap: word-wrap;
+                height: 28px;
+            }
+            Text {
+                text: root.data.meta;
+                color: Palette.foreground.with-alpha(52%);
+                font-size: 9pt;
+                overflow: elide;
+            }
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.snippet);
+        }
+    }
+}
+
+component MediaRow inherits Rectangle {
+    in property <MediaRowData> data;
+    callback chosen(int, string);
+    callback open(int);
+
+    height: 60px;
+    border-width: 1px;
+    border-color: Palette.border.with-alpha(72%);
+    border-radius: 8px;
+    background: Palette.control-background;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: root.data.title;
+                font-size: 12pt;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.meta;
+                color: Palette.foreground.with-alpha(56%);
+                font-size: 11pt;
+                overflow: elide;
+            }
+        }
+
+        Button {
+            text: "Open";
+            clicked => {
+                root.open(root.data.media-id);
+            }
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.chosen(root.data.media-id, root.data.title);
+        }
+    }
+}
+
+component CollectionRow inherits Rectangle {
+    in property <CollectionRowData> data;
+
+    height: 48px;
+    border-width: 1px;
+    border-color: Palette.border.with-alpha(72%);
+    border-radius: 8px;
+    background: Palette.control-background;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 3px;
+        Text {
+            text: root.data.title;
+            font-size: 12pt;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: root.data.meta;
+            color: Palette.foreground.with-alpha(56%);
+            font-size: 11pt;
+            overflow: elide;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Find in Media";
+    preferred-width: 960px;
+    preferred-height: 600px;
+    min-width: 760px;
+    min-height: 460px;
+
+    in-out property <int> active-view: 0;
+    in-out property <int> theme-index: 0;
+    in-out property <string> search-query;
+    in-out property <int> scope-index: 0;
+    in-out property <[string]> scope-options: ["All indexed media"];
+    in-out property <int> search-mode-index: 0;
+    in-out property <string> semantic-profile;
+    in-out property <bool> explain-search: false;
+    in-out property <bool> offline-search: true;
+    in-out property <bool> search-busy: false;
+    in-out property <[ResultRowData]> results;
+    in-out property <int> selected-segment-id: 0;
+    in-out property <int> selected-media-id: 0;
+    in-out property <string> selected-title;
+    in-out property <string> selected-timestamp;
+    in-out property <string> selected-snippet;
+    in-out property <string> transcript-title;
+    in-out property <string> transcript-text;
+    in-out property <bool> transcript-busy: false;
+    in-out property <[MediaRowData]> media;
+    in-out property <[CollectionRowData]> collections;
+    in-out property <bool> library-busy: false;
+    in-out property <string> media-count: "0 media indexed";
+    in-out property <string> database-path: "Loading";
+    in-out property <string> data-dir: "Loading";
+    in-out property <string> ytdlp-status: "Checking";
+    in-out property <string> ffmpeg-status: "Checking";
+    in-out property <string> semantic-status: "Checking";
+    in-out property <bool> show-import-dialog: false;
+    in-out property <string> import-input;
+    in-out property <string> import-title;
+    in-out property <string> import-language: "en";
+    in-out property <bool> import-refresh: false;
+    in-out property <bool> import-transcribe: false;
+    in-out property <int> import-limit: 5;
+    in-out property <string> whisper-model;
+    in-out property <bool> import-busy: false;
+    in-out property <int> export-format-index: 0;
+    in-out property <bool> cleanup-enabled: false;
+    in-out property <string> cleanup-command;
+    in-out property <string> cleanup-args;
+    in-out property <string> cleanup-model;
+    in-out property <string> status-message;
+    in-out property <string> error-message;
+
+    callback search-edited(string);
+    callback search-submitted(string);
+    callback scope-changed(int);
+    callback choose-import-file();
+    callback run-import();
+    callback refresh-library();
+    callback select-result(int, int, string, string, string);
+    callback select-media(int, string);
+    callback open-selected();
+    callback open-media(int);
+    callback export-selected();
+    callback open-settings();
+    callback quit-requested();
+
+    changed theme-index => {
+        Palette.color-scheme = root.theme-index == 1 ? ColorScheme.dark : root.theme-index == 2 ? ColorScheme.light : ColorScheme.unknown;
+    }
+
+    background: Palette.background;
+
+    Rectangle {
+        background: Palette.background;
+
+        VerticalLayout {
+            spacing: 0px;
+
+            Rectangle {
+                height: 40px;
+                background: Palette.background;
+
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    NavItem {
+                        value: "Search";
+                        active: root.active-view == 0;
+                        clicked => {
+                            root.active-view = 0;
+                        }
+                    }
+                    NavItem {
+                        value: "Library";
+                        active: root.active-view == 1;
+                        clicked => {
+                            root.active-view = 1;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Palette.border.with-alpha(24%);
+            }
+
+            if root.active-view == 0 : Rectangle {
+                vertical-stretch: 1;
+                background: Palette.alternate-background;
+
+                if root.search-query == "" && root.results.length == 0 && !root.search-busy : Rectangle {
+                    width: parent.width > 900px ? 700px : parent.width - 88px;
+                    height: 126px;
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height > 600px ? 92px : 58px;
+                    background: #00000000;
+
+                    Text {
+                        text: "Search spoken media";
+                        y: 0px;
+                        height: 40px;
+                        width: parent.width;
+                        color: Palette.foreground;
+                        font-size: 23pt;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        y: 62px;
+                        height: 54px;
+                        width: parent.width;
+                        border-width: 1px;
+                        border-color: Palette.border.with-alpha(72%);
+                        border-radius: 9px;
+                        background: Palette.control-background;
+
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 10px;
+
+                            LineEdit {
+                                text <=> root.search-query;
+                                placeholder-text: "Search spoken media";
+                                font-size: 15pt;
+                                horizontal-stretch: 1;
+                                edited(text) => {
+                                    root.search-edited(text);
+                                }
+                                accepted(text) => {
+                                    root.search-submitted(text);
+                                }
+                            }
+
+                            Button {
+                                text: "Search";
+                                width: 80px;
+                                clicked => {
+                                    root.search-submitted(root.search-query);
+                                }
+                            }
+
+                            Button {
+                                text: "+";
+                                width: 42px;
+                                enabled: !root.import-busy;
+                                clicked => {
+                                    root.show-import-dialog = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.error-message != "" : Text {
+                        text: root.error-message;
+                        y: 120px;
+                        height: 18px;
+                        width: parent.width;
+                        color: #ff8a80;
+                        font-size: 11pt;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                if root.search-query != "" || root.results.length > 0 || root.search-busy : VerticalLayout {
+                    spacing: 0px;
+
+                    Rectangle {
+                        height: 62px;
+                        background: Palette.background;
+
+                        HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 10px;
+
+                            LineEdit {
+                                text <=> root.search-query;
+                                placeholder-text: "Search spoken media";
+                                font-size: 12pt;
+                                horizontal-stretch: 1;
+                                edited(text) => {
+                                    root.search-edited(text);
+                                }
+                                accepted(text) => {
+                                    root.search-submitted(text);
+                                }
+                            }
+
+                            Button {
+                                text: root.search-busy ? "Searching" : "Search";
+                                width: 86px;
+                                enabled: !root.search-busy;
+                                clicked => {
+                                    root.search-submitted(root.search-query);
+                                }
+                            }
+
+                            Button {
+                                text: "+";
+                                width: 42px;
+                                enabled: !root.import-busy;
+                                clicked => {
+                                    root.show-import-dialog = true;
+                                }
+                            }
+
+                            if root.scope-options.length > 1 : ComboBox {
+                                model: root.scope-options;
+                                current-index <=> root.scope-index;
+                                selected(value) => {
+                                    root.scope-changed(root.scope-index);
+                                }
+                                width: 190px;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Palette.border.with-alpha(22%);
+                    }
+
+                    if root.error-message != "" : Rectangle {
+                        height: 34px;
+                        background: #8b1f1f28;
+                        Text {
+                            text: root.error-message;
+                            color: Palette.foreground;
+                            vertical-alignment: center;
+                            x: 18px;
+                            width: parent.width - 36px;
+                            font-size: 10pt;
+                            overflow: elide;
+                        }
+                    }
+
+                    if root.results.length == 0 : Rectangle {
+                        vertical-stretch: 1;
+                        background: Palette.alternate-background;
+
+                        if root.search-query != "" || root.search-busy : Text {
+                            text: root.search-busy ? "Searching" : "No results";
+                            color: Palette.foreground.with-alpha(48%);
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            font-size: 11pt;
+                        }
+                    }
+
+                    if root.results.length > 0 : HorizontalLayout {
+                        padding: 14px;
+                        spacing: 14px;
+
+                        Rectangle {
+                            horizontal-stretch: 2;
+                            border-width: 1px;
+                            border-color: Palette.border.with-alpha(62%);
+                            border-radius: 7px;
+                            background: Palette.alternate-background;
+
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Results";
+                                        font-size: 12pt;
+                                        font-weight: 800;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: "\{root.results.length}";
+                                        color: Palette.foreground.with-alpha(52%);
+                                    }
+                                }
+
+                                ListView {
+                                    for result in root.results : ResultRow {
+                                        data: result;
+                                        active-segment-id: root.selected-segment-id;
+                                        chosen(segment-id, media-id, title, timestamp, snippet) => {
+                                            root.select-result(segment-id, media-id, title, timestamp, snippet);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-width: 1px;
+                            border-color: Palette.border.with-alpha(62%);
+                            border-radius: 7px;
+                            background: Palette.alternate-background;
+
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    Text {
+                                        text: "Context";
+                                        font-size: 12pt;
+                                        font-weight: 800;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Button {
+                                        text: "Open";
+                                        enabled: root.selected-segment-id > 0;
+                                        clicked => {
+                                            root.open-selected();
+                                        }
+                                    }
+                                }
+
+                                if root.selected-segment-id > 0 : Rectangle {
+                                    height: 92px;
+                                    border-width: 1px;
+                                    border-color: Palette.border.with-alpha(70%);
+                                    border-radius: 7px;
+                                    background: Palette.control-background;
+
+                                    VerticalLayout {
+                                        padding: 9px;
+                                        spacing: 5px;
+                                        TimePill { value: root.selected-timestamp; }
+                                        Text {
+                                            text: root.selected-title;
+                                            font-size: 11pt;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: root.selected-snippet;
+                                            wrap: word-wrap;
+                                            color: Palette.foreground.with-alpha(74%);
+                                        }
+                                    }
+                                }
+
+                                TextEdit {
+                                    text: root.transcript-busy ? "Loading transcript..." : root.transcript-text;
+                                    read-only: true;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.active-view == 1 : Rectangle {
+                vertical-stretch: 1;
+                background: Palette.background;
+
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 16px;
+
+                    HorizontalLayout {
+                        Text {
+                            text: "Library";
+                            font-size: 18pt;
+                            font-weight: 800;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: root.media-count;
+                            color: Palette.foreground.with-alpha(56%);
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            text: root.library-busy ? "Refreshing" : "Refresh";
+                            enabled: !root.library-busy;
+                            clicked => {
+                                root.refresh-library();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 18px;
+
+                        Rectangle {
+                            horizontal-stretch: 2;
+                            border-width: 1px;
+                            border-color: Palette.border.with-alpha(62%);
+                            border-radius: 9px;
+                            background: Palette.alternate-background;
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                SectionLabel { value: "MEDIA"; }
+                                if root.media.length == 0 : Text {
+                                    text: "No media indexed";
+                                    color: Palette.foreground.with-alpha(56%);
+                                    horizontal-alignment: center;
+                                }
+                                if root.media.length > 0 : ListView {
+                                    for item in root.media : MediaRow {
+                                        data: item;
+                                        chosen(media-id, title) => {
+                                            root.select-media(media-id, title);
+                                        }
+                                        open(media-id) => {
+                                            root.open-media(media-id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-width: 1px;
+                            border-color: Palette.border.with-alpha(62%);
+                            border-radius: 9px;
+                            background: Palette.alternate-background;
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                SectionLabel { value: "COLLECTIONS"; }
+                                if root.collections.length == 0 : Text {
+                                    text: "No collections";
+                                    color: Palette.foreground.with-alpha(56%);
+                                    horizontal-alignment: center;
+                                }
+                                if root.collections.length > 0 : ListView {
+                                    for collection in root.collections : CollectionRow {
+                                        data: collection;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Palette.border.with-alpha(26%);
+            }
+
+            Rectangle {
+                height: 30px;
+                background: Palette.control-background;
+
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 12px;
+                    alignment: start;
+
+                    Text {
+                        text: root.error-message != "" ? root.error-message : root.status-message != "" ? root.status-message + " • " + root.media-count : root.search-busy ? "Searching • " + root.media-count : root.results.length == 1 ? "1 result • " + root.media-count : root.results.length > 1 ? "\{root.results.length} results • " + root.media-count : root.media-count;
+                        color: root.error-message != "" ? #d4483b : Palette.foreground.with-alpha(56%);
+                        font-size: 10pt;
+                        font-weight: 600;
+                        overflow: elide;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.show-import-dialog : Rectangle {
+        z: 10;
+        background: #00000088;
+
+        Rectangle {
+            width: 620px;
+            height: 378px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: Palette.border.with-alpha(72%);
+            background: Palette.background;
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    Text {
+                        text: "Add Media";
+                        font-size: 18pt;
+                        font-weight: 800;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Close";
+                        enabled: !root.import-busy;
+                        clicked => {
+                            root.show-import-dialog = false;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 64px;
+                    border-width: 1px;
+                    border-color: Palette.border.with-alpha(70%);
+                    border-radius: 8px;
+                    background: Palette.control-background;
+
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 10px;
+
+                        LineEdit {
+                            text <=> root.import-input;
+                            placeholder-text: "URL or local file path";
+                            font-size: 13pt;
+                            horizontal-stretch: 1;
+                        }
+
+                        Button {
+                            text: "Choose File";
+                            enabled: !root.import-busy;
+                            clicked => {
+                                root.choose-import-file();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 140px;
+                    border-width: 1px;
+                    border-color: Palette.border.with-alpha(54%);
+                    border-radius: 8px;
+                    background: Palette.alternate-background.with-alpha(76%);
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+
+                        SectionLabel { value: "OPTIONS"; }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            LineEdit {
+                                text <=> root.import-title;
+                                placeholder-text: "Optional title";
+                                horizontal-stretch: 1;
+                            }
+                            LineEdit {
+                                text <=> root.import-language;
+                                width: 80px;
+                                placeholder-text: "en";
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 14px;
+                            CheckBox {
+                                text: "Refresh existing";
+                                checked <=> root.import-refresh;
+                            }
+                            CheckBox {
+                                text: "Transcribe local media";
+                                checked <=> root.import-transcribe;
+                            }
+                            Text {
+                                text: "Limit";
+                                vertical-alignment: center;
+                                color: Palette.foreground.with-alpha(64%);
+                            }
+                            SpinBox {
+                                value <=> root.import-limit;
+                                minimum: 1;
+                                maximum: 500;
+                                width: 94px;
+                            }
+                        }
+
+                        LineEdit {
+                            text <=> root.whisper-model;
+                            placeholder-text: "Whisper model path";
+                            enabled: root.import-transcribe;
+                        }
+                    }
+                }
+
+                if root.error-message != "" : Text {
+                    text: root.error-message;
+                    color: #ff8a80;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    Button {
+                        text: "Cancel";
+                        enabled: !root.import-busy;
+                        clicked => {
+                            root.show-import-dialog = false;
+                        }
+                    }
+                    Button {
+                        text: root.import-busy ? "Importing" : "Import";
+                        enabled: !root.import-busy && root.import-input != "";
+                        clicked => {
+                            root.run-import();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
