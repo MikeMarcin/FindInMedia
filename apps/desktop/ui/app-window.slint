@@ -96,6 +96,7 @@ component SettingsNavItem inherits Rectangle {
 
 export component SettingsWindow inherits Window {
     title: "Settings";
+    icon: @image-url("../assets/FindInMedia.png");
     preferred-width: 780px;
     preferred-height: 560px;
     min-width: 700px;
@@ -461,37 +462,62 @@ component ResultRow inherits Rectangle {
 
 component MediaRow inherits Rectangle {
     in property <MediaRowData> data;
+    in property <int> active-media-id;
     callback chosen(int, string);
     callback open(int);
 
-    height: 60px;
-    border-width: 1px;
-    border-color: Palette.border.with-alpha(72%);
-    border-radius: 8px;
-    background: Palette.control-background;
+    height: 72px;
+    border-width: root.data.media-id == root.active-media-id ? 1px : 0px;
+    border-color: Palette.accent-background.with-alpha(86%);
+    border-radius: 7px;
+    background: root.data.media-id == root.active-media-id ? Palette.selection-background.with-alpha(24%) : #00000000;
 
     HorizontalLayout {
-        padding: 12px;
+        padding-left: 14px;
+        padding-right: 10px;
+        padding-top: 10px;
+        padding-bottom: 10px;
         spacing: 12px;
 
+        Rectangle {
+            width: 34px;
+            height: 34px;
+            border-radius: 8px;
+            background: Palette.selection-background.with-alpha(root.data.media-id == root.active-media-id ? 32% : 15%);
+            border-width: 1px;
+            border-color: Palette.border.with-alpha(42%);
+
+            Text {
+                text: "M";
+                color: Palette.foreground.with-alpha(76%);
+                font-size: 10pt;
+                font-weight: 800;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
         VerticalLayout {
-            spacing: 4px;
+            horizontal-stretch: 1;
+            spacing: 5px;
             Text {
                 text: root.data.title;
-                font-size: 12pt;
-                font-weight: 700;
+                font-size: 11pt;
+                font-weight: 760;
                 overflow: elide;
             }
             Text {
                 text: root.data.meta;
-                color: Palette.foreground.with-alpha(56%);
-                font-size: 11pt;
+                color: Palette.foreground.with-alpha(54%);
+                font-size: 9pt;
+                font-weight: 600;
                 overflow: elide;
             }
         }
 
         Button {
             text: "Open";
+            width: 68px;
             clicked => {
                 root.open(root.data.media-id);
             }
@@ -499,6 +525,8 @@ component MediaRow inherits Rectangle {
     }
 
     TouchArea {
+        width: parent.width - 82px;
+        height: parent.height;
         clicked => {
             root.chosen(root.data.media-id, root.data.title);
         }
@@ -508,32 +536,89 @@ component MediaRow inherits Rectangle {
 component CollectionRow inherits Rectangle {
     in property <CollectionRowData> data;
 
-    height: 48px;
-    border-width: 1px;
-    border-color: Palette.border.with-alpha(72%);
-    border-radius: 8px;
-    background: Palette.control-background;
+    height: 58px;
+    border-width: 0px;
+    border-radius: 7px;
+    background: #00000000;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 7px;
+            background: Palette.selection-background.with-alpha(15%);
+            border-width: 1px;
+            border-color: Palette.border.with-alpha(38%);
+
+            Text {
+                text: "C";
+                color: Palette.foreground.with-alpha(68%);
+                font-size: 9pt;
+                font-weight: 800;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 3px;
+            Text {
+                text: root.data.title;
+                font-size: 10pt;
+                font-weight: 720;
+                overflow: elide;
+            }
+            Text {
+                text: root.data.meta;
+                color: Palette.foreground.with-alpha(52%);
+                font-size: 9pt;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component LibraryEmptyState inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+
+    background: #00000000;
 
     VerticalLayout {
-        padding: 10px;
-        spacing: 3px;
+        padding: 24px;
+        spacing: 8px;
+
+        Rectangle { vertical-stretch: 1; }
+
         Text {
-            text: root.data.title;
+            text: root.title;
+            color: Palette.foreground.with-alpha(72%);
             font-size: 12pt;
-            font-weight: 700;
+            font-weight: 760;
+            horizontal-alignment: center;
             overflow: elide;
         }
         Text {
-            text: root.data.meta;
-            color: Palette.foreground.with-alpha(56%);
-            font-size: 11pt;
-            overflow: elide;
+            text: root.detail;
+            color: Palette.foreground.with-alpha(48%);
+            font-size: 10pt;
+            wrap: word-wrap;
+            horizontal-alignment: center;
         }
+
+        Rectangle { vertical-stretch: 1; }
     }
 }
 
 export component AppWindow inherits Window {
     title: "Find in Media";
+    icon: @image-url("../assets/FindInMedia.png");
     preferred-width: 960px;
     preferred-height: 600px;
     min-width: 760px;
@@ -918,55 +1003,124 @@ export component AppWindow inherits Window {
 
             if root.active-view == 1 : Rectangle {
                 vertical-stretch: 1;
-                background: Palette.background;
+                background: Palette.alternate-background;
 
                 VerticalLayout {
-                    padding: 22px;
-                    spacing: 16px;
+                    spacing: 0px;
 
-                    HorizontalLayout {
-                        Text {
-                            text: "Library";
-                            font-size: 18pt;
-                            font-weight: 800;
-                            horizontal-stretch: 1;
-                        }
-                        Text {
-                            text: root.media-count;
-                            color: Palette.foreground.with-alpha(56%);
-                            vertical-alignment: center;
-                        }
-                        Button {
-                            text: root.library-busy ? "Refreshing" : "Refresh";
-                            enabled: !root.library-busy;
-                            clicked => {
-                                root.refresh-library();
+                    Rectangle {
+                        height: 96px;
+                        background: Palette.background;
+
+                        HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            padding-top: 14px;
+                            padding-bottom: 14px;
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 5px;
+
+                                SectionLabel { value: "LIBRARY"; }
+                                Text {
+                                    text: "Indexed media";
+                                    font-size: 19pt;
+                                    font-weight: 820;
+                                    color: Palette.foreground;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.library-busy ? "Refreshing library" : root.collections.length == 1 ? root.media-count + " • 1 collection" : root.media-count + " • \{root.collections.length} collections";
+                                    color: Palette.foreground.with-alpha(56%);
+                                    font-size: 10pt;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Button {
+                                text: "Import";
+                                width: 86px;
+                                height: 34px;
+                                enabled: !root.import-busy;
+                                clicked => {
+                                    root.show-import-dialog = true;
+                                }
+                            }
+
+                            Button {
+                                text: root.library-busy ? "Refreshing" : "Refresh";
+                                width: 96px;
+                                height: 34px;
+                                enabled: !root.library-busy;
+                                clicked => {
+                                    root.refresh-library();
+                                }
                             }
                         }
                     }
 
+                    Rectangle {
+                        height: 1px;
+                        background: Palette.border.with-alpha(22%);
+                    }
+
+                    if root.error-message != "" : Rectangle {
+                        height: 34px;
+                        background: #8b1f1f28;
+                        Text {
+                            text: root.error-message;
+                            color: Palette.foreground;
+                            vertical-alignment: center;
+                            x: 18px;
+                            width: parent.width - 36px;
+                            font-size: 10pt;
+                            overflow: elide;
+                        }
+                    }
+
                     HorizontalLayout {
-                        spacing: 18px;
+                        padding: 14px;
+                        spacing: 14px;
 
                         Rectangle {
-                            horizontal-stretch: 2;
+                            horizontal-stretch: 3;
                             border-width: 1px;
-                            border-color: Palette.border.with-alpha(62%);
-                            border-radius: 9px;
-                            background: Palette.alternate-background;
+                            border-color: Palette.border.with-alpha(58%);
+                            border-radius: 8px;
+                            background: Palette.background;
 
                             VerticalLayout {
                                 padding: 12px;
-                                spacing: 10px;
-                                SectionLabel { value: "MEDIA"; }
-                                if root.media.length == 0 : Text {
-                                    text: "No media indexed";
-                                    color: Palette.foreground.with-alpha(56%);
-                                    horizontal-alignment: center;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    SectionLabel {
+                                        value: "MEDIA";
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: "\{root.media.length}";
+                                        color: Palette.foreground.with-alpha(52%);
+                                        font-size: 10pt;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
                                 }
+
+                                if root.media.length == 0 : LibraryEmptyState {
+                                    title: "No media indexed";
+                                    detail: "Library is empty.";
+                                    vertical-stretch: 1;
+                                }
+
                                 if root.media.length > 0 : ListView {
                                     for item in root.media : MediaRow {
                                         data: item;
+                                        active-media-id: root.selected-media-id;
                                         chosen(media-id, title) => {
                                             root.select-media(media-id, title);
                                         }
@@ -978,25 +1132,116 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-width: 1px;
-                            border-color: Palette.border.with-alpha(62%);
-                            border-radius: 9px;
-                            background: Palette.alternate-background;
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            spacing: 14px;
 
-                            VerticalLayout {
-                                padding: 12px;
-                                spacing: 10px;
-                                SectionLabel { value: "COLLECTIONS"; }
-                                if root.collections.length == 0 : Text {
-                                    text: "No collections";
-                                    color: Palette.foreground.with-alpha(56%);
-                                    horizontal-alignment: center;
+                            Rectangle {
+                                vertical-stretch: 2;
+                                border-width: 1px;
+                                border-color: Palette.border.with-alpha(58%);
+                                border-radius: 8px;
+                                background: Palette.background;
+
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 10px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        SectionLabel {
+                                            value: "DETAILS";
+                                            horizontal-stretch: 1;
+                                        }
+
+                                        Button {
+                                            text: "Open";
+                                            enabled: root.selected-media-id > 0;
+                                            clicked => {
+                                                root.open-media(root.selected-media-id);
+                                            }
+                                        }
+
+                                        Button {
+                                            text: "Export";
+                                            enabled: root.selected-media-id > 0 && !root.transcript-busy;
+                                            clicked => {
+                                                root.export-selected();
+                                            }
+                                        }
+                                    }
+
+                                    if root.selected-media-id == 0 : LibraryEmptyState {
+                                        title: root.media.length == 0 ? "Library is empty" : "No media selected";
+                                        detail: root.media.length == 0 ? "" : "Transcript preview is empty.";
+                                        vertical-stretch: 1;
+                                    }
+
+                                    if root.selected-media-id > 0 : VerticalLayout {
+                                        spacing: 9px;
+
+                                        Text {
+                                            text: root.transcript-title != "" ? root.transcript-title : root.selected-title;
+                                            color: Palette.foreground;
+                                            font-size: 15pt;
+                                            font-weight: 780;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: root.transcript-busy ? "Loading transcript" : "Transcript preview";
+                                            color: Palette.foreground.with-alpha(52%);
+                                            font-size: 10pt;
+                                            font-weight: 650;
+                                            overflow: elide;
+                                        }
+
+                                        TextEdit {
+                                            text: root.transcript-busy ? "Loading transcript..." : root.transcript-text;
+                                            read-only: true;
+                                            wrap: word-wrap;
+                                            vertical-stretch: 1;
+                                        }
+                                    }
                                 }
-                                if root.collections.length > 0 : ListView {
-                                    for collection in root.collections : CollectionRow {
-                                        data: collection;
+                            }
+
+                            Rectangle {
+                                vertical-stretch: 1;
+                                border-width: 1px;
+                                border-color: Palette.border.with-alpha(58%);
+                                border-radius: 8px;
+                                background: Palette.background;
+
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 8px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        SectionLabel {
+                                            value: "COLLECTIONS";
+                                            horizontal-stretch: 1;
+                                        }
+                                        Text {
+                                            text: "\{root.collections.length}";
+                                            color: Palette.foreground.with-alpha(52%);
+                                            font-size: 10pt;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    if root.collections.length == 0 : LibraryEmptyState {
+                                        title: "No collections";
+                                        detail: "No grouped media yet.";
+                                        vertical-stretch: 1;
+                                    }
+
+                                    if root.collections.length > 0 : ListView {
+                                        for collection in root.collections : CollectionRow {
+                                            data: collection;
+                                        }
                                     }
                                 }
                             }

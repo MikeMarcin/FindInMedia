@@ -1413,6 +1413,16 @@ impl Database {
     fn auto_search(&self, options: &SearchOptions, limit: usize) -> Result<Vec<SearchResult>> {
         let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
         let phrase_results = self.search_once(&phrase_query, options, limit * 4)?;
+
+        if let Some((fuzzy_query, fuzzy_terms)) = self.fuzzy_single_term_query(&options.query)? {
+            let fuzzy_results = self.search_once(&fuzzy_query, options, limit * 4)?;
+            if !fuzzy_results.is_empty() {
+                let mut results = collapse_overlapping_results(fuzzy_results, 7_000, limit);
+                self.refine_results_to_matching_cues(&mut results, &fuzzy_terms)?;
+                return Ok(results);
+            }
+        }
+
         if !phrase_results.is_empty() {
             return Ok(collapse_overlapping_results(phrase_results, 7_000, limit));
         }
@@ -1425,6 +1435,132 @@ impl Database {
         let terms_query = build_terms_query(&options.query)?;
         let term_results = self.search_once(&terms_query, options, limit * 4)?;
         Ok(collapse_overlapping_results(term_results, 7_000, limit))
+    }
+
+    fn fuzzy_single_term_query(&self, query: &str) -> Result<Option<(String, Vec<String>)>> {
+        let terms = query_search_terms(query);
+        let [term] = terms.as_slice() else {
+            return Ok(None);
+        };
+
+        let mut variants = self.caption_spelling_variants(term)?;
+        if variants.is_empty() {
+            return Ok(None);
+        }
+
+        variants.insert(0, term.clone());
+        variants.dedup();
+        let query = variants
+            .iter()
+            .map(|term| quote_fts_term(term))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        Ok(Some((query, variants)))
+    }
+
+    fn caption_spelling_variants(&self, term: &str) -> Result<Vec<String>> {
+        if !is_fuzzy_caption_query_term(term) {
+            return Ok(Vec::new());
+        }
+
+        let first = term.chars().next().unwrap();
+        let like = format!("%{first}%");
+        let mut statement = self.conn.prepare(
+            "SELECT normalized_text
+             FROM segment
+             WHERE normalized_text LIKE ?1",
+        )?;
+        let rows = statement.query_map(params![like], |row| row.get::<_, String>(0))?;
+
+        let mut variants = Vec::new();
+        for text in rows.collect::<rusqlite::Result<Vec<_>>>()? {
+            for candidate in query_search_terms(&text) {
+                if candidate.starts_with(first)
+                    && is_caption_spelling_variant(term, &candidate)
+                    && !variants.contains(&candidate)
+                {
+                    variants.push(candidate);
+                }
+            }
+        }
+        variants.sort_by(|left, right| {
+            levenshtein_distance(term, left)
+                .cmp(&levenshtein_distance(term, right))
+                .then_with(|| {
+                    left.len()
+                        .abs_diff(term.len())
+                        .cmp(&right.len().abs_diff(term.len()))
+                })
+                .then_with(|| left.cmp(right))
+        });
+        variants.truncate(8);
+        Ok(variants)
+    }
+
+    fn refine_results_to_matching_cues(
+        &self,
+        results: &mut [SearchResult],
+        terms: &[String],
+    ) -> Result<()> {
+        for result in results {
+            self.refine_result_to_matching_cue(result, terms)?;
+        }
+        Ok(())
+    }
+
+    fn refine_result_to_matching_cue(
+        &self,
+        result: &mut SearchResult,
+        terms: &[String],
+    ) -> Result<()> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               cue.start_ms,
+               cue.end_ms,
+               cue.text,
+               cue.raw_text,
+               media_item.source_kind,
+               media_item.source_id,
+               media_item.source_url
+             FROM segment
+             JOIN media_item ON media_item.id = segment.media_id
+             JOIN cue start_cue ON start_cue.id = segment.cue_start_id
+             JOIN cue end_cue ON end_cue.id = segment.cue_end_id
+             JOIN cue
+               ON cue.track_id = segment.track_id
+              AND cue.position BETWEEN start_cue.position AND end_cue.position
+             WHERE segment.id = ?1
+             ORDER BY cue.start_ms",
+        )?;
+        let mut rows = statement.query(params![result.segment_id.0])?;
+
+        while let Some(row) = rows.next()? {
+            let cue_text: String = row.get(2)?;
+            if !text_contains_any_query_term(&cue_text, terms) {
+                continue;
+            }
+
+            let raw_text: String = row.get(3)?;
+            let cue_start_ms = TimeMs(row.get(0)?);
+            let start_ms = timed_caption_term_start(&raw_text, terms).unwrap_or(cue_start_ms);
+            let end_ms = TimeMs(row.get(1)?);
+            let source_kind: String = row.get(4)?;
+            let source_id: Option<String> = row.get(5)?;
+            let source_url: Option<String> = row.get(6)?;
+
+            result.start_ms = start_ms;
+            result.end_ms = end_ms;
+            result.timestamp = start_ms.format_display();
+            result.open_url = build_open_url(
+                &source_kind,
+                source_id.as_deref(),
+                source_url.as_deref(),
+                start_ms,
+            );
+            break;
+        }
+
+        Ok(())
     }
 
     pub fn list_media(&self) -> Result<Vec<MediaSummary>> {
@@ -2355,6 +2491,113 @@ fn query_mode_key(mode: QueryMode) -> &'static str {
     }
 }
 
+fn query_search_terms(query: &str) -> Vec<String> {
+    query
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '_'))
+        .map(|term| term.trim_matches('\'').to_ascii_lowercase())
+        .filter(|term| !term.is_empty())
+        .collect()
+}
+
+fn quote_fts_term(term: &str) -> String {
+    format!("\"{}\"", term.replace('"', "\"\""))
+}
+
+fn is_fuzzy_caption_query_term(term: &str) -> bool {
+    (3..=12).contains(&term.len())
+        && term.chars().all(|ch| ch.is_ascii_alphanumeric())
+        && consonant_signature(term).len() >= 2
+}
+
+fn is_caption_spelling_variant(query: &str, candidate: &str) -> bool {
+    if query == candidate || !is_fuzzy_caption_query_term(candidate) {
+        return false;
+    }
+    if consonant_signature(query) != consonant_signature(candidate) {
+        return false;
+    }
+    levenshtein_distance(query, candidate) <= 2
+}
+
+fn consonant_signature(input: &str) -> String {
+    input
+        .chars()
+        .filter(|ch| {
+            ch.is_ascii_alphanumeric()
+                && !matches!(ch.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y')
+        })
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
+}
+
+fn levenshtein_distance(left: &str, right: &str) -> usize {
+    let right_chars = right.chars().collect::<Vec<_>>();
+    let mut previous = (0..=right_chars.len()).collect::<Vec<_>>();
+    let mut current = vec![0; right_chars.len() + 1];
+
+    for (left_index, left_ch) in left.chars().enumerate() {
+        current[0] = left_index + 1;
+        for (right_index, right_ch) in right_chars.iter().enumerate() {
+            let substitution = previous[right_index] + usize::from(left_ch != *right_ch);
+            let insertion = current[right_index] + 1;
+            let deletion = previous[right_index + 1] + 1;
+            current[right_index + 1] = substitution.min(insertion).min(deletion);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+
+    previous[right_chars.len()]
+}
+
+fn text_contains_any_query_term(text: &str, terms: &[String]) -> bool {
+    query_search_terms(text)
+        .into_iter()
+        .any(|term| terms.iter().any(|query_term| query_term == &term))
+}
+
+fn timed_caption_term_start(raw_text: &str, terms: &[String]) -> Option<TimeMs> {
+    let lower = raw_text.to_ascii_lowercase();
+    let mut best = None;
+
+    for term in terms {
+        for (index, _) in lower.match_indices(term) {
+            if !is_raw_word_boundary(&lower, index, index + term.len()) {
+                continue;
+            }
+            let Some(timestamp) = first_vtt_timestamp_tag(&raw_text[index + term.len()..]) else {
+                continue;
+            };
+            best = Some(best.map_or(timestamp, |current: TimeMs| current.min(timestamp)));
+        }
+    }
+
+    best
+}
+
+fn is_raw_word_boundary(input: &str, start: usize, end: usize) -> bool {
+    let before = input[..start].chars().next_back();
+    let after = input[end..].chars().next();
+    !before.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        && !after.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn first_vtt_timestamp_tag(input: &str) -> Option<TimeMs> {
+    let mut rest = input.trim_start();
+    loop {
+        let after_open = rest.strip_prefix('<')?;
+        let (tag, after_tag) = after_open.split_once('>')?;
+        let tag = tag.trim();
+        if let Ok(timestamp) = TimeMs::parse_vtt(tag) {
+            return Some(timestamp);
+        }
+        if tag.starts_with('/') || tag.starts_with('c') {
+            rest = after_tag.trim_start();
+            continue;
+        }
+        return None;
+    }
+}
+
 fn eval_result_matches(case: &SearchEvalCaseSummary, result: &SearchResult) -> bool {
     if let Some(expected_segment_id) = case.expected_segment_id {
         if result.segment_id != expected_segment_id {
@@ -2751,7 +2994,7 @@ fn build_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fim_caption::{build_segments, SegmentOptions};
+    use fim_caption::{build_segments, normalize_search_text, SegmentOptions};
 
     #[test]
     fn imports_segments_and_searches_with_fts() {
@@ -2828,6 +3071,111 @@ mod tests {
         assert_eq!(results[0].title, "Demo Video");
         assert_eq!(results[0].timestamp, "00:01");
         assert!(results[0].snippet.contains("[[rollback networking]]"));
+    }
+
+    #[test]
+    fn auto_search_expands_caption_spelling_and_refines_to_word_time() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "youtube".to_string(),
+                source_id: Some("abc123".to_string()),
+                source_url: Some("https://www.youtube.com/watch?v=abc123".to_string()),
+                canonical_url: None,
+                local_path: None,
+                content_hash: None,
+                title: "MIPS Lecture".to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(2_000_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let cues = vec![
+            CueDraft {
+                start_ms: TimeMs(1_910_720),
+                end_ms: TimeMs(1_913_870),
+                text: "called meeps heard of any of you heard of M".to_string(),
+                raw_text: "called\nmeeps<00:31:51.720><c> heard</c>".to_string(),
+            },
+            CueDraft {
+                start_ms: TimeMs(1_921_760),
+                end_ms: TimeMs(1_925_190),
+                text: "called SGI and we were making meeps".to_string(),
+                raw_text: "called SGI and we were making\nmeeps<00:32:05.190><c> based</c>"
+                    .to_string(),
+            },
+            CueDraft {
+                start_ms: TimeMs(1_929_720),
+                end_ms: TimeMs(1_933_389),
+                text: "owned mips uh so he knows a little bit".to_string(),
+                raw_text: "owned\nmips<00:32:10.720><c> uh</c>".to_string(),
+            },
+        ];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "auto_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let first_segment_text = "called meeps heard of any of you heard of M \
+            called SGI and we were making meeps owned mips uh so he knows a little bit";
+        let second_segment_text = "owned mips uh so he knows a little bit";
+        let segments = vec![
+            SegmentDraft {
+                position: 0,
+                start_ms: TimeMs(1_894_230),
+                end_ms: TimeMs(1_933_389),
+                text: first_segment_text.to_string(),
+                normalized_text: normalize_search_text(first_segment_text),
+                cue_start_id: persisted[0].id,
+                cue_end_id: persisted[2].id,
+                segmenter_version: "test".to_string(),
+            },
+            SegmentDraft {
+                position: 1,
+                start_ms: TimeMs(1_929_720),
+                end_ms: TimeMs(1_933_389),
+                text: second_segment_text.to_string(),
+                normalized_text: normalize_search_text(second_segment_text),
+                cue_start_id: persisted[2].id,
+                cue_end_id: persisted[2].id,
+                segmenter_version: "test".to_string(),
+            },
+        ];
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+
+        let results = database
+            .search(&SearchOptions {
+                query: "mips".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].timestamp, "31:51");
+        assert_eq!(results[0].start_ms, TimeMs(1_911_720));
+        assert_eq!(
+            results[0].open_url.as_deref(),
+            Some("https://www.youtube.com/watch?v=abc123&t=1911s")
+        );
+        assert!(results[0].snippet.contains("[[meeps]]"));
     }
 
     #[test]

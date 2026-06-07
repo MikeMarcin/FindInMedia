@@ -304,10 +304,10 @@ pub fn import_youtube_video_with_runner<R: ToolRunner>(
         .with_context(|| format!("creating {}", incoming_dir.display()))?;
 
     let output_template = incoming_dir.join("%(id)s.%(ext)s");
-    let args = yt_dlp_video_args(&options.url, &options.language, &output_template);
+    let args = yt_dlp_video_metadata_args(&options.url);
     let output = runner
         .run("yt-dlp", &args, Some(&incoming_dir))
-        .context("yt-dlp failed while importing YouTube captions")?;
+        .context("yt-dlp failed while importing YouTube metadata")?;
     let metadata = parse_metadata(&output.stdout)?;
     let video_dir = data_dir
         .join("artifacts")
@@ -346,6 +346,11 @@ pub fn import_youtube_video_with_runner<R: ToolRunner>(
         &metadata_artifact_path.to_string_lossy(),
         None,
     )?;
+
+    let args = yt_dlp_video_caption_args(&options.url, &options.language, &output_template);
+    runner
+        .run("yt-dlp", &args, Some(&incoming_dir))
+        .context("yt-dlp failed while importing YouTube captions")?;
 
     let candidates = discover_caption_candidates(&incoming_dir, &metadata.raw)?;
     let Some(candidate) = select_preferred_caption(&candidates, &options.language) else {
@@ -433,7 +438,15 @@ pub fn import_youtube_video_with_runner<R: ToolRunner>(
     })
 }
 
-pub fn yt_dlp_video_args(url: &str, language: &str, output_template: &Path) -> Vec<String> {
+pub fn yt_dlp_video_metadata_args(url: &str) -> Vec<String> {
+    vec![
+        "--skip-download".to_string(),
+        "--dump-json".to_string(),
+        url.to_string(),
+    ]
+}
+
+pub fn yt_dlp_video_caption_args(url: &str, language: &str, output_template: &Path) -> Vec<String> {
     vec![
         "--skip-download".to_string(),
         "--write-subs".to_string(),
@@ -442,11 +455,14 @@ pub fn yt_dlp_video_args(url: &str, language: &str, output_template: &Path) -> V
         yt_dlp_language_selector(language),
         "--sub-format".to_string(),
         "vtt/srt/best".to_string(),
-        "--dump-json".to_string(),
         "--output".to_string(),
         output_template.to_string_lossy().into_owned(),
         url.to_string(),
     ]
+}
+
+pub fn yt_dlp_video_args(url: &str, language: &str, output_template: &Path) -> Vec<String> {
+    yt_dlp_video_caption_args(url, language, output_template)
 }
 
 pub fn yt_dlp_playlist_args(url: &str) -> Vec<String> {
@@ -818,12 +834,12 @@ mod tests {
                 .borrow_mut()
                 .pop_front()
                 .expect("missing fake response");
-            if let Some(caption_name) = &response.caption_name {
-                let output_index = args
-                    .iter()
+            if let (Some(caption_name), Some(output_index)) = (
+                &response.caption_name,
+                args.iter()
                     .position(|arg| arg == "--output")
-                    .expect("missing --output")
-                    + 1;
+                    .map(|index| index + 1),
+            ) {
                 let output_template = PathBuf::from(&args[output_index]);
                 let caption_path = output_template
                     .parent()
@@ -848,12 +864,12 @@ mod tests {
             _working_dir: Option<&Path>,
         ) -> Result<ToolOutput, ExternalToolError> {
             self.calls.borrow_mut().push(args.to_vec());
-            if let Some(caption_name) = &self.caption_name {
-                let output_index = args
-                    .iter()
+            if let (Some(caption_name), Some(output_index)) = (
+                &self.caption_name,
+                args.iter()
                     .position(|arg| arg == "--output")
-                    .expect("missing --output")
-                    + 1;
+                    .map(|index| index + 1),
+            ) {
                 let output_template = PathBuf::from(&args[output_index]);
                 let caption_path = output_template
                     .parent()
@@ -871,19 +887,30 @@ mod tests {
     }
 
     #[test]
-    fn builds_safe_yt_dlp_argument_vector() {
-        let args = yt_dlp_video_args(
+    fn builds_safe_yt_dlp_argument_vectors() {
+        let metadata_args = yt_dlp_video_metadata_args("https://www.youtube.com/watch?v=abc123");
+
+        assert_eq!(metadata_args[0], "--skip-download");
+        assert!(metadata_args.contains(&"--dump-json".to_string()));
+        assert!(!metadata_args.contains(&"--write-subs".to_string()));
+        assert_eq!(
+            metadata_args.last().unwrap(),
+            "https://www.youtube.com/watch?v=abc123"
+        );
+
+        let caption_args = yt_dlp_video_caption_args(
             "https://www.youtube.com/watch?v=abc123",
             "en",
             Path::new("/tmp/%(id)s.%(ext)s"),
         );
 
-        assert_eq!(args[0], "--skip-download");
-        assert!(args.contains(&"--write-subs".to_string()));
-        assert!(args.contains(&"--write-auto-subs".to_string()));
-        assert!(args.contains(&"en.*".to_string()));
+        assert_eq!(caption_args[0], "--skip-download");
+        assert!(caption_args.contains(&"--write-subs".to_string()));
+        assert!(caption_args.contains(&"--write-auto-subs".to_string()));
+        assert!(caption_args.contains(&"en.*".to_string()));
+        assert!(!caption_args.contains(&"--dump-json".to_string()));
         assert_eq!(
-            args.last().unwrap(),
+            caption_args.last().unwrap(),
             "https://www.youtube.com/watch?v=abc123"
         );
     }
@@ -988,6 +1015,7 @@ mod tests {
             results[0].open_url.as_deref(),
             Some("https://www.youtube.com/watch?v=abc123&t=1s")
         );
+        assert_eq!(runner.calls.borrow().len(), 2);
     }
 
     #[test]
@@ -1058,12 +1086,22 @@ mod tests {
                 },
                 FakeResponse {
                     stdout: video1_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: String::new(),
                     caption_name: Some("video1.en.vtt".to_string()),
                     caption_body: "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nrollback networking.\n"
                         .to_string(),
                 },
                 FakeResponse {
                     stdout: video2_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: String::new(),
                     caption_name: Some("video2.en.vtt".to_string()),
                     caption_body: "WEBVTT\n\n00:00:02.000 --> 00:00:04.000\nprediction works.\n"
                         .to_string(),
