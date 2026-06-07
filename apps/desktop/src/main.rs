@@ -3,7 +3,8 @@
 mod backend;
 
 use anyhow::Result;
-use fim_core::{CollectionSummary, MediaSummary, SearchResult};
+use copypasta::{ClipboardContext, ClipboardProvider};
+use fim_core::{CollectionSummary, MediaSummary, SearchResult, TimeMs};
 #[cfg(target_os = "macos")]
 use slint::winit_030::{winit::window::WindowLevel, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
@@ -24,6 +25,14 @@ const NATIVE_MENU_ABOUT_ID: &str = "findinmedia.about";
 #[cfg(target_os = "macos")]
 const NATIVE_MENU_SETTINGS_ID: &str = "findinmedia.settings";
 #[cfg(target_os = "macos")]
+const NATIVE_MENU_CUT_ID: &str = "findinmedia.edit.cut";
+#[cfg(target_os = "macos")]
+const NATIVE_MENU_COPY_ID: &str = "findinmedia.edit.copy";
+#[cfg(target_os = "macos")]
+const NATIVE_MENU_PASTE_ID: &str = "findinmedia.edit.paste";
+#[cfg(target_os = "macos")]
+const NATIVE_MENU_SELECT_ALL_ID: &str = "findinmedia.edit.select_all";
+#[cfg(target_os = "macos")]
 static NATIVE_MENU_TARGETS: OnceLock<Mutex<Option<(Weak<AppWindow>, Weak<SettingsWindow>)>>> =
     OnceLock::new();
 
@@ -42,6 +51,7 @@ struct SearchSnapshot {
     explain: bool,
     offline: bool,
     collection_id: Option<i64>,
+    open_context_seconds: i32,
 }
 
 #[derive(Clone)]
@@ -96,6 +106,22 @@ struct NativeAppMenu {
 }
 
 #[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+enum NativeMenuAction {
+    Settings(Option<i32>),
+    Edit(NativeEditAction),
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+enum NativeEditAction {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+#[cfg(target_os = "macos")]
 fn select_winit_backend_without_default_menu() -> Result<()> {
     let backend = i_slint_backend_winit::Backend::builder()
         .with_default_menu_bar(false)
@@ -113,12 +139,16 @@ fn native_menu_targets() -> &'static Mutex<Option<(Weak<AppWindow>, Weak<Setting
 fn prepare_native_menu_event_handler() {
     let _ = native_menu_targets();
     muda::MenuEvent::set_event_handler(Some(|event: muda::MenuEvent| {
-        let section = match event.id().as_ref() {
-            NATIVE_MENU_ABOUT_ID => Some(Some(0)),
-            NATIVE_MENU_SETTINGS_ID => Some(None),
+        let action = match event.id().as_ref() {
+            NATIVE_MENU_ABOUT_ID => Some(NativeMenuAction::Settings(Some(0))),
+            NATIVE_MENU_SETTINGS_ID => Some(NativeMenuAction::Settings(None)),
+            NATIVE_MENU_CUT_ID => Some(NativeMenuAction::Edit(NativeEditAction::Cut)),
+            NATIVE_MENU_COPY_ID => Some(NativeMenuAction::Edit(NativeEditAction::Copy)),
+            NATIVE_MENU_PASTE_ID => Some(NativeMenuAction::Edit(NativeEditAction::Paste)),
+            NATIVE_MENU_SELECT_ALL_ID => Some(NativeMenuAction::Edit(NativeEditAction::SelectAll)),
             _ => None,
         };
-        let Some(section) = section else {
+        let Some(action) = action else {
             return;
         };
 
@@ -130,11 +160,38 @@ fn prepare_native_menu_event_handler() {
             let Some((app_weak, settings_weak)) = targets else {
                 return;
             };
-            if let (Some(app), Some(settings)) = (app_weak.upgrade(), settings_weak.upgrade()) {
-                show_settings_window(&app, &settings, section);
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            match action {
+                NativeMenuAction::Settings(section) => {
+                    if let Some(settings) = settings_weak.upgrade() {
+                        show_settings_window(&app, &settings, section);
+                    }
+                }
+                NativeMenuAction::Edit(edit_action) => {
+                    handle_native_edit_action(&app, edit_action);
+                }
             }
         });
     }));
+}
+
+#[cfg(target_os = "macos")]
+fn handle_native_edit_action(app: &AppWindow, action: NativeEditAction) {
+    if matches!(action, NativeEditAction::Copy) && !app.get_text_input_focused() {
+        copy_selected_url(app);
+        return;
+    }
+
+    app.set_edit_command_action(match action {
+        NativeEditAction::Cut => 1,
+        NativeEditAction::Copy => 2,
+        NativeEditAction::Paste => 3,
+        NativeEditAction::SelectAll => 4,
+    });
+    let next_sequence = app.get_edit_command_sequence().wrapping_add(1).max(1);
+    app.set_edit_command_sequence(next_sequence);
 }
 
 #[cfg(target_os = "macos")]
@@ -185,10 +242,30 @@ fn install_native_app_menu() -> Result<NativeAppMenu> {
 
     let undo = PredefinedMenuItem::undo(None);
     let redo = PredefinedMenuItem::redo(None);
-    let cut = PredefinedMenuItem::cut(None);
-    let copy = PredefinedMenuItem::copy(None);
-    let paste = PredefinedMenuItem::paste(None);
-    let select_all = PredefinedMenuItem::select_all(None);
+    let cut = MenuItem::with_id(
+        NATIVE_MENU_CUT_ID,
+        "Cut",
+        true,
+        Some(Accelerator::new(Some(CMD_OR_CTRL), Code::KeyX)),
+    );
+    let copy = MenuItem::with_id(
+        NATIVE_MENU_COPY_ID,
+        "Copy",
+        true,
+        Some(Accelerator::new(Some(CMD_OR_CTRL), Code::KeyC)),
+    );
+    let paste = MenuItem::with_id(
+        NATIVE_MENU_PASTE_ID,
+        "Paste",
+        true,
+        Some(Accelerator::new(Some(CMD_OR_CTRL), Code::KeyV)),
+    );
+    let select_all = MenuItem::with_id(
+        NATIVE_MENU_SELECT_ALL_ID,
+        "Select All",
+        true,
+        Some(Accelerator::new(Some(CMD_OR_CTRL), Code::KeyA)),
+    );
     let edit_separator_1 = PredefinedMenuItem::separator();
     let edit_separator_2 = PredefinedMenuItem::separator();
     edit_menu.append_items(&[
@@ -314,6 +391,7 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
                 state_for_edit.clone(),
                 snapshot,
                 Duration::from_millis(250),
+                false,
             );
         }
     });
@@ -328,6 +406,7 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
                 state_for_submit.clone(),
                 snapshot,
                 Duration::from_millis(0),
+                true,
             );
         }
     });
@@ -343,6 +422,7 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
                 state_for_scope.clone(),
                 snapshot,
                 Duration::from_millis(0),
+                true,
             );
         }
     });
@@ -401,16 +481,32 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
 
     let weak = app.as_weak();
     let state_for_result = state.clone();
-    app.on_select_result(move |segment_id, media_id, title, timestamp, snippet| {
-        if let Some(app) = weak.upgrade() {
-            app.set_selected_segment_id(segment_id);
-            app.set_selected_media_id(media_id);
-            app.set_selected_title(title);
-            app.set_selected_timestamp(timestamp);
-            app.set_selected_snippet(snippet);
-            load_transcript(weak.clone(), state_for_result.clone(), media_id as i64);
-        }
-    });
+    app.on_select_result(
+        move |segment_id,
+              media_id,
+              title,
+              timestamp,
+              open_timestamp,
+              url,
+              chapter_title,
+              chapter_timestamp,
+              chapter_url,
+              snippet| {
+            if let Some(app) = weak.upgrade() {
+                app.set_selected_segment_id(segment_id);
+                app.set_selected_media_id(media_id);
+                app.set_selected_title(title);
+                app.set_selected_timestamp(timestamp);
+                app.set_selected_open_timestamp(open_timestamp);
+                app.set_selected_url(url);
+                app.set_selected_chapter_title(chapter_title);
+                app.set_selected_chapter_timestamp(chapter_timestamp);
+                app.set_selected_chapter_url(chapter_url);
+                app.set_selected_snippet(snippet);
+                load_transcript(weak.clone(), state_for_result.clone(), media_id as i64);
+            }
+        },
+    );
 
     let weak = app.as_weak();
     let state_for_media = state.clone();
@@ -420,6 +516,11 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
             app.set_selected_media_id(media_id);
             app.set_selected_title(title);
             app.set_selected_timestamp(SharedString::new());
+            app.set_selected_open_timestamp(SharedString::new());
+            app.set_selected_url(SharedString::new());
+            app.set_selected_chapter_title(SharedString::new());
+            app.set_selected_chapter_timestamp(SharedString::new());
+            app.set_selected_chapter_url(SharedString::new());
             app.set_selected_snippet(SharedString::new());
             load_transcript(weak.clone(), state_for_media.clone(), media_id as i64);
         }
@@ -428,10 +529,29 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
     let weak = app.as_weak();
     app.on_open_selected(move || {
         if let Some(app) = weak.upgrade() {
-            let segment_id = app.get_selected_segment_id();
-            if segment_id > 0 {
-                run_open_segment(weak.clone(), segment_id as i64);
+            let media_id = app.get_selected_media_id();
+            let timestamp = app.get_selected_open_timestamp();
+            if media_id > 0 && !timestamp.is_empty() {
+                run_open_media_at(weak.clone(), media_id as i64, timestamp.to_string());
             }
+        }
+    });
+
+    let weak = app.as_weak();
+    app.on_open_selected_chapter(move || {
+        if let Some(app) = weak.upgrade() {
+            let media_id = app.get_selected_media_id();
+            let timestamp = app.get_selected_chapter_timestamp();
+            if media_id > 0 && !timestamp.is_empty() {
+                run_open_media_at(weak.clone(), media_id as i64, timestamp.to_string());
+            }
+        }
+    });
+
+    let weak = app.as_weak();
+    app.on_copy_selected_url(move || {
+        if let Some(app) = weak.upgrade() {
+            copy_selected_url(&app);
         }
     });
 
@@ -630,6 +750,7 @@ fn schedule_search(
     state: Arc<AppState>,
     snapshot: SearchSnapshot,
     delay: Duration,
+    auto_select_first: bool,
 ) {
     let generation = state.search_generation.fetch_add(1, Ordering::SeqCst) + 1;
 
@@ -643,8 +764,13 @@ fn schedule_search(
             app.set_selected_media_id(0);
             app.set_selected_title(SharedString::new());
             app.set_selected_timestamp(SharedString::new());
+            app.set_selected_open_timestamp(SharedString::new());
+            app.set_selected_url(SharedString::new());
+            app.set_selected_chapter_title(SharedString::new());
+            app.set_selected_chapter_timestamp(SharedString::new());
+            app.set_selected_chapter_url(SharedString::new());
             app.set_selected_snippet(SharedString::new());
-            app.set_transcript_text(SharedString::new());
+            app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
             app.set_transcript_title(SharedString::new());
         }
         return;
@@ -664,6 +790,7 @@ fn schedule_search(
             return;
         }
 
+        let open_context_seconds = snapshot.open_context_seconds;
         let response = backend::search(backend::SearchRequest {
             query: snapshot.query,
             mode: snapshot.mode,
@@ -681,8 +808,10 @@ fn schedule_search(
 
         match response {
             Ok(results) => {
-                let first = results.first().cloned();
-                let rows = result_rows(&results);
+                let first = auto_select_first
+                    .then(|| results.first().cloned())
+                    .flatten();
+                let rows = result_rows(&results, open_context_seconds);
                 let state_for_transcript = state.clone();
                 let weak_for_transcript = weak.clone();
                 let _ = weak.upgrade_in_event_loop(move |app| {
@@ -702,6 +831,25 @@ fn schedule_search(
                         app.set_selected_media_id(result.media_id.0 as i32);
                         app.set_selected_title(result.title.clone().into());
                         app.set_selected_timestamp(result.timestamp.clone().into());
+                        app.set_selected_open_timestamp(
+                            result_open_timestamp(&result, open_context_seconds)
+                                .format_display()
+                                .into(),
+                        );
+                        app.set_selected_url(result_open_url(&result, open_context_seconds).into());
+                        app.set_selected_chapter_title(
+                            result.chapter_title.clone().unwrap_or_default().into(),
+                        );
+                        app.set_selected_chapter_timestamp(
+                            result
+                                .chapter_start_ms
+                                .map(|time| time.format_display())
+                                .unwrap_or_default()
+                                .into(),
+                        );
+                        app.set_selected_chapter_url(
+                            result.chapter_open_url.clone().unwrap_or_default().into(),
+                        );
                         app.set_selected_snippet(clean_snippet(&result.snippet).into());
                         load_transcript(
                             weak_for_transcript,
@@ -713,8 +861,13 @@ fn schedule_search(
                         app.set_selected_media_id(0);
                         app.set_selected_title(SharedString::new());
                         app.set_selected_timestamp(SharedString::new());
+                        app.set_selected_open_timestamp(SharedString::new());
+                        app.set_selected_url(SharedString::new());
+                        app.set_selected_chapter_title(SharedString::new());
+                        app.set_selected_chapter_timestamp(SharedString::new());
+                        app.set_selected_chapter_url(SharedString::new());
                         app.set_selected_snippet(SharedString::new());
-                        app.set_transcript_text(SharedString::new());
+                        app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
                         app.set_transcript_title(SharedString::new());
                     }
                 });
@@ -736,7 +889,7 @@ fn load_transcript(weak: Weak<AppWindow>, state: Arc<AppState>, media_id: i64) {
 
     if let Some(app) = weak.upgrade() {
         app.set_transcript_busy(true);
-        app.set_transcript_text(SharedString::new());
+        app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
     }
 
     thread::spawn(move || {
@@ -746,12 +899,13 @@ fn load_transcript(weak: Weak<AppWindow>, state: Arc<AppState>, media_id: i64) {
         }
         match response {
             Ok(transcript) => {
+                let rows = transcript_rows(&transcript.cues);
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.transcript_generation.load(Ordering::SeqCst) != generation {
                         return;
                     }
                     app.set_transcript_title(transcript.title.into());
-                    app.set_transcript_text(transcript.text.into());
+                    app.set_transcript_rows(model(rows));
                     app.set_transcript_busy(false);
                 });
             }
@@ -766,13 +920,17 @@ fn load_transcript(weak: Weak<AppWindow>, state: Arc<AppState>, media_id: i64) {
     });
 }
 
-fn run_open_segment(weak: Weak<AppWindow>, segment_id: i64) {
+fn run_open_media(weak: Weak<AppWindow>, media_id: i64) {
+    run_open_media_at(weak, media_id, "00:00".to_string());
+}
+
+fn run_open_media_at(weak: Weak<AppWindow>, media_id: i64, timestamp: String) {
     if let Some(app) = weak.upgrade() {
-        app.set_status_message("Opening result".into());
+        app.set_status_message("Opening media".into());
         app.set_error_message(SharedString::new());
     }
 
-    thread::spawn(move || match backend::open_segment(segment_id) {
+    thread::spawn(move || match backend::open_media(media_id, &timestamp) {
         Ok(response) => {
             let message = format!("Opened {} at {}", response.target, response.timestamp);
             let _ = weak.upgrade_in_event_loop(move |app| {
@@ -789,27 +947,22 @@ fn run_open_segment(weak: Weak<AppWindow>, segment_id: i64) {
     });
 }
 
-fn run_open_media(weak: Weak<AppWindow>, media_id: i64) {
-    if let Some(app) = weak.upgrade() {
-        app.set_status_message("Opening media".into());
-        app.set_error_message(SharedString::new());
+fn copy_selected_url(app: &AppWindow) {
+    let url = app.get_selected_url().to_string();
+    if url.is_empty() {
+        return;
     }
 
-    thread::spawn(move || match backend::open_media(media_id, "00:00") {
-        Ok(response) => {
-            let message = format!("Opened {} at {}", response.target, response.timestamp);
-            let _ = weak.upgrade_in_event_loop(move |app| {
-                app.set_status_message(message.into());
-            });
+    match ClipboardContext::new().and_then(|mut clipboard| clipboard.set_contents(url.clone())) {
+        Ok(()) => {
+            app.set_status_message("Copied URL".into());
+            app.set_error_message(SharedString::new());
         }
         Err(error) => {
-            let message = format!("{error:#}");
-            let _ = weak.upgrade_in_event_loop(move |app| {
-                app.set_error_message(message.into());
-                app.set_status_message(SharedString::new());
-            });
+            app.set_error_message(format!("Failed to copy URL: {error}").into());
+            app.set_status_message(SharedString::new());
         }
-    });
+    }
 }
 
 fn run_export(
@@ -889,6 +1042,7 @@ fn search_snapshot(app: &AppWindow, state: &AppState, query: String) -> SearchSn
         explain: app.get_explain_search(),
         offline: app.get_offline_search(),
         collection_id,
+        open_context_seconds: app.get_open_context_seconds(),
     }
 }
 
@@ -904,6 +1058,7 @@ fn apply_library_update(app: &AppWindow, update: LibraryUpdate) {
 
 fn set_empty_models(app: &AppWindow) {
     app.set_results(model(Vec::<ResultRowData>::new()));
+    app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
     app.set_media(model(Vec::<MediaRowData>::new()));
     app.set_collections(model(Vec::<CollectionRowData>::new()));
     app.set_scope_options(model(vec![SharedString::from("All indexed media")]));
@@ -915,6 +1070,7 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_semantic_profile(app.get_semantic_profile());
     settings.set_explain_search(app.get_explain_search());
     settings.set_offline_search(app.get_offline_search());
+    settings.set_open_context_seconds(app.get_open_context_seconds());
     settings.set_export_format_index(app.get_export_format_index());
     settings.set_cleanup_enabled(app.get_cleanup_enabled());
     settings.set_cleanup_command(app.get_cleanup_command());
@@ -933,6 +1089,7 @@ fn apply_settings_to_app(app: &AppWindow, settings: &SettingsWindow) {
     app.set_semantic_profile(settings.get_semantic_profile());
     app.set_explain_search(settings.get_explain_search());
     app.set_offline_search(settings.get_offline_search());
+    app.set_open_context_seconds(settings.get_open_context_seconds());
     app.set_export_format_index(settings.get_export_format_index());
     app.set_cleanup_enabled(settings.get_cleanup_enabled());
     app.set_cleanup_command(settings.get_cleanup_command());
@@ -977,28 +1134,83 @@ fn library_update(media: &[MediaSummary], collections: &[CollectionSummary]) -> 
     }
 }
 
-fn result_rows(results: &[SearchResult]) -> Vec<ResultRowData> {
+fn result_rows(results: &[SearchResult], open_context_seconds: i32) -> Vec<ResultRowData> {
     results
         .iter()
-        .map(|result| ResultRowData {
-            segment_id: result.segment_id.0 as i32,
-            media_id: result.media_id.0 as i32,
-            title: result.title.clone().into(),
-            timestamp: result.timestamp.clone().into(),
-            snippet: clean_snippet(&result.snippet).into(),
-            meta: result_meta(result).into(),
-            score: format!("{:.2}", result.score).into(),
+        .map(|result| {
+            let open_timestamp = result_open_timestamp(result, open_context_seconds);
+            ResultRowData {
+                segment_id: result.segment_id.0 as i32,
+                media_id: result.media_id.0 as i32,
+                title: result.title.clone().into(),
+                timestamp: result.timestamp.clone().into(),
+                open_timestamp: open_timestamp.format_display().into(),
+                url: result_open_url(result, open_context_seconds).into(),
+                chapter_title: result.chapter_title.clone().unwrap_or_default().into(),
+                chapter_timestamp: result
+                    .chapter_start_ms
+                    .map(|time| time.format_display())
+                    .unwrap_or_default()
+                    .into(),
+                chapter_url: result.chapter_open_url.clone().unwrap_or_default().into(),
+                snippet: clean_snippet(&result.snippet).into(),
+                meta: result_meta(result).into(),
+                score: format!("{:.2}", result.score).into(),
+            }
+        })
+        .collect()
+}
+
+fn result_open_timestamp(result: &SearchResult, open_context_seconds: i32) -> TimeMs {
+    let context_ms = i64::from(open_context_seconds.clamp(0, 30)) * 1_000;
+    let bounded_start = result.start_ms.0.saturating_sub(context_ms);
+    TimeMs(bounded_start.max(result.context_start_ms.0).max(0))
+}
+
+fn result_open_url(result: &SearchResult, open_context_seconds: i32) -> String {
+    let Some(url) = &result.open_url else {
+        return String::new();
+    };
+    retime_url(url, result_open_timestamp(result, open_context_seconds))
+}
+
+fn retime_url(url: &str, timestamp: TimeMs) -> String {
+    let new_time = format!("t={}s", timestamp.seconds_floor());
+    for marker in ["?t=", "&t="] {
+        if let Some(index) = url.find(marker) {
+            let value_start = index + marker.len();
+            let value_end = url[value_start..]
+                .find('&')
+                .map(|offset| value_start + offset)
+                .unwrap_or(url.len());
+            let mut retimed = String::with_capacity(url.len() + new_time.len());
+            retimed.push_str(&url[..index + 1]);
+            retimed.push_str(&new_time);
+            retimed.push_str(&url[value_end..]);
+            return retimed;
+        }
+    }
+
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}{new_time}")
+}
+
+fn transcript_rows(cues: &[backend::TranscriptCueDto]) -> Vec<TranscriptRowData> {
+    cues.iter()
+        .map(|cue| TranscriptRowData {
+            timestamp: cue.timestamp.clone().into(),
+            text: cue.text.clone().into(),
         })
         .collect()
 }
 
 fn result_meta(result: &SearchResult) -> String {
-    let mut parts = vec![
-        format!("media:{}", result.media_id.0),
-        format!("segment:{}", result.segment_id.0),
-    ];
+    let mut parts = Vec::new();
     if let Some(author) = &result.author {
         parts.push(author.clone());
+    }
+    if let Some(chapter_title) = &result.chapter_title {
+        parts.push(format!("Chapter: {chapter_title}"));
     }
     if !result.collection_titles.is_empty() {
         parts.push(result.collection_titles.join(", "));
@@ -1129,4 +1341,90 @@ fn slugify(value: &str) -> String {
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::from(Rc::new(VecModel::from(items)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fim_core::{MediaId, SegmentId, TrackId};
+
+    #[test]
+    fn result_open_timestamp_uses_configured_context_without_crossing_boundary() {
+        let result = SearchResult {
+            segment_id: SegmentId(52),
+            media_id: MediaId(1),
+            track_id: TrackId(1),
+            title: "Programming Conversations Lecture 1 Part 1".to_string(),
+            author: None,
+            start_ms: TimeMs(1_911_720),
+            end_ms: TimeMs(1_913_870),
+            context_start_ms: TimeMs(1_894_230),
+            timestamp: "31:51".to_string(),
+            snippet: "[[meeps]]".to_string(),
+            score: -10.49,
+            source_url: Some("https://www.youtube.com/watch?v=k-meLQaYP5Y".to_string()),
+            open_url: Some("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=1911s".to_string()),
+            chapter_title: None,
+            chapter_start_ms: None,
+            chapter_open_url: None,
+            collection_titles: Vec::new(),
+            scores: None,
+            matched_terms: Vec::new(),
+            semantic_profile: None,
+            collapsed_segment_ids: Vec::new(),
+        };
+
+        assert_eq!(result_open_timestamp(&result, 3), TimeMs(1_908_720));
+        assert_eq!(
+            result_open_url(&result, 3),
+            "https://www.youtube.com/watch?v=k-meLQaYP5Y&t=1908s"
+        );
+        assert_eq!(result_open_timestamp(&result, 30), TimeMs(1_894_230));
+    }
+
+    #[test]
+    fn result_rows_keep_precise_open_url_separate_from_chapter_url() {
+        let result = SearchResult {
+            segment_id: SegmentId(21),
+            media_id: MediaId(1),
+            track_id: TrackId(1),
+            title: "Programming Conversations Lecture 1 Part 1".to_string(),
+            author: Some("A9 Videos".to_string()),
+            start_ms: TimeMs(725_839),
+            end_ms: TimeMs(727_750),
+            context_start_ms: TimeMs(700_030),
+            timestamp: "12:05".to_string(),
+            snippet: "you mean [[scott]] m no".to_string(),
+            score: -6.02,
+            source_url: Some("https://www.youtube.com/watch?v=k-meLQaYP5Y".to_string()),
+            open_url: Some("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=725s".to_string()),
+            chapter_title: Some("Who is a programmer".to_string()),
+            chapter_start_ms: Some(TimeMs(470_000)),
+            chapter_open_url: Some(
+                "https://www.youtube.com/watch?v=k-meLQaYP5Y&t=470s".to_string(),
+            ),
+            collection_titles: Vec::new(),
+            scores: None,
+            matched_terms: Vec::new(),
+            semantic_profile: None,
+            collapsed_segment_ids: Vec::new(),
+        };
+
+        let rows = result_rows(&[result], 3);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].url,
+            SharedString::from("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=722s")
+        );
+        assert_eq!(
+            rows[0].chapter_title,
+            SharedString::from("Who is a programmer")
+        );
+        assert_eq!(rows[0].chapter_timestamp, SharedString::from("07:50"));
+        assert_eq!(
+            rows[0].chapter_url,
+            SharedString::from("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=470s")
+        );
+    }
 }

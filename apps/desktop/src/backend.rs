@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use directories::ProjectDirs;
-use fim_core::{CollectionSummary, MediaId, MediaSummary, SearchResult, SegmentId, TimeMs};
+use fim_core::{CollectionSummary, MediaId, MediaSummary, SearchResult, TimeMs};
 use fim_db::Database;
 use fim_export::{
     render_transcript, render_transcript_with_cleanup, CommandTranscriptCleanupProvider,
@@ -9,8 +9,8 @@ use fim_export::{
 use fim_ingest::{
     import_local_caption, import_local_media, import_youtube_playlist, import_youtube_video,
     is_supported_media_path, is_supported_youtube_playlist_url, is_supported_youtube_url,
-    ImportCaptionOptions, ImportLocalMediaOptions, YoutubeImportOptions, YoutubeImportSummary,
-    YoutubePlaylistImportOptions, YoutubePlaylistImportSummary,
+    resolve_tool_program, ImportCaptionOptions, ImportLocalMediaOptions, YoutubeImportOptions,
+    YoutubeImportSummary, YoutubePlaylistImportOptions, YoutubePlaylistImportSummary,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,7 +119,12 @@ pub struct LibraryResponse {
 pub struct TranscriptResponse {
     pub media_id: i64,
     pub title: String,
-    pub markdown: String,
+    pub cues: Vec<TranscriptCueDto>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TranscriptCueDto {
+    pub timestamp: String,
     pub text: String,
 }
 
@@ -314,14 +319,19 @@ pub fn search(request: SearchRequest) -> Result<Vec<SearchResult>> {
 pub fn get_transcript(media_id: i64) -> Result<TranscriptResponse> {
     let database = open_database()?;
     let document = database.load_transcript(MediaId(media_id))?;
-    let markdown = render_transcript(&document, TranscriptFormat::Markdown)?;
-    let text = render_transcript(&document, TranscriptFormat::Text)?;
+    let cues = document
+        .cues
+        .iter()
+        .map(|cue| TranscriptCueDto {
+            timestamp: cue.start_ms.format_display(),
+            text: cue.text.clone(),
+        })
+        .collect();
 
     Ok(TranscriptResponse {
         media_id,
         title: document.media.title,
-        markdown,
-        text,
+        cues,
     })
 }
 
@@ -348,16 +358,6 @@ pub fn render_transcript_format(
     } else {
         render_transcript(&document, format)
     }
-}
-
-pub fn open_segment(segment_id: i64) -> Result<OpenResponse> {
-    let database = open_database()?;
-    let target = database.open_target_for_segment(SegmentId(segment_id))?;
-    open_platform_target(&target.target)?;
-    Ok(OpenResponse {
-        target: target.target,
-        timestamp: target.timestamp.format_display(),
-    })
 }
 
 pub fn open_media(media_id: i64, time: &str) -> Result<OpenResponse> {
@@ -390,7 +390,10 @@ fn db_path(data_dir: &Path) -> PathBuf {
 }
 
 fn tool_status(program: &str, args: &[&str]) -> (bool, Option<String>) {
-    match Command::new(program).args(args).output() {
+    let Some(executable) = resolve_tool_program(program) else {
+        return (false, None);
+    };
+    match Command::new(executable).args(args).output() {
         Ok(output) if output.status.success() => (
             true,
             Some(

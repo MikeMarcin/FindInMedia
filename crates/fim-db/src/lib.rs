@@ -19,6 +19,7 @@ use fim_semantic::{
 };
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use serde_json::Value as JsonValue;
 #[cfg(feature = "semantic")]
 use sha2::{Digest, Sha256};
 #[cfg(feature = "semantic")]
@@ -27,6 +28,7 @@ use std::path::Path;
 
 const MIGRATION_V1: &str = include_str!("migrations/v1.sql");
 const MIGRATION_V2: &str = include_str!("migrations/v2.sql");
+const MIGRATION_V3: &str = include_str!("migrations/v3.sql");
 
 pub struct Database {
     conn: Connection,
@@ -74,6 +76,15 @@ pub struct NewCollection {
     pub source_url: Option<String>,
     pub title: String,
     pub author: Option<String>,
+    pub metadata_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMediaChapter {
+    pub position: i64,
+    pub start_ms: TimeMs,
+    pub end_ms: Option<TimeMs>,
+    pub title: String,
     pub metadata_json: String,
 }
 
@@ -317,6 +328,13 @@ struct HybridSearchCandidate {
     fusion_score: f32,
 }
 
+#[derive(Debug, Clone)]
+struct ChapterMatch {
+    title: String,
+    start_ms: TimeMs,
+    open_url: Option<String>,
+}
+
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -351,6 +369,13 @@ impl Database {
             self.conn
                 .execute_batch(MIGRATION_V2)
                 .context("applying database migration v2")?;
+        }
+        if version < 3 {
+            self.conn
+                .execute_batch(MIGRATION_V3)
+                .context("applying database migration v3")?;
+            self.backfill_media_chapters_from_metadata()
+                .context("backfilling YouTube chapters from media metadata")?;
         }
         Ok(())
     }
@@ -390,6 +415,7 @@ impl Database {
                         input.metadata_json,
                     ],
                 )?;
+                self.replace_media_chapters_from_metadata(id, &input.metadata_json)?;
                 return Ok(id);
             }
         }
@@ -414,7 +440,9 @@ impl Database {
             ],
         )?;
 
-        Ok(MediaId(self.conn.last_insert_rowid()))
+        let media_id = MediaId(self.conn.last_insert_rowid());
+        self.replace_media_chapters_from_metadata(media_id, &input.metadata_json)?;
+        Ok(media_id)
     }
 
     pub fn find_media_by_source(
@@ -430,6 +458,58 @@ impl Database {
             )
             .optional()
             .context("looking up media by source")
+    }
+
+    pub fn replace_media_chapters(
+        &self,
+        media_id: MediaId,
+        chapters: &[NewMediaChapter],
+    ) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM media_chapter WHERE media_id = ?1",
+            params![media_id.0],
+        )?;
+
+        for chapter in chapters {
+            self.conn.execute(
+                "INSERT INTO media_chapter
+                 (media_id, position, start_ms, end_ms, title, metadata_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    media_id.0,
+                    chapter.position,
+                    chapter.start_ms.0,
+                    chapter.end_ms.map(|time| time.0),
+                    chapter.title,
+                    chapter.metadata_json,
+                ],
+            )?;
+        }
+
+        Ok(())
+    }
+
+    fn replace_media_chapters_from_metadata(
+        &self,
+        media_id: MediaId,
+        metadata_json: &str,
+    ) -> Result<()> {
+        let chapters = media_chapters_from_metadata_json(metadata_json)?;
+        self.replace_media_chapters(media_id, &chapters)
+    }
+
+    fn backfill_media_chapters_from_metadata(&self) -> Result<()> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, metadata_json FROM media_item WHERE source_kind = 'youtube'")?;
+        let rows = statement.query_map([], |row| {
+            Ok((MediaId(row.get::<_, i64>(0)?), row.get::<_, String>(1)?))
+        })?;
+        let media = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        for (media_id, metadata_json) in media {
+            self.replace_media_chapters_from_metadata(media_id, &metadata_json)?;
+        }
+        Ok(())
     }
 
     pub fn upsert_collection(&self, input: &NewCollection) -> Result<CollectionId> {
@@ -1220,17 +1300,20 @@ impl Database {
 
     pub fn search(&self, options: &SearchOptions) -> Result<Vec<SearchResult>> {
         let limit = options.normalized_limit();
-        match options.mode {
+        let mut results = match options.mode {
             QueryMode::Semantic => self.semantic_search(options, limit),
             QueryMode::Hybrid => self.hybrid_search(options, limit),
             QueryMode::Auto => self.auto_search(options, limit),
             QueryMode::Lexical => self.lexical_search(options, limit),
             mode => {
                 let query = build_match_query(&options.query, mode)?;
-                let results = self.search_once(&query, options, limit * 4)?;
+                let mut results = self.search_once(&query, options, limit * 4)?;
+                self.refine_results_to_query_cues(&mut results, &options.query)?;
                 Ok(collapse_overlapping_results(results, 7_000, limit))
             }
-        }
+        }?;
+        self.attach_chapters_to_results(&mut results)?;
+        Ok(results)
     }
 
     pub fn create_search_eval_case(&self, input: &SearchEvalCaseCreate) -> Result<i64> {
@@ -1400,19 +1483,22 @@ impl Database {
 
     fn lexical_search(&self, options: &SearchOptions, limit: usize) -> Result<Vec<SearchResult>> {
         let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
-        let phrase_results = self.search_once(&phrase_query, options, limit * 4)?;
+        let mut phrase_results = self.search_once(&phrase_query, options, limit * 4)?;
+        self.refine_results_to_query_cues(&mut phrase_results, &options.query)?;
         if !phrase_results.is_empty() {
             return Ok(collapse_overlapping_results(phrase_results, 7_000, limit));
         }
 
         let terms_query = build_terms_query(&options.query)?;
-        let term_results = self.search_once(&terms_query, options, limit * 4)?;
+        let mut term_results = self.search_once(&terms_query, options, limit * 4)?;
+        self.refine_results_to_query_cues(&mut term_results, &options.query)?;
         Ok(collapse_overlapping_results(term_results, 7_000, limit))
     }
 
     fn auto_search(&self, options: &SearchOptions, limit: usize) -> Result<Vec<SearchResult>> {
         let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
-        let phrase_results = self.search_once(&phrase_query, options, limit * 4)?;
+        let mut phrase_results = self.search_once(&phrase_query, options, limit * 4)?;
+        self.refine_results_to_query_cues(&mut phrase_results, &options.query)?;
 
         if let Some((fuzzy_query, fuzzy_terms)) = self.fuzzy_single_term_query(&options.query)? {
             let fuzzy_results = self.search_once(&fuzzy_query, options, limit * 4)?;
@@ -1433,7 +1519,8 @@ impl Database {
         }
 
         let terms_query = build_terms_query(&options.query)?;
-        let term_results = self.search_once(&terms_query, options, limit * 4)?;
+        let mut term_results = self.search_once(&terms_query, options, limit * 4)?;
+        self.refine_results_to_query_cues(&mut term_results, &options.query)?;
         Ok(collapse_overlapping_results(term_results, 7_000, limit))
     }
 
@@ -1508,6 +1595,18 @@ impl Database {
         Ok(())
     }
 
+    fn refine_results_to_query_cues(
+        &self,
+        results: &mut [SearchResult],
+        query: &str,
+    ) -> Result<()> {
+        let terms = query_search_terms(query);
+        if terms.is_empty() {
+            return Ok(());
+        }
+        self.refine_results_to_matching_cues(results, &terms)
+    }
+
     fn refine_result_to_matching_cue(
         &self,
         result: &mut SearchResult,
@@ -1533,6 +1632,7 @@ impl Database {
              ORDER BY cue.start_ms",
         )?;
         let mut rows = statement.query(params![result.segment_id.0])?;
+        let mut fallback_match = None;
 
         while let Some(row) = rows.next()? {
             let cue_text: String = row.get(2)?;
@@ -1548,6 +1648,15 @@ impl Database {
             let source_id: Option<String> = row.get(5)?;
             let source_url: Option<String> = row.get(6)?;
 
+            let candidate = (start_ms, end_ms, source_kind, source_id, source_url);
+            if terms.len() > 1 && !text_contains_all_query_terms(&cue_text, terms) {
+                if fallback_match.is_none() {
+                    fallback_match = Some(candidate);
+                }
+                continue;
+            }
+
+            let (start_ms, end_ms, source_kind, source_id, source_url) = candidate;
             result.start_ms = start_ms;
             result.end_ms = end_ms;
             result.timestamp = start_ms.format_display();
@@ -1557,10 +1666,83 @@ impl Database {
                 source_url.as_deref(),
                 start_ms,
             );
-            break;
+            return Ok(());
+        }
+
+        if let Some((start_ms, end_ms, source_kind, source_id, source_url)) = fallback_match {
+            result.start_ms = start_ms;
+            result.end_ms = end_ms;
+            result.timestamp = start_ms.format_display();
+            result.open_url = build_open_url(
+                &source_kind,
+                source_id.as_deref(),
+                source_url.as_deref(),
+                start_ms,
+            );
         }
 
         Ok(())
+    }
+
+    fn attach_chapters_to_results(&self, results: &mut [SearchResult]) -> Result<()> {
+        for result in results {
+            if let Some(chapter) = self.chapter_for_media_at(result.media_id, result.start_ms)? {
+                result.chapter_title = Some(chapter.title);
+                result.chapter_start_ms = Some(chapter.start_ms);
+                result.chapter_open_url = chapter.open_url;
+            }
+        }
+        Ok(())
+    }
+
+    fn chapter_for_media_at(
+        &self,
+        media_id: MediaId,
+        timestamp: TimeMs,
+    ) -> Result<Option<ChapterMatch>> {
+        self.conn
+            .query_row(
+                "SELECT
+                   media_chapter.title,
+                   media_chapter.start_ms,
+                   media_chapter.end_ms,
+                   media_item.source_kind,
+                   media_item.source_id,
+                   media_item.source_url
+                 FROM media_chapter
+                 JOIN media_item ON media_item.id = media_chapter.media_id
+                 WHERE media_chapter.media_id = ?1
+                   AND media_chapter.start_ms <= ?2
+                   AND (media_chapter.end_ms IS NULL OR media_chapter.end_ms > ?2)
+                 ORDER BY media_chapter.start_ms DESC, media_chapter.position DESC
+                 LIMIT 1",
+                params![media_id.0, timestamp.0],
+                |row| {
+                    let title: String = row.get(0)?;
+                    let start_ms = TimeMs(row.get(1)?);
+                    let source_kind: String = row.get(3)?;
+                    let source_id: Option<String> = row.get(4)?;
+                    let source_url: Option<String> = row.get(5)?;
+                    Ok(ChapterMatch {
+                        title,
+                        start_ms,
+                        open_url: build_open_url(
+                            &source_kind,
+                            source_id.as_deref(),
+                            source_url.as_deref(),
+                            start_ms,
+                        ),
+                    })
+                },
+            )
+            .optional()
+            .with_context(|| {
+                format!(
+                    "loading chapter for media {} at {}",
+                    media_id.0,
+                    timestamp.format_display()
+                )
+            })
     }
 
     pub fn list_media(&self) -> Result<Vec<MediaSummary>> {
@@ -1949,8 +2131,10 @@ impl Database {
         let profile = self.semantic_profile_for_search(options.semantic_profile.as_deref())?;
         let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
         let terms_query = build_terms_query(&options.query)?;
-        let phrase_results = self.search_once(&phrase_query, options, FTS_PHRASE_LIMIT)?;
-        let term_results = self.search_once(&terms_query, options, FTS_TERMS_LIMIT)?;
+        let mut phrase_results = self.search_once(&phrase_query, options, FTS_PHRASE_LIMIT)?;
+        self.refine_results_to_query_cues(&mut phrase_results, &options.query)?;
+        let mut term_results = self.search_once(&terms_query, options, FTS_TERMS_LIMIT)?;
+        self.refine_results_to_query_cues(&mut term_results, &options.query)?;
         let retrieval_doc_results = self.retrieval_doc_search_once(
             &terms_query,
             profile.id,
@@ -2200,6 +2384,7 @@ impl Database {
                 author: row.get(4)?,
                 start_ms,
                 end_ms: TimeMs(row.get(6)?),
+                context_start_ms: start_ms,
                 timestamp: start_ms.format_display(),
                 snippet: semantic_snippet(&segment_text),
                 score: row.get(8)?,
@@ -2210,6 +2395,9 @@ impl Database {
                     source_url.as_deref(),
                     start_ms,
                 ),
+                chapter_title: None,
+                chapter_start_ms: None,
+                chapter_open_url: None,
                 collection_titles,
                 scores: Some(SearchScoreBreakdown {
                     fts_phrase_rank: None,
@@ -2427,6 +2615,7 @@ impl Database {
                 author: row.get(4)?,
                 start_ms,
                 end_ms: TimeMs(row.get(6)?),
+                context_start_ms: start_ms,
                 timestamp: start_ms.format_display(),
                 snippet: row.get(7)?,
                 score: row.get(8)?,
@@ -2437,6 +2626,9 @@ impl Database {
                     source_url.as_deref(),
                     start_ms,
                 ),
+                chapter_title: None,
+                chapter_start_ms: None,
+                chapter_open_url: None,
                 collection_titles,
                 scores: None,
                 matched_terms: Vec::new(),
@@ -2470,6 +2662,54 @@ fn media_summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MediaSumm
         author: row.get(4)?,
         duration_ms: row.get::<_, Option<i64>>(5)?.map(TimeMs),
     })
+}
+
+fn media_chapters_from_metadata_json(metadata_json: &str) -> Result<Vec<NewMediaChapter>> {
+    let raw: JsonValue =
+        serde_json::from_str(metadata_json).context("parsing media metadata JSON for chapters")?;
+    let Some(chapters) = raw.get("chapters").and_then(JsonValue::as_array) else {
+        return Ok(Vec::new());
+    };
+
+    let mut drafts = Vec::new();
+    for (index, chapter) in chapters.iter().enumerate() {
+        let Some(start_ms) = chapter
+            .get("start_time")
+            .and_then(JsonValue::as_f64)
+            .and_then(seconds_to_time_ms)
+        else {
+            continue;
+        };
+        let end_ms = chapter
+            .get("end_time")
+            .and_then(JsonValue::as_f64)
+            .and_then(seconds_to_time_ms);
+        let title = chapter
+            .get("title")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Chapter {}", index + 1));
+
+        drafts.push(NewMediaChapter {
+            position: index as i64,
+            start_ms,
+            end_ms,
+            title,
+            metadata_json: chapter.to_string(),
+        });
+    }
+
+    Ok(drafts)
+}
+
+fn seconds_to_time_ms(seconds: f64) -> Option<TimeMs> {
+    seconds
+        .is_finite()
+        .then_some(seconds)
+        .filter(|seconds| *seconds >= 0.0)
+        .map(|seconds| TimeMs((seconds * 1000.0).round() as i64))
 }
 
 fn validate_eval_kind(kind: &str) -> Result<()> {
@@ -2553,6 +2793,13 @@ fn text_contains_any_query_term(text: &str, terms: &[String]) -> bool {
     query_search_terms(text)
         .into_iter()
         .any(|term| terms.iter().any(|query_term| query_term == &term))
+}
+
+fn text_contains_all_query_terms(text: &str, terms: &[String]) -> bool {
+    let text_terms = query_search_terms(text);
+    terms
+        .iter()
+        .all(|query_term| text_terms.iter().any(|term| term == query_term))
 }
 
 fn timed_caption_term_start(raw_text: &str, terms: &[String]) -> Option<TimeMs> {
@@ -2755,11 +3002,15 @@ fn search_result_from_semantic_candidate(candidate: SemanticVectorCandidate) -> 
         author: candidate.author,
         start_ms,
         end_ms: candidate.end_ms,
+        context_start_ms: start_ms,
         timestamp: start_ms.format_display(),
         snippet: semantic_snippet(&candidate.segment_text),
         score: candidate.similarity as f64,
         source_url: candidate.source_url,
         open_url,
+        chapter_title: None,
+        chapter_start_ms: None,
+        chapter_open_url: None,
         collection_titles: candidate.collection_titles,
         scores: None,
         matched_terms: Vec::new(),
@@ -3171,6 +3422,7 @@ mod tests {
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].timestamp, "31:51");
         assert_eq!(results[0].start_ms, TimeMs(1_911_720));
+        assert_eq!(results[0].context_start_ms, TimeMs(1_894_230));
         assert_eq!(
             results[0].open_url.as_deref(),
             Some("https://www.youtube.com/watch?v=abc123&t=1911s")
@@ -3179,7 +3431,238 @@ mod tests {
     }
 
     #[test]
-    fn migrates_to_v2_semantic_schema_without_feature_runtime() {
+    fn auto_search_refines_exact_match_to_word_time() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "youtube".to_string(),
+                source_id: Some("abc123".to_string()),
+                source_url: Some("https://www.youtube.com/watch?v=abc123".to_string()),
+                canonical_url: None,
+                local_path: None,
+                content_hash: None,
+                title: "Programming Conversations".to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(1_000_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let cues = vec![
+            CueDraft {
+                start_ms: TimeMs(700_030),
+                end_ms: TimeMs(702_190),
+                text: "getting into books since we claim we're discipline we need to".to_string(),
+                raw_text: "getting into books since we claim we're\ndiscipline<00:11:41.040><c> we</c><00:11:41.160><c> need</c><00:11:41.360><c> to</c>"
+                    .to_string(),
+            },
+            CueDraft {
+                start_ms: TimeMs(724_720),
+                end_ms: TimeMs(727_750),
+                text: "should go back to they great books and you say Oh you mean Scott M no I do not"
+                    .to_string(),
+                raw_text: "should go back to they great books and\nyou<00:12:04.839><c> say</c><00:12:05.079><c> Oh</c><00:12:05.200><c> you</c><00:12:05.279><c> mean</c><00:12:05.519><c> Scott</c><00:12:05.839><c> M</c><00:12:06.480><c> no</c>"
+                    .to_string(),
+            },
+        ];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "auto_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segment_text = "getting into books since we claim we're discipline we need to \
+            should go back to they great books and you say Oh you mean Scott M no I do not";
+        let segments = vec![SegmentDraft {
+            position: 0,
+            start_ms: TimeMs(700_030),
+            end_ms: TimeMs(727_750),
+            text: segment_text.to_string(),
+            normalized_text: normalize_search_text(segment_text),
+            cue_start_id: persisted[0].id,
+            cue_end_id: persisted[1].id,
+            segmenter_version: "test".to_string(),
+        }];
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+
+        let results = database
+            .search(&SearchOptions {
+                query: "scott".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].timestamp, "12:05");
+        assert_eq!(results[0].start_ms, TimeMs(725_839));
+        assert_eq!(results[0].context_start_ms, TimeMs(700_030));
+        assert_eq!(
+            results[0].open_url.as_deref(),
+            Some("https://www.youtube.com/watch?v=abc123&t=725s")
+        );
+        assert!(results[0].snippet.contains("[[scott]]"));
+    }
+
+    #[test]
+    fn search_result_inside_youtube_chapter_opens_chapter_start() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "youtube".to_string(),
+                source_id: Some("abc123".to_string()),
+                source_url: Some("https://www.youtube.com/watch?v=abc123".to_string()),
+                canonical_url: Some("https://www.youtube.com/watch?v=abc123".to_string()),
+                local_path: None,
+                content_hash: None,
+                title: "Chaptered Talk".to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(90_000)),
+                thumbnail_url: None,
+                metadata_json: serde_json::json!({
+                    "chapters": [
+                        {"start_time": 0.0, "end_time": 20.0, "title": "Intro"},
+                        {"start_time": 20.0, "end_time": 60.0, "title": "Scott chapter"}
+                    ]
+                })
+                .to_string(),
+            })
+            .unwrap();
+        let cues = vec![CueDraft {
+            start_ms: TimeMs(31_000),
+            end_ms: TimeMs(35_000),
+            text: "you mean Scott M no".to_string(),
+            raw_text: "you mean\nScott<00:00:32.000><c> M</c><00:00:33.000><c> no</c>".to_string(),
+        }];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "auto_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segment_text = "lead in you mean Scott M no";
+        let segments = vec![SegmentDraft {
+            position: 0,
+            start_ms: TimeMs(10_000),
+            end_ms: TimeMs(35_000),
+            text: segment_text.to_string(),
+            normalized_text: normalize_search_text(segment_text),
+            cue_start_id: persisted[0].id,
+            cue_end_id: persisted[0].id,
+            segmenter_version: "test".to_string(),
+        }];
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+
+        let results = database
+            .search(&SearchOptions {
+                query: "scott".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].timestamp, "00:32");
+        assert_eq!(
+            results[0].open_url.as_deref(),
+            Some("https://www.youtube.com/watch?v=abc123&t=32s")
+        );
+        assert_eq!(results[0].chapter_title.as_deref(), Some("Scott chapter"));
+        assert_eq!(results[0].chapter_start_ms, Some(TimeMs(20_000)));
+        assert_eq!(
+            results[0].chapter_open_url.as_deref(),
+            Some("https://www.youtube.com/watch?v=abc123&t=20s")
+        );
+    }
+
+    #[test]
+    fn search_result_without_containing_chapter_has_no_chapter_action_data() {
+        let mut database = Database::open_in_memory().unwrap();
+        let chaptered_media = insert_searchable_youtube_with_metadata(
+            &mut database,
+            "chaptered-outside",
+            "outside chapter",
+            serde_json::json!({
+                "chapters": [
+                    {"start_time": 20.0, "end_time": 30.0, "title": "Later"}
+                ]
+            })
+            .to_string(),
+        );
+        let unchaptered_media = insert_searchable_youtube_with_metadata(
+            &mut database,
+            "unchaptered",
+            "no chapter",
+            "{}".to_string(),
+        );
+
+        let outside = database
+            .search(&SearchOptions {
+                query: "outside".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: Some(chaptered_media),
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+        let unchaptered = database
+            .search(&SearchOptions {
+                query: "chapter".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: Some(unchaptered_media),
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(outside.len(), 1);
+        assert_eq!(outside[0].chapter_title, None);
+        assert_eq!(outside[0].chapter_start_ms, None);
+        assert_eq!(outside[0].chapter_open_url, None);
+        assert_eq!(unchaptered.len(), 1);
+        assert_eq!(unchaptered[0].chapter_title, None);
+        assert_eq!(unchaptered[0].chapter_start_ms, None);
+        assert_eq!(unchaptered[0].chapter_open_url, None);
+    }
+
+    #[test]
+    fn migrates_to_current_schema_without_feature_runtime() {
         let database = Database::open_in_memory().unwrap();
         let user_version: i64 = database
             .conn
@@ -3195,9 +3678,20 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
+        let chapter_table_count: i64 = database
+            .conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM sqlite_master
+                 WHERE type = 'table' AND name = 'media_chapter'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
 
-        assert_eq!(user_version, 2);
+        assert_eq!(user_version, 3);
         assert_eq!(table_count, 1);
+        assert_eq!(chapter_table_count, 1);
     }
 
     #[test]
@@ -3648,11 +4142,15 @@ mod tests {
                 author: None,
                 start_ms: TimeMs(0),
                 end_ms: TimeMs(1_000),
+                context_start_ms: TimeMs(0),
                 timestamp: "00:00".to_string(),
                 snippet: "rollback networking".to_string(),
                 score: 0.04,
                 source_url: None,
                 open_url: None,
+                chapter_title: None,
+                chapter_start_ms: None,
+                chapter_open_url: None,
                 collection_titles: Vec::new(),
                 scores: Some(scores),
                 matched_terms: Vec::new(),
@@ -3676,6 +4174,54 @@ mod tests {
         assert_eq!(scores.reranker_score, None);
         assert_eq!(scores.final_score, 0.04);
         assert!(scores.warnings[0].contains("unsupported-local"));
+    }
+
+    fn insert_searchable_youtube_with_metadata(
+        database: &mut Database,
+        source_id: &str,
+        text: &str,
+        metadata_json: String,
+    ) -> MediaId {
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "youtube".to_string(),
+                source_id: Some(source_id.to_string()),
+                source_url: Some(format!("https://www.youtube.com/watch?v={source_id}")),
+                canonical_url: Some(format!("https://www.youtube.com/watch?v={source_id}")),
+                local_path: None,
+                content_hash: None,
+                title: source_id.to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(60_000)),
+                thumbnail_url: None,
+                metadata_json,
+            })
+            .unwrap();
+        let cues = vec![CueDraft {
+            start_ms: TimeMs(10_000),
+            end_ms: TimeMs(12_000),
+            text: text.to_string(),
+            raw_text: text.to_string(),
+        }];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "auto_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segments = build_segments(&persisted, SegmentOptions::default());
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+        media_id
     }
 
     fn insert_searchable_fixture_media(

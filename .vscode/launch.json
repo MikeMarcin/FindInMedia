@@ -3,10 +3,13 @@
   "configurations": [
     {
       "name": "Run Desktop App",
-      "type": "node-terminal",
+      "type": "lldb",
       "request": "launch",
-      "command": "cargo run -p findinmedia-desktop",
-      "cwd": "${workspaceFolder}"
+      "program": "${workspaceFolder}/target/debug/FindInMedia.app/Contents/MacOS/FindInMedia",
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "desktop: build macOS app",
+      "terminal": "integrated",
+      "internalConsoleOptions": "openOnSessionStart"
     }
   ]
 }

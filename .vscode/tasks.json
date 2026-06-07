@@ -4,11 +4,22 @@
     {
       "label": "desktop: run",
       "type": "shell",
-      "command": "cargo run -p findinmedia-desktop",
+      "command": "open -W target/debug/FindInMedia.app",
       "options": {
         "cwd": "${workspaceFolder}"
       },
+      "dependsOn": "desktop: build macOS app",
       "problemMatcher": []
+    },
+    {
+      "label": "desktop: build macOS app",
+      "type": "shell",
+      "command": "./scripts/build-macos-app.sh",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "build",
+      "problemMatcher": ["$rustc"]
     },
     {
       "label": "desktop: build",

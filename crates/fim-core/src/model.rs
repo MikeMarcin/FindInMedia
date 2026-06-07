@@ -42,11 +42,18 @@ pub struct SearchResult {
     pub author: Option<String>,
     pub start_ms: TimeMs,
     pub end_ms: TimeMs,
+    pub context_start_ms: TimeMs,
     pub timestamp: String,
     pub snippet: String,
     pub score: f64,
     pub source_url: Option<String>,
     pub open_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chapter_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chapter_start_ms: Option<TimeMs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chapter_open_url: Option<String>,
     pub collection_titles: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scores: Option<SearchScoreBreakdown>,

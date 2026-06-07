@@ -20,6 +20,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+copypasta = "0.10"
 directories.workspace = true
 fim-core = { path = "../../crates/fim-core" }
 fim-db = { path = "../../crates/fim-db" }

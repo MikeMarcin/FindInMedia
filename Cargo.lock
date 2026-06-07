@@ -2007,6 +2007,7 @@ name = "findinmedia-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "copypasta",
  "directories",
  "fim-core",
  "fim-db",

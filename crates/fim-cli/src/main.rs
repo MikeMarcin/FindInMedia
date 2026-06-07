@@ -10,7 +10,7 @@ use fim_export::{
 use fim_ingest::{
     import_local_caption, import_local_media, import_youtube_playlist, import_youtube_video,
     is_supported_media_path, is_supported_youtube_playlist_url, is_supported_youtube_url,
-    ImportCaptionOptions, ImportLocalMediaOptions, YoutubeImportOptions,
+    resolve_tool_program, ImportCaptionOptions, ImportLocalMediaOptions, YoutubeImportOptions,
     YoutubePlaylistImportOptions,
 };
 use fim_query::{QueryMode, SearchOptions};
@@ -642,7 +642,11 @@ fn import(cli: &Cli, args: &ImportArgs) -> Result<()> {
 }
 
 fn print_tool_status(program: &str, args: &[&str]) {
-    match Command::new(program).args(args).output() {
+    let Some(executable) = resolve_tool_program(program) else {
+        println!("{program}: unavailable (not found)");
+        return;
+    };
+    match Command::new(executable).args(args).output() {
         Ok(output) if output.status.success() => {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let version = stdout.lines().next().unwrap_or("available").trim();

@@ -29,7 +29,7 @@ fn imports_searches_and_exports_local_caption() {
         .args(["search", "rollback networking"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("[00:01] Simple Demo"))
+        .stdout(predicate::str::contains("[00:03] Simple Demo"))
         .stdout(predicate::str::contains("[[rollback networking]]"));
 
     Command::cargo_bin("fim")

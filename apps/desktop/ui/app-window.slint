@@ -15,6 +15,11 @@ export struct ResultRowData {
     media-id: int,
     title: string,
     timestamp: string,
+    open-timestamp: string,
+    url: string,
+    chapter-title: string,
+    chapter-timestamp: string,
+    chapter-url: string,
     snippet: string,
     meta: string,
     score: string,
@@ -32,12 +37,117 @@ export struct CollectionRowData {
     meta: string,
 }
 
+export struct TranscriptRowData {
+    timestamp: string,
+    text: string,
+}
+
 component SectionLabel inherits Text {
     in property <string> value;
     text: value;
     color: Palette.foreground.with-alpha(58%);
     font-size: 11pt;
     font-weight: 700;
+}
+
+component EditLineEdit inherits LineEdit {
+    in property <int> edit-action: 0;
+    in property <int> edit-sequence: 0;
+    callback focus-changed(bool);
+
+    public function apply-edit-action(action: int) {
+        if action == 1 {
+            self.cut();
+        } else if action == 2 {
+            self.copy();
+        } else if action == 3 {
+            self.paste();
+        } else if action == 4 {
+            self.select-all();
+        }
+    }
+
+    changed edit-sequence => {
+        if self.has-focus {
+            self.apply-edit-action(self.edit-action);
+        }
+    }
+
+    changed has-focus => {
+        self.focus-changed(self.has-focus);
+    }
+
+    key-pressed(event) => {
+        if event.modifiers.control || event.modifiers.meta {
+            if event.text == "a" {
+                self.select-all();
+                return accept;
+            }
+            if event.text == "v" {
+                self.paste();
+                return accept;
+            }
+            if event.text == "c" {
+                self.copy();
+                return accept;
+            }
+            if event.text == "x" {
+                self.cut();
+                return accept;
+            }
+        }
+        return reject;
+    }
+}
+
+component EditTextEdit inherits TextEdit {
+    in property <int> edit-action: 0;
+    in property <int> edit-sequence: 0;
+    callback focus-changed(bool);
+
+    public function apply-edit-action(action: int) {
+        if action == 1 {
+            self.cut();
+        } else if action == 2 {
+            self.copy();
+        } else if action == 3 {
+            self.paste();
+        } else if action == 4 {
+            self.select-all();
+        }
+    }
+
+    changed edit-sequence => {
+        if self.has-focus {
+            self.apply-edit-action(self.edit-action);
+        }
+    }
+
+    changed has-focus => {
+        self.focus-changed(self.has-focus);
+    }
+
+    key-pressed(event) => {
+        if event.modifiers.control || event.modifiers.meta {
+            if event.text == "a" {
+                self.select-all();
+                return accept;
+            }
+            if event.text == "c" {
+                self.copy();
+                return accept;
+            }
+            if event.text == "x" {
+                self.cut();
+                return accept;
+            }
+            if event.text == "v" {
+                self.paste();
+                return accept;
+            }
+        }
+        return reject;
+    }
 }
 
 component NavItem inherits Rectangle {
@@ -108,6 +218,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> semantic-profile;
     in-out property <bool> explain-search: false;
     in-out property <bool> offline-search: true;
+    in-out property <int> open-context-seconds: 3;
     in-out property <int> export-format-index: 0;
     in-out property <bool> cleanup-enabled: false;
     in-out property <string> cleanup-command;
@@ -287,7 +398,7 @@ export component SettingsWindow inherits Window {
                     }
 
                     Rectangle {
-                        height: 220px;
+                        height: 270px;
                         border-radius: 8px;
                         border-width: 1px;
                         border-color: Palette.border.with-alpha(45%);
@@ -313,6 +424,25 @@ export component SettingsWindow inherits Window {
                             CheckBox {
                                 text: "Offline semantic search";
                                 checked <=> root.offline-search;
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text {
+                                    text: "Open context";
+                                    vertical-alignment: center;
+                                    color: Palette.foreground.with-alpha(72%);
+                                }
+                                SpinBox {
+                                    value <=> root.open-context-seconds;
+                                    minimum: 0;
+                                    maximum: 30;
+                                    width: 86px;
+                                }
+                                Text {
+                                    text: "seconds";
+                                    vertical-alignment: center;
+                                    color: Palette.foreground.with-alpha(58%);
+                                }
                             }
                         }
                     }
@@ -411,10 +541,72 @@ component TimePill inherits Rectangle {
     }
 }
 
+component TranscriptRow inherits Rectangle {
+    in property <TranscriptRowData> data;
+
+    height: 56px;
+    background: #00000000;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 10px;
+
+        TimePill { value: root.data.timestamp; }
+
+        Text {
+            text: root.data.text;
+            color: Palette.foreground.with-alpha(82%);
+            font-size: 10pt;
+            wrap: word-wrap;
+            height: 38px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+component TranscriptPreview inherits Rectangle {
+    in property <bool> busy;
+    in property <[TranscriptRowData]> rows;
+
+    border-width: 1px;
+    border-color: Palette.border.with-alpha(46%);
+    border-radius: 7px;
+    background: Palette.control-background;
+
+    if root.busy : Text {
+        text: "Loading transcript...";
+        color: Palette.foreground.with-alpha(64%);
+        font-size: 10pt;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if !root.busy && root.rows.length == 0 : Text {
+        text: "No transcript preview";
+        color: Palette.foreground.with-alpha(54%);
+        font-size: 10pt;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if !root.busy && root.rows.length > 0 : ListView {
+        for cue in root.rows : TranscriptRow {
+            data: cue;
+        }
+    }
+}
+
 component ResultRow inherits Rectangle {
     in property <ResultRowData> data;
     in property <int> active-segment-id;
-    callback chosen(int, int, string, string, string);
+    callback chosen(int, int, string, string, string, string, string, string, string, string);
+    callback open-time();
+    callback open-chapter();
+    callback copy-url();
 
     height: 74px;
     border-width: 1px;
@@ -453,9 +645,42 @@ component ResultRow inherits Rectangle {
         }
     }
 
-    TouchArea {
-        clicked => {
-            root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.snippet);
+    ContextMenuArea {
+        width: root.width;
+        height: root.height;
+
+        TouchArea {
+            clicked => {
+                root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet);
+            }
+        }
+
+        Menu {
+            MenuItem {
+                title: "Open Video to Time";
+                enabled: root.data.url != "";
+                activated => {
+                    root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet);
+                    root.open-time();
+                }
+            }
+            MenuItem {
+                title: "Open Video to Chapter";
+                enabled: root.data.chapter-url != "";
+                activated => {
+                    root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet);
+                    root.open-chapter();
+                }
+            }
+            MenuSeparator {}
+            MenuItem {
+                title: "Copy URL";
+                enabled: root.data.url != "";
+                activated => {
+                    root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet);
+                    root.copy-url();
+                }
+            }
         }
     }
 }
@@ -633,15 +858,21 @@ export component AppWindow inherits Window {
     in-out property <string> semantic-profile;
     in-out property <bool> explain-search: false;
     in-out property <bool> offline-search: true;
+    in-out property <int> open-context-seconds: 3;
     in-out property <bool> search-busy: false;
     in-out property <[ResultRowData]> results;
     in-out property <int> selected-segment-id: 0;
     in-out property <int> selected-media-id: 0;
     in-out property <string> selected-title;
     in-out property <string> selected-timestamp;
+    in-out property <string> selected-open-timestamp;
+    in-out property <string> selected-url;
+    in-out property <string> selected-chapter-title;
+    in-out property <string> selected-chapter-timestamp;
+    in-out property <string> selected-chapter-url;
     in-out property <string> selected-snippet;
     in-out property <string> transcript-title;
-    in-out property <string> transcript-text;
+    in-out property <[TranscriptRowData]> transcript-rows;
     in-out property <bool> transcript-busy: false;
     in-out property <[MediaRowData]> media;
     in-out property <[CollectionRowData]> collections;
@@ -668,6 +899,9 @@ export component AppWindow inherits Window {
     in-out property <string> cleanup-model;
     in-out property <string> status-message;
     in-out property <string> error-message;
+    in-out property <int> edit-command-action: 0;
+    in-out property <int> edit-command-sequence: 0;
+    in-out property <bool> text-input-focused: false;
 
     callback search-edited(string);
     callback search-submitted(string);
@@ -675,9 +909,11 @@ export component AppWindow inherits Window {
     callback choose-import-file();
     callback run-import();
     callback refresh-library();
-    callback select-result(int, int, string, string, string);
+    callback select-result(int, int, string, string, string, string, string, string, string, string);
     callback select-media(int, string);
     callback open-selected();
+    callback open-selected-chapter();
+    callback copy-selected-url();
     callback open-media(int);
     callback export-selected();
     callback open-settings();
@@ -733,83 +969,7 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 background: Palette.alternate-background;
 
-                if root.search-query == "" && root.results.length == 0 && !root.search-busy : Rectangle {
-                    width: parent.width > 900px ? 700px : parent.width - 88px;
-                    height: 126px;
-                    x: (parent.width - self.width) / 2;
-                    y: parent.height > 600px ? 92px : 58px;
-                    background: #00000000;
-
-                    Text {
-                        text: "Search spoken media";
-                        y: 0px;
-                        height: 40px;
-                        width: parent.width;
-                        color: Palette.foreground;
-                        font-size: 23pt;
-                        font-weight: 800;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    Rectangle {
-                        y: 62px;
-                        height: 54px;
-                        width: parent.width;
-                        border-width: 1px;
-                        border-color: Palette.border.with-alpha(72%);
-                        border-radius: 9px;
-                        background: Palette.control-background;
-
-                        HorizontalLayout {
-                            padding: 10px;
-                            spacing: 10px;
-
-                            LineEdit {
-                                text <=> root.search-query;
-                                placeholder-text: "Search spoken media";
-                                font-size: 15pt;
-                                horizontal-stretch: 1;
-                                edited(text) => {
-                                    root.search-edited(text);
-                                }
-                                accepted(text) => {
-                                    root.search-submitted(text);
-                                }
-                            }
-
-                            Button {
-                                text: "Search";
-                                width: 80px;
-                                clicked => {
-                                    root.search-submitted(root.search-query);
-                                }
-                            }
-
-                            Button {
-                                text: "+";
-                                width: 42px;
-                                enabled: !root.import-busy;
-                                clicked => {
-                                    root.show-import-dialog = true;
-                                }
-                            }
-                        }
-                    }
-
-                    if root.error-message != "" : Text {
-                        text: root.error-message;
-                        y: 120px;
-                        height: 18px;
-                        width: parent.width;
-                        color: #ff8a80;
-                        font-size: 11pt;
-                        horizontal-alignment: center;
-                        overflow: elide;
-                    }
-                }
-
-                if root.search-query != "" || root.results.length > 0 || root.search-busy : VerticalLayout {
+                VerticalLayout {
                     spacing: 0px;
 
                     Rectangle {
@@ -823,7 +983,12 @@ export component AppWindow inherits Window {
                             padding-bottom: 10px;
                             spacing: 10px;
 
-                            LineEdit {
+                            EditLineEdit {
+                                edit-action: root.edit-command-action;
+                                edit-sequence: root.edit-command-sequence;
+                                focus-changed(focused) => {
+                                    root.text-input-focused = focused;
+                                }
                                 text <=> root.search-query;
                                 placeholder-text: "Search spoken media";
                                 font-size: 12pt;
@@ -895,6 +1060,15 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                             font-size: 11pt;
                         }
+
+                        if root.search-query == "" && !root.search-busy : Text {
+                            text: "Search spoken media";
+                            color: Palette.foreground.with-alpha(54%);
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            font-size: 16pt;
+                            font-weight: 760;
+                        }
                     }
 
                     if root.results.length > 0 : HorizontalLayout {
@@ -930,8 +1104,17 @@ export component AppWindow inherits Window {
                                     for result in root.results : ResultRow {
                                         data: result;
                                         active-segment-id: root.selected-segment-id;
-                                        chosen(segment-id, media-id, title, timestamp, snippet) => {
-                                            root.select-result(segment-id, media-id, title, timestamp, snippet);
+                                        chosen(segment-id, media-id, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet) => {
+                                            root.select-result(segment-id, media-id, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet);
+                                        }
+                                        open-time => {
+                                            root.open-selected();
+                                        }
+                                        open-chapter => {
+                                            root.open-selected-chapter();
+                                        }
+                                        copy-url => {
+                                            root.copy-selected-url();
                                         }
                                     }
                                 }
@@ -963,6 +1146,13 @@ export component AppWindow inherits Window {
                                             root.open-selected();
                                         }
                                     }
+                                    Button {
+                                        text: "Chapter";
+                                        enabled: root.selected-chapter-url != "";
+                                        clicked => {
+                                            root.open-selected-chapter();
+                                        }
+                                    }
                                 }
 
                                 if root.selected-segment-id > 0 : Rectangle {
@@ -990,10 +1180,10 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                TextEdit {
-                                    text: root.transcript-busy ? "Loading transcript..." : root.transcript-text;
-                                    read-only: true;
-                                    wrap: word-wrap;
+                                TranscriptPreview {
+                                    busy: root.transcript-busy;
+                                    rows: root.transcript-rows;
+                                    vertical-stretch: 1;
                                 }
                             }
                         }
@@ -1196,10 +1386,9 @@ export component AppWindow inherits Window {
                                             overflow: elide;
                                         }
 
-                                        TextEdit {
-                                            text: root.transcript-busy ? "Loading transcript..." : root.transcript-text;
-                                            read-only: true;
-                                            wrap: word-wrap;
+                                        TranscriptPreview {
+                                            busy: root.transcript-busy;
+                                            rows: root.transcript-rows;
                                             vertical-stretch: 1;
                                         }
                                     }
@@ -1286,7 +1475,7 @@ export component AppWindow inherits Window {
 
         Rectangle {
             width: 620px;
-            height: 378px;
+            height: root.error-message != "" ? 500px : 378px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 9px;
@@ -1325,7 +1514,12 @@ export component AppWindow inherits Window {
                         padding: 10px;
                         spacing: 10px;
 
-                        LineEdit {
+                        EditLineEdit {
+                            edit-action: root.edit-command-action;
+                            edit-sequence: root.edit-command-sequence;
+                            focus-changed(focused) => {
+                                root.text-input-focused = focused;
+                            }
                             text <=> root.import-input;
                             placeholder-text: "URL or local file path";
                             font-size: 13pt;
@@ -1357,12 +1551,22 @@ export component AppWindow inherits Window {
 
                         HorizontalLayout {
                             spacing: 10px;
-                            LineEdit {
+                            EditLineEdit {
+                                edit-action: root.edit-command-action;
+                                edit-sequence: root.edit-command-sequence;
+                                focus-changed(focused) => {
+                                    root.text-input-focused = focused;
+                                }
                                 text <=> root.import-title;
                                 placeholder-text: "Optional title";
                                 horizontal-stretch: 1;
                             }
-                            LineEdit {
+                            EditLineEdit {
+                                edit-action: root.edit-command-action;
+                                edit-sequence: root.edit-command-sequence;
+                                focus-changed(focused) => {
+                                    root.text-input-focused = focused;
+                                }
                                 text <=> root.import-language;
                                 width: 80px;
                                 placeholder-text: "en";
@@ -1392,7 +1596,12 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        LineEdit {
+                        EditLineEdit {
+                            edit-action: root.edit-command-action;
+                            edit-sequence: root.edit-command-sequence;
+                            focus-changed(focused) => {
+                                root.text-input-focused = focused;
+                            }
                             text <=> root.whisper-model;
                             placeholder-text: "Whisper model path";
                             enabled: root.import-transcribe;
@@ -1400,10 +1609,38 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                if root.error-message != "" : Text {
-                    text: root.error-message;
-                    color: #ff8a80;
-                    overflow: elide;
+                if root.error-message != "" : Rectangle {
+                    height: 116px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: #ff8a80aa;
+                    background: #8b1f1f22;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+
+                        Text {
+                            text: "Import error";
+                            color: #ff8a80;
+                            font-size: 10pt;
+                            font-weight: 750;
+                            overflow: elide;
+                        }
+
+                        EditTextEdit {
+                            edit-action: root.edit-command-action;
+                            edit-sequence: root.edit-command-sequence;
+                            focus-changed(focused) => {
+                                root.text-input-focused = focused;
+                            }
+                            text: root.error-message;
+                            read-only: true;
+                            wrap: word-wrap;
+                            font-size: 10pt;
+                            vertical-stretch: 1;
+                        }
+                    }
                 }
 
                 HorizontalLayout {
@@ -1427,4 +1664,5 @@ export component AppWindow inherits Window {
             }
         }
     }
+
 }

@@ -3,7 +3,9 @@ pub mod local_caption;
 pub mod local_media;
 pub mod youtube;
 
-pub use external_tool::{ExternalToolError, ExternalToolRunner, ToolOutput, ToolRunner};
+pub use external_tool::{
+    resolve_tool_program, ExternalToolError, ExternalToolRunner, ToolOutput, ToolRunner,
+};
 pub use local_caption::{import_local_caption, ImportCaptionOptions};
 pub use local_media::{
     ffmpeg_extract_audio_args, import_local_media, import_local_media_with_runner,

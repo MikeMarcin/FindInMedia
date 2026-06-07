@@ -291,6 +291,14 @@ pub fn import_youtube_video_with_runner<R: ToolRunner>(
         bail!("not a supported YouTube video URL: {}", options.url);
     }
 
+    if !options.refresh {
+        if let Some(video_id) = youtube_video_id_from_url(&options.url) {
+            if let Some(summary) = existing_youtube_import_summary(database, data_dir, &video_id)? {
+                return Ok(summary);
+            }
+        }
+    }
+
     let incoming_dir = data_dir
         .join("artifacts")
         .join("youtube")
@@ -438,12 +446,71 @@ pub fn import_youtube_video_with_runner<R: ToolRunner>(
     })
 }
 
+fn existing_youtube_import_summary(
+    database: &Database,
+    data_dir: &Path,
+    video_id: &str,
+) -> Result<Option<YoutubeImportSummary>> {
+    let Some(media_id) = database.find_media_by_source("youtube", video_id)? else {
+        return Ok(None);
+    };
+    let Ok(document) = database.load_transcript(media_id) else {
+        return Ok(None);
+    };
+    let segments = build_segments(&document.cues, SegmentOptions::default());
+    Ok(Some(YoutubeImportSummary {
+        media_id,
+        track_id: Some(document.track.id),
+        cue_count: document.cues.len(),
+        segment_count: segments.len(),
+        indexed: true,
+        metadata_artifact_path: data_dir
+            .join("artifacts")
+            .join("youtube")
+            .join(sanitize_path_component(video_id))
+            .join("metadata.json")
+            .to_string_lossy()
+            .into_owned(),
+        caption_artifact_path: document.track.source_path,
+    }))
+}
+
 pub fn yt_dlp_video_metadata_args(url: &str) -> Vec<String> {
     vec![
         "--skip-download".to_string(),
         "--dump-json".to_string(),
         url.to_string(),
     ]
+}
+
+fn youtube_video_id_from_url(input: &str) -> Option<String> {
+    let url = Url::parse(input).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    if host == "youtu.be" {
+        return first_non_empty_path_segment(&url);
+    }
+    if !(host == "youtube.com" || host.ends_with(".youtube.com")) {
+        return None;
+    }
+    if url.path() == "/watch" {
+        return url
+            .query_pairs()
+            .find_map(|(key, value)| (key == "v" && !value.is_empty()).then(|| value.to_string()));
+    }
+    if url.path().starts_with("/shorts/") || url.path().starts_with("/live/") {
+        return url
+            .path_segments()
+            .and_then(|mut segments| segments.nth(1))
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_string);
+    }
+    None
+}
+
+fn first_non_empty_path_segment(url: &Url) -> Option<String> {
+    url.path_segments()?
+        .find(|segment| !segment.is_empty())
+        .map(str::to_string)
 }
 
 pub fn yt_dlp_video_caption_args(url: &str, language: &str, output_template: &Path) -> Vec<String> {
@@ -799,6 +866,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::external_tool::{ExternalToolError, ToolOutput};
+    use fim_core::CueDraft;
     use fim_query::{QueryMode, SearchOptions};
     use std::cell::RefCell;
     use std::collections::VecDeque;
@@ -819,6 +887,19 @@ mod tests {
     struct SequentialFakeRunner {
         calls: RefCell<Vec<Vec<String>>>,
         responses: RefCell<VecDeque<FakeResponse>>,
+    }
+
+    struct PanicRunner;
+
+    impl ToolRunner for PanicRunner {
+        fn run(
+            &self,
+            program: &str,
+            _args: &[String],
+            _working_dir: Option<&Path>,
+        ) -> Result<ToolOutput, ExternalToolError> {
+            panic!("unexpected external tool call: {program}");
+        }
     }
 
     impl ToolRunner for SequentialFakeRunner {
@@ -939,6 +1020,18 @@ mod tests {
         assert!(!is_supported_youtube_url(
             "https://example.com/watch?v=abc123"
         ));
+        assert_eq!(
+            youtube_video_id_from_url("https://www.youtube.com/watch?v=abc123&feature=share"),
+            Some("abc123".to_string())
+        );
+        assert_eq!(
+            youtube_video_id_from_url("https://youtu.be/abc123"),
+            Some("abc123".to_string())
+        );
+        assert_eq!(
+            youtube_video_id_from_url("https://www.youtube.com/shorts/abc123"),
+            Some("abc123".to_string())
+        );
     }
 
     #[test]
@@ -1016,6 +1109,75 @@ mod tests {
             Some("https://www.youtube.com/watch?v=abc123&t=1s")
         );
         assert_eq!(runner.calls.borrow().len(), 2);
+    }
+
+    #[test]
+    fn skips_existing_indexed_youtube_video_without_refresh() {
+        let mut database = Database::open_in_memory().unwrap();
+        let data_dir = tempfile::tempdir().unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "youtube".to_string(),
+                source_id: Some("abc123".to_string()),
+                source_url: Some("https://www.youtube.com/watch?v=abc123".to_string()),
+                canonical_url: Some("https://www.youtube.com/watch?v=abc123".to_string()),
+                local_path: None,
+                content_hash: None,
+                title: "Already Indexed".to_string(),
+                author: Some("Example Channel".to_string()),
+                duration_ms: Some(TimeMs(5_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let cues = vec![CueDraft {
+            start_ms: TimeMs(1_000),
+            end_ms: TimeMs(3_000),
+            text: "existing caption".to_string(),
+            raw_text: "existing caption".to_string(),
+        }];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "auto_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: Some(
+                        data_dir
+                            .path()
+                            .join("artifacts/youtube/abc123/captions/en.auto.vtt")
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segments = build_segments(&persisted, SegmentOptions::default());
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+
+        let summary = import_youtube_video_with_runner(
+            &mut database,
+            data_dir.path(),
+            &PanicRunner,
+            YoutubeImportOptions {
+                url: "https://www.youtube.com/watch?v=abc123".to_string(),
+                language: "en".to_string(),
+                refresh: false,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(summary.media_id, media_id);
+        assert_eq!(summary.track_id, Some(track_id));
+        assert_eq!(summary.cue_count, 1);
+        assert_eq!(summary.segment_count, segments.len());
+        assert!(summary.indexed);
     }
 
     #[test]
