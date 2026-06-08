@@ -30,8 +30,12 @@ segments, opening results, and exporting stored transcripts.
   document indexing, offline fake-local and explicit local FastEmbed providers,
   exact SQLite vector search, hybrid RRF fusion, rerank diagnostics, derived
   keyword storage, local `fim ask`, eval runs, and desktop semantic defaults.
-- Slint desktop app with a search-first interface, Add Media flow, results,
-  transcript context, open-at-time, export, Library, and Settings views.
+- Slint desktop app with a search-first conversational result feed, small
+  embedded YouTube playback, transcript context, click-to-collapse results,
+  open-at-time, export, Library, and Settings views.
+- Desktop local-LLM clip context is compiled by default. It uses a trained-model
+  manifest from the local library when present and reports whether that manifest
+  is current, stale, untrained, or unavailable.
 
 AI cleanup is export-time only: raw cues stay in the local index, and cleanup
 runs only when an explicit local command is provided.
@@ -53,7 +57,29 @@ cargo run -p findinmedia-desktop
 ### VS Code
 
 Open the repository root in VS Code, install the recommended extensions, then
-run the desktop app with `cargo run -p findinmedia-desktop`.
+run the `desktop: run` task or use the `Run Desktop App` launch profile. The
+checked-in desktop build enables local-LLM clip context by default.
+
+## Local Library LLM
+
+Export the current library into chat-training examples, run a local trainer, and
+check that the manifest still matches the indexed library:
+
+```bash
+cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-llm export-training --out .fim-data/local-llm/training.jsonl
+cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-llm train --dataset .fim-data/local-llm/training.jsonl --model-key findinmedia-library --command ./train-local-llm
+cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-llm status
+```
+
+For MLX LoRA fine-tuning, use:
+
+```bash
+cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-llm train-mlx-lora --model mlx-community/Qwen2.5-1.5B-Instruct-4bit --model-key findinmedia-library-mlx-lora
+```
+
+The desktop Settings view shows whether the trained manifest is current for the
+indexed library. Expanded results use the trained local model for conversational
+clip context when a compatible local endpoint is running.
 
 ## CLI Example
 

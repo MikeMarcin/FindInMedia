@@ -1,7 +1,8 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
+#[cfg(feature = "semantic")]
 use std::fs;
-#[cfg(unix)]
+#[cfg(all(feature = "semantic", unix))]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
@@ -95,6 +96,43 @@ fn exports_local_llm_training_dataset_from_library() {
     assert!(training.contains("indexed media library"));
 }
 
+#[cfg(feature = "semantic")]
+#[test]
+fn ask_allow_degraded_falls_back_to_lexical_when_semantic_profile_is_unavailable() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/simple.vtt")
+        .canonicalize()
+        .unwrap();
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["import-caption"])
+        .arg(&fixture)
+        .args(["--title", "Simple Demo"])
+        .assert()
+        .success();
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args([
+            "ask",
+            "rollback networking",
+            "--profile",
+            "missing-profile",
+            "--allow-degraded",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Simple Demo"))
+        .stdout(predicate::str::contains("Evidence:"))
+        .stdout(predicate::str::contains("fell back to lexical retrieval"));
+}
+
 #[cfg(all(feature = "semantic", unix))]
 #[test]
 fn local_llm_train_records_trained_model_manifest() {
@@ -130,4 +168,88 @@ fn local_llm_train_records_trained_model_manifest() {
         fs::read_to_string(data_dir.path().join("local-llm/trained-model.json")).unwrap();
     assert!(manifest.contains("\"model_key\": \"library-context-model\""));
     assert!(manifest.contains("\"dataset_path\""));
+    assert!(manifest.contains("\"dataset_sha256\""));
+    assert!(manifest.contains("\"trained_at_unix_seconds\""));
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["semantic", "local-llm", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Local LLM trained model: library-context-model",
+        ))
+        .stdout(predicate::str::contains("Dataset SHA-256:"));
+}
+
+#[cfg(all(feature = "semantic", unix))]
+#[test]
+fn local_llm_train_marks_manifest_current_for_exported_library_dataset() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/simple.vtt")
+        .canonicalize()
+        .unwrap();
+    let dataset = data_dir.path().join("library-training.jsonl");
+    let trainer = data_dir.path().join("trainer.sh");
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["import-caption"])
+        .arg(&fixture)
+        .args(["--title", "Simple Demo"])
+        .assert()
+        .success();
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["semantic", "local-llm", "export-training"])
+        .args(["--out"])
+        .arg(&dataset)
+        .assert()
+        .success();
+
+    fs::write(
+        &trainer,
+        "#!/bin/sh\nif [ ! -f \"$FIM_LLM_TRAINING_DATASET\" ]; then exit 2; fi\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&trainer).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&trainer, permissions).unwrap();
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["semantic", "local-llm", "train"])
+        .args(["--dataset"])
+        .arg(&dataset)
+        .args(["--model-key", "library-context-model"])
+        .args(["--command"])
+        .arg(&trainer)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Library fingerprint:"))
+        .stdout(predicate::str::contains("Training examples:"));
+
+    let manifest =
+        fs::read_to_string(data_dir.path().join("local-llm/trained-model.json")).unwrap();
+    assert!(manifest.contains("\"library_fingerprint_sha256\""));
+    assert!(manifest.contains("\"training_examples\""));
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["semantic", "local-llm", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Library status: current"));
 }

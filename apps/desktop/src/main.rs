@@ -19,8 +19,14 @@ use std::sync::{
 };
 use std::thread;
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use wry::WebViewExtMacOS;
 use wry::{
     dpi::{LogicalPosition, LogicalSize},
+    http::{
+        header::{ORIGIN, REFERER},
+        HeaderMap, HeaderValue,
+    },
     Rect, WebView, WebViewBuilder,
 };
 
@@ -42,11 +48,16 @@ const NATIVE_MENU_SELECT_ALL_ID: &str = "findinmedia.edit.select_all";
 static NATIVE_MENU_TARGETS: OnceLock<Mutex<Option<(Weak<AppWindow>, Weak<SettingsWindow>)>>> =
     OnceLock::new();
 
+const YOUTUBE_EMBED_ORIGIN: &str = "https://com.findinmedia.findinmedia";
+const YOUTUBE_EMBED_ORIGIN_ENCODED: &str = "https%3A%2F%2Fcom.findinmedia.findinmedia";
+const YOUTUBE_EMBED_REFERER: &str = "https://com.findinmedia.findinmedia/";
+
 #[derive(Default)]
 struct AppState {
     search_generation: AtomicU64,
     transcript_generation: AtomicU64,
     clip_context_generation: AtomicU64,
+    library_answer_generation: AtomicU64,
     scope_collection_ids: Mutex<Vec<Option<i64>>>,
 }
 
@@ -89,20 +100,46 @@ impl VideoEmbedController {
             return Ok(());
         };
         if !app.get_video_host_active() || url.trim().is_empty() {
+            #[cfg(debug_assertions)]
+            if env_flag("FINDINMEDIA_DEBUG_LOG_VIDEO") {
+                eprintln!(
+                    "video sync clear active={} url_empty={} y={} scroll={}",
+                    app.get_video_host_active(),
+                    url.trim().is_empty(),
+                    app.get_video_host_y(),
+                    app.get_results_viewport_y()
+                );
+            }
             self.clear();
             return Ok(());
+        }
+
+        #[cfg(debug_assertions)]
+        if env_flag("FINDINMEDIA_DEBUG_LOG_VIDEO") {
+            eprintln!(
+                "video sync active url={} x={} y={} w={} h={} scroll={} selected={} expanded={}",
+                url,
+                app.get_video_host_x(),
+                app.get_video_host_y(),
+                app.get_video_host_width(),
+                app.get_video_host_height(),
+                app.get_results_viewport_y(),
+                app.get_selected_segment_id(),
+                app.get_expanded_result_index()
+            );
         }
 
         if self.current_url.as_deref() != Some(url.as_str()) || self.webview.is_none() {
             self.clear();
             let created = app.window().with_winit_window(|window| {
                 WebViewBuilder::new()
-                    .with_url(&url)
+                    .with_url_and_headers(&url, youtube_embed_headers())
                     .with_bounds(bounds)
                     .build_as_child(window)
             });
             match created {
                 Some(Ok(webview)) => {
+                    style_video_webview(&webview);
                     self.current_url = Some(url);
                     self.webview = Some(webview);
                 }
@@ -115,6 +152,31 @@ impl VideoEmbedController {
 
         Ok(())
     }
+}
+
+#[cfg(target_os = "macos")]
+fn style_video_webview(webview: &WebView) {
+    use objc2_app_kit::NSColor;
+
+    let native_view = webview.webview();
+    native_view.setWantsLayer(true);
+    if let Some(layer) = native_view.layer() {
+        let border_color = NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.78, 0.78, 0.72);
+        layer.setMasksToBounds(true);
+        layer.setCornerRadius(4.0);
+        layer.setBorderWidth(1.0);
+        layer.setBorderColor(Some(&border_color.CGColor()));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn style_video_webview(_webview: &WebView) {}
+
+fn youtube_embed_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(REFERER, HeaderValue::from_static(YOUTUBE_EMBED_REFERER));
+    headers.insert(ORIGIN, HeaderValue::from_static(YOUTUBE_EMBED_ORIGIN));
+    headers
 }
 
 fn main() -> Result<()> {
@@ -133,7 +195,9 @@ fn main() -> Result<()> {
     sync_settings_from_app(&app, &settings);
     set_empty_models(&app);
     wire_callbacks(&app, &settings, state.clone(), video_controller);
-    load_initial(app.as_weak(), settings.as_weak(), state);
+    load_initial(app.as_weak(), settings.as_weak(), state.clone());
+    #[cfg(debug_assertions)]
+    schedule_debug_launch(app.as_weak(), state);
     #[cfg(target_os = "macos")]
     set_native_menu_targets(app.as_weak(), settings.as_weak());
     #[cfg(target_os = "macos")]
@@ -175,10 +239,34 @@ fn video_host_bounds(app: &AppWindow) -> Option<Rect> {
     })
 }
 
+#[cfg(test)]
+fn scrolled_video_host_y(
+    results_scroll_top: f32,
+    expanded_result_index: i32,
+    result_turn_height: f32,
+    result_turn_spacing: f32,
+    result_video_offset_y: f32,
+    results_viewport_y: f32,
+) -> f32 {
+    results_scroll_top
+        + expanded_result_index as f32 * (result_turn_height + result_turn_spacing)
+        + result_video_offset_y
+        + results_viewport_y
+}
+
 fn sync_video_embed(app: &AppWindow, controller: &Rc<RefCell<VideoEmbedController>>) {
     if let Err(error) = controller.borrow_mut().sync(app) {
         app.set_error_message(format!("Video embed failed: {error:#}").into());
     }
+}
+
+fn sync_video_embed_deferred(app: &AppWindow, controller: Rc<RefCell<VideoEmbedController>>) {
+    let weak = app.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(0), move || {
+        if let Some(app) = weak.upgrade() {
+            sync_video_embed(&app, &controller);
+        }
+    });
 }
 
 fn clear_selected_result(app: &AppWindow) {
@@ -200,6 +288,14 @@ fn clear_selected_result(app: &AppWindow) {
     app.set_clip_context_busy(false);
     app.set_clip_context_answer(SharedString::new());
     app.set_clip_context_model(SharedString::new());
+}
+
+fn clear_library_answer(app: &AppWindow) {
+    app.set_library_answer(SharedString::new());
+    app.set_library_answer_model(SharedString::new());
+    app.set_library_answer_busy(false);
+    app.set_library_answer_weak_evidence(false);
+    app.set_library_answer_citation_summary(SharedString::new());
 }
 
 #[cfg(target_os = "macos")]
@@ -460,6 +556,7 @@ fn wire_callbacks(
     app.on_video_host_changed(move || {
         if let Some(app) = weak.upgrade() {
             sync_video_embed(&app, &controller_for_video_host);
+            sync_video_embed_deferred(&app, controller_for_video_host.clone());
         }
     });
 
@@ -519,6 +616,18 @@ fn wire_callbacks(
         if let Some(app) = app_weak.upgrade() {
             app.set_theme_index(theme_index);
         }
+    });
+
+    let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
+    settings.on_refresh_local_llm_status(move || {
+        refresh_local_llm_status(app_weak.clone(), settings_weak.clone());
+    });
+
+    let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
+    settings.on_export_local_llm_training(move || {
+        export_local_llm_training_data(app_weak.clone(), settings_weak.clone());
     });
 
     let weak = app.as_weak();
@@ -664,6 +773,8 @@ fn wire_callbacks(
                         query: app.get_search_query().to_string(),
                         segment_id: i64::from(segment_id),
                         media_id: i64::from(media_id),
+                        start_ms: i64::from(start_ms),
+                        end_ms: i64::from(end_ms),
                         title: app.get_selected_title().to_string(),
                         timestamp: app.get_selected_timestamp().to_string(),
                         snippet: app.get_selected_snippet().to_string(),
@@ -700,8 +811,15 @@ fn wire_callbacks(
     app.on_open_selected(move || {
         if let Some(app) = weak.upgrade() {
             let media_id = app.get_selected_media_id();
+            let segment_id = app.get_selected_segment_id();
             let timestamp = app.get_selected_open_timestamp();
             if media_id > 0 && !timestamp.is_empty() {
+                record_search_feedback_best_effort(
+                    app.get_search_query().to_string(),
+                    Some(i64::from(segment_id)),
+                    i64::from(media_id),
+                    "opened",
+                );
                 run_open_media_at(weak.clone(), media_id as i64, timestamp.to_string());
             }
         }
@@ -711,8 +829,15 @@ fn wire_callbacks(
     app.on_open_selected_chapter(move || {
         if let Some(app) = weak.upgrade() {
             let media_id = app.get_selected_media_id();
+            let segment_id = app.get_selected_segment_id();
             let timestamp = app.get_selected_chapter_timestamp();
             if media_id > 0 && !timestamp.is_empty() {
+                record_search_feedback_best_effort(
+                    app.get_search_query().to_string(),
+                    Some(i64::from(segment_id)),
+                    i64::from(media_id),
+                    "opened",
+                );
                 run_open_media_at(weak.clone(), media_id as i64, timestamp.to_string());
             }
         }
@@ -728,6 +853,14 @@ fn wire_callbacks(
     let weak = app.as_weak();
     app.on_open_media(move |media_id| {
         if media_id > 0 {
+            if let Some(app) = weak.upgrade() {
+                record_search_feedback_best_effort(
+                    app.get_search_query().to_string(),
+                    None,
+                    i64::from(media_id),
+                    "opened",
+                );
+            }
             run_open_media(weak.clone(), media_id as i64);
         }
     });
@@ -774,10 +907,11 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
     thread::spawn(move || {
         let status = backend::app_status();
         let semantic = backend::semantic_status();
+        let local_llm = backend::local_llm_status();
         let library = backend::list_library();
 
-        match (status, semantic, library) {
-            (Ok(status), Ok(semantic), Ok(library)) => {
+        match (status, semantic, local_llm, library) {
+            (Ok(status), Ok(semantic), Ok(local_llm), Ok(library)) => {
                 let update = library_update(&library.media, &library.collections);
                 let default_profile = semantic
                     .profiles
@@ -787,6 +921,7 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
                     .map(|profile| profile.profile_key.clone())
                     .unwrap_or_default();
                 let semantic_summary = semantic_summary(&semantic);
+                let local_llm_summary = local_llm_summary(&local_llm);
 
                 {
                     let mut scopes = state.scope_collection_ids.lock().expect("scope lock");
@@ -805,6 +940,7 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
                             .into(),
                     );
                     app.set_semantic_status(semantic_summary.into());
+                    app.set_local_llm_status(local_llm_summary.into());
                     app.set_semantic_profile(default_profile.into());
                     apply_library_update(&app, update);
                     app.set_error_message(SharedString::new());
@@ -815,10 +951,11 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
                     }
                 });
             }
-            (status, semantic, library) => {
+            (status, semantic, local_llm, library) => {
                 let message = status
                     .err()
                     .or_else(|| semantic.err())
+                    .or_else(|| local_llm.err())
                     .or_else(|| library.err())
                     .map(|error| format!("{error:#}"))
                     .unwrap_or_else(|| "failed to load app state".to_string());
@@ -830,6 +967,261 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
             }
         }
     });
+}
+
+fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
+    if let Some(app) = weak.upgrade() {
+        app.set_local_llm_busy(true);
+        app.set_status_message("Checking local LLM".into());
+        if let Some(settings) = settings_weak.upgrade() {
+            settings.set_local_llm_busy(true);
+        }
+    }
+
+    thread::spawn(move || {
+        let response = backend::local_llm_status();
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_local_llm_busy(false);
+            if let Some(settings) = settings_weak.upgrade() {
+                settings.set_local_llm_busy(false);
+            }
+            match response {
+                Ok(status) => {
+                    let summary = local_llm_summary(&status);
+                    app.set_local_llm_status(summary.clone().into());
+                    app.set_status_message(SharedString::new());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_local_llm_status(summary.into());
+                    }
+                }
+                Err(error) => {
+                    let message = format!("Local LLM status failed: {error:#}");
+                    app.set_status_message(message.clone().into());
+                    app.set_error_message(message.into());
+                }
+            }
+        });
+    });
+}
+
+fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
+    if let Some(app) = weak.upgrade() {
+        app.set_local_llm_busy(true);
+        app.set_status_message("Exporting local LLM training data".into());
+        if let Some(settings) = settings_weak.upgrade() {
+            settings.set_local_llm_busy(true);
+        }
+    }
+
+    thread::spawn(move || {
+        let response = backend::export_local_llm_training_data()
+            .and_then(|export| backend::local_llm_status().map(|status| (export, status)));
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_local_llm_busy(false);
+            if let Some(settings) = settings_weak.upgrade() {
+                settings.set_local_llm_busy(false);
+            }
+            match response {
+                Ok((export, status)) => {
+                    let summary = local_llm_summary(&status);
+                    app.set_local_llm_status(summary.clone().into());
+                    app.set_status_message(
+                        format!(
+                            "Exported {} local LLM examples from {} media to {} (fingerprint {})",
+                            export.example_count,
+                            export.media_count,
+                            export.path,
+                            short_hash(&export.fingerprint_sha256)
+                        )
+                        .into(),
+                    );
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_local_llm_status(summary.into());
+                    }
+                }
+                Err(error) => {
+                    let message = format!("Local LLM training export failed: {error:#}");
+                    app.set_status_message(message.clone().into());
+                    app.set_error_message(message.into());
+                }
+            }
+        });
+    });
+}
+
+#[cfg(debug_assertions)]
+#[derive(Clone)]
+struct DebugLaunchConfig {
+    query: String,
+    expand_first: bool,
+    scroll_y: Option<f32>,
+    scroll_after_y: Option<f32>,
+    scroll_after_delay: Duration,
+    collapse_after: Option<Duration>,
+}
+
+#[cfg(debug_assertions)]
+fn schedule_debug_launch(weak: Weak<AppWindow>, state: Arc<AppState>) {
+    let Some(config) = debug_launch_config() else {
+        return;
+    };
+
+    slint::Timer::single_shot(Duration::from_millis(400), move || {
+        let Some(app) = weak.upgrade() else {
+            return;
+        };
+
+        app.set_active_view(0);
+        app.set_search_query(config.query.clone().into());
+        let snapshot = search_snapshot(&app, &state, config.query.clone());
+        run_debug_search(weak.clone(), state.clone(), snapshot, config.clone());
+    });
+}
+
+#[cfg(debug_assertions)]
+fn debug_launch_config() -> Option<DebugLaunchConfig> {
+    let query = non_empty(std::env::var("FINDINMEDIA_DEBUG_QUERY").unwrap_or_default())?;
+    Some(DebugLaunchConfig {
+        query,
+        expand_first: env_flag("FINDINMEDIA_DEBUG_EXPAND_FIRST"),
+        scroll_y: env_f32("FINDINMEDIA_DEBUG_SCROLL_Y"),
+        scroll_after_y: env_f32("FINDINMEDIA_DEBUG_SCROLL_AFTER_Y"),
+        scroll_after_delay: env_duration_ms("FINDINMEDIA_DEBUG_SCROLL_AFTER_MS")
+            .unwrap_or_else(|| Duration::from_millis(800)),
+        collapse_after: env_duration_ms("FINDINMEDIA_DEBUG_COLLAPSE_AFTER_MS"),
+    })
+}
+
+#[cfg(debug_assertions)]
+fn run_debug_search(
+    weak: Weak<AppWindow>,
+    state: Arc<AppState>,
+    snapshot: SearchSnapshot,
+    config: DebugLaunchConfig,
+) {
+    let generation = state.search_generation.fetch_add(1, Ordering::SeqCst) + 1;
+
+    if let Some(app) = weak.upgrade() {
+        app.set_search_busy(true);
+        app.set_status_message("Debug search".into());
+        app.set_error_message(SharedString::new());
+    }
+
+    thread::spawn(move || {
+        let open_context_seconds = snapshot.open_context_seconds;
+        let response = backend::search(backend::SearchRequest {
+            query: snapshot.query.clone(),
+            mode: snapshot.mode.clone(),
+            profile: snapshot.profile.clone(),
+            explain: snapshot.explain,
+            offline: snapshot.offline,
+            media_id: None,
+            collection_id: snapshot.collection_id,
+            limit: 30,
+        });
+
+        if state.search_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+
+        match response {
+            Ok(results) => {
+                let rows = result_rows(&results, open_context_seconds);
+                let first = config.expand_first.then(|| rows.first().cloned()).flatten();
+                let state_for_search = state.clone();
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if state_for_search.search_generation.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    app.set_results(model(rows));
+                    app.set_search_busy(false);
+                    app.set_status_message(SharedString::new());
+                    app.set_error_message(SharedString::new());
+                    clear_selected_result(&app);
+
+                    if let Some(row) = first {
+                        app.invoke_select_result(
+                            row.index,
+                            row.segment_id,
+                            row.media_id,
+                            row.start_ms,
+                            row.end_ms,
+                            row.title,
+                            row.timestamp,
+                            row.open_timestamp,
+                            row.url,
+                            row.chapter_title,
+                            row.chapter_timestamp,
+                            row.chapter_url,
+                            row.snippet_plain,
+                            row.embed_url,
+                        );
+                    }
+
+                    if let Some(scroll_y) = config.scroll_y {
+                        if env_flag("FINDINMEDIA_DEBUG_LOG_VIDEO") {
+                            eprintln!("debug initial scroll y={scroll_y}");
+                        }
+                        app.set_results_viewport_y(scroll_y);
+                        app.invoke_video_host_changed();
+                    }
+
+                    if let Some(scroll_after_y) = config.scroll_after_y {
+                        let weak = app.as_weak();
+                        slint::Timer::single_shot(config.scroll_after_delay, move || {
+                            if let Some(app) = weak.upgrade() {
+                                if env_flag("FINDINMEDIA_DEBUG_LOG_VIDEO") {
+                                    eprintln!("debug delayed scroll y={scroll_after_y}");
+                                }
+                                app.set_results_viewport_y(scroll_after_y);
+                                app.invoke_video_host_changed();
+                            }
+                        });
+                    }
+
+                    if let Some(collapse_after) = config.collapse_after {
+                        let weak = app.as_weak();
+                        slint::Timer::single_shot(collapse_after, move || {
+                            if let Some(app) = weak.upgrade() {
+                                app.invoke_collapse_result();
+                            }
+                        });
+                    }
+                });
+            }
+            Err(error) => {
+                let message = format!("{error:#}");
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_search_busy(false);
+                    app.set_error_message(message.into());
+                    app.set_status_message(SharedString::new());
+                });
+            }
+        }
+    });
+}
+
+#[cfg(debug_assertions)]
+fn env_flag(name: &str) -> bool {
+    matches!(
+        std::env::var(name)
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+#[cfg(debug_assertions)]
+fn env_f32(name: &str) -> Option<f32> {
+    std::env::var(name).ok()?.trim().parse().ok()
+}
+
+#[cfg(debug_assertions)]
+fn env_duration_ms(name: &str) -> Option<Duration> {
+    let millis = std::env::var(name).ok()?.trim().parse().ok()?;
+    Some(Duration::from_millis(millis))
 }
 
 fn load_library(weak: Weak<AppWindow>, state: Arc<AppState>) {
@@ -925,12 +1317,16 @@ fn schedule_search(
     let generation = state.search_generation.fetch_add(1, Ordering::SeqCst) + 1;
 
     if snapshot.query.trim().is_empty() {
+        state
+            .library_answer_generation
+            .fetch_add(1, Ordering::SeqCst);
         if let Some(app) = weak.upgrade() {
             app.set_results(model(Vec::<ResultRowData>::new()));
             app.set_search_busy(false);
             app.set_status_message(SharedString::new());
             app.set_error_message(SharedString::new());
             clear_selected_result(&app);
+            clear_library_answer(&app);
         }
         return;
     }
@@ -939,6 +1335,7 @@ fn schedule_search(
         app.set_search_busy(true);
         app.set_status_message("Searching".into());
         app.set_error_message(SharedString::new());
+        clear_library_answer(&app);
     }
 
     thread::spawn(move || {
@@ -950,10 +1347,11 @@ fn schedule_search(
         }
 
         let open_context_seconds = snapshot.open_context_seconds;
+        let answer_snapshot = snapshot.clone();
         let response = backend::search(backend::SearchRequest {
-            query: snapshot.query,
-            mode: snapshot.mode,
-            profile: snapshot.profile,
+            query: snapshot.query.clone(),
+            mode: snapshot.mode.clone(),
+            profile: snapshot.profile.clone(),
             explain: snapshot.explain,
             offline: snapshot.offline,
             media_id: None,
@@ -967,6 +1365,11 @@ fn schedule_search(
 
         match response {
             Ok(results) => {
+                let answer_limit = if results.is_empty() {
+                    0
+                } else {
+                    results.len().min(5)
+                };
                 let rows = result_rows(&results, open_context_seconds);
                 let state_for_transcript = state.clone();
                 let _ = weak.upgrade_in_event_loop(move |app| {
@@ -983,6 +1386,15 @@ fn schedule_search(
                     app.set_error_message(SharedString::new());
                     clear_selected_result(&app);
                 });
+                if answer_limit > 0 {
+                    load_library_answer(
+                        weak.clone(),
+                        state.clone(),
+                        answer_snapshot,
+                        generation,
+                        answer_limit,
+                    );
+                }
             }
             Err(error) => {
                 let message = format!("{error:#}");
@@ -990,10 +1402,96 @@ fn schedule_search(
                     app.set_search_busy(false);
                     app.set_error_message(message.into());
                     app.set_status_message(SharedString::new());
+                    clear_library_answer(&app);
                 });
             }
         }
     });
+}
+
+fn load_library_answer(
+    weak: Weak<AppWindow>,
+    state: Arc<AppState>,
+    snapshot: SearchSnapshot,
+    search_generation: u64,
+    limit: usize,
+) {
+    let answer_generation = state
+        .library_answer_generation
+        .fetch_add(1, Ordering::SeqCst)
+        + 1;
+
+    if let Some(app) = weak.upgrade() {
+        app.set_library_answer_busy(true);
+        app.set_library_answer(SharedString::new());
+        app.set_library_answer_model(SharedString::new());
+        app.set_library_answer_weak_evidence(false);
+        app.set_library_answer_citation_summary(SharedString::new());
+    }
+
+    thread::spawn(move || {
+        let response = backend::ask_library(backend::LibraryAskRequest {
+            question: snapshot.query,
+            profile: snapshot.profile,
+            offline: snapshot.offline,
+            media_id: None,
+            collection_id: snapshot.collection_id,
+            limit,
+            allow_degraded: true,
+            use_local_llm: true,
+        });
+        if state.search_generation.load(Ordering::SeqCst) != search_generation
+            || state.library_answer_generation.load(Ordering::SeqCst) != answer_generation
+        {
+            return;
+        }
+
+        match response {
+            Ok(response) => {
+                let model = library_answer_model_label(&response);
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if state.search_generation.load(Ordering::SeqCst) != search_generation
+                        || state.library_answer_generation.load(Ordering::SeqCst)
+                            != answer_generation
+                    {
+                        return;
+                    }
+                    app.set_library_answer(response.answer.into());
+                    app.set_library_answer_model(model.into());
+                    app.set_library_answer_weak_evidence(response.weak_evidence);
+                    app.set_library_answer_citation_summary(response.citation_summary.into());
+                    app.set_library_answer_busy(false);
+                });
+            }
+            Err(error) => {
+                let message = format!("Answer unavailable: {error:#}");
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if state.search_generation.load(Ordering::SeqCst) != search_generation
+                        || state.library_answer_generation.load(Ordering::SeqCst)
+                            != answer_generation
+                    {
+                        return;
+                    }
+                    app.set_library_answer(message.into());
+                    app.set_library_answer_model("Top evidence".into());
+                    app.set_library_answer_weak_evidence(true);
+                    app.set_library_answer_citation_summary(SharedString::new());
+                    app.set_library_answer_busy(false);
+                });
+            }
+        }
+    });
+}
+
+fn library_answer_model_label(response: &backend::LibraryAskResponse) -> String {
+    let mut parts = vec![response.model_key.clone()];
+    if response.degraded {
+        parts.push("lexical fallback".to_string());
+    }
+    if response.weak_evidence {
+        parts.push("weak evidence".to_string());
+    }
+    parts.join(" · ")
 }
 
 fn load_transcript(weak: Weak<AppWindow>, state: Arc<AppState>, media_id: i64) {
@@ -1110,15 +1608,17 @@ fn load_clip_context(
                 });
             }
             Err(error) => {
-                let message = format!("Local LLM context unavailable: {error:#}");
+                let detail = format!("{error:#}");
+                let answer = format!("Local LLM context unavailable: {detail}");
+                let status = answer.clone();
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.clip_context_generation.load(Ordering::SeqCst) != generation {
                         return;
                     }
-                    app.set_clip_context_answer(SharedString::new());
-                    app.set_clip_context_model(SharedString::new());
+                    app.set_clip_context_answer(answer.into());
+                    app.set_clip_context_model("Local LLM unavailable".into());
                     app.set_clip_context_busy(false);
-                    app.set_status_message(message.into());
+                    app.set_status_message(status.into());
                 });
             }
         }
@@ -1134,8 +1634,10 @@ fn load_clip_context(
     state.clip_context_generation.fetch_add(1, Ordering::SeqCst);
     if let Some(app) = weak.upgrade() {
         app.set_clip_context_busy(false);
-        app.set_clip_context_answer(SharedString::new());
-        app.set_clip_context_model(SharedString::new());
+        app.set_clip_context_answer(
+            "Local LLM context is not compiled into this build. Rebuild desktop with --features local-llm.".into(),
+        );
+        app.set_clip_context_model("Local LLM unavailable".into());
     }
 }
 
@@ -1176,12 +1678,39 @@ fn copy_selected_url(app: &AppWindow) {
         Ok(()) => {
             app.set_status_message("Copied URL".into());
             app.set_error_message(SharedString::new());
+            record_search_feedback_best_effort(
+                app.get_search_query().to_string(),
+                Some(i64::from(app.get_selected_segment_id())),
+                i64::from(app.get_selected_media_id()),
+                "copied_url",
+            );
         }
         Err(error) => {
             app.set_error_message(format!("Failed to copy URL: {error}").into());
             app.set_status_message(SharedString::new());
         }
     }
+}
+
+fn record_search_feedback_best_effort(
+    query: String,
+    segment_id: Option<i64>,
+    media_id: i64,
+    action: &'static str,
+) {
+    if query.trim().is_empty() || media_id <= 0 {
+        return;
+    }
+    let segment_id = segment_id.filter(|id| *id > 0);
+    thread::spawn(move || {
+        let _ = backend::record_search_feedback(backend::SearchFeedbackRequest {
+            query,
+            segment_id,
+            media_id: Some(media_id),
+            action: action.to_string(),
+            metadata_json: None,
+        });
+    });
 }
 
 fn run_export(
@@ -1241,11 +1770,7 @@ fn run_export(
 
 fn search_snapshot(app: &AppWindow, state: &AppState, query: String) -> SearchSnapshot {
     let mode = mode_from_index(app.get_search_mode_index());
-    let profile = if matches!(mode.as_str(), "semantic" | "hybrid") {
-        non_empty(app.get_semantic_profile().to_string())
-    } else {
-        None
-    };
+    let profile = non_empty(app.get_semantic_profile().to_string());
     let collection_id = state
         .scope_collection_ids
         .lock()
@@ -1281,6 +1806,7 @@ fn set_empty_models(app: &AppWindow) {
     app.set_media(model(Vec::<MediaRowData>::new()));
     app.set_collections(model(Vec::<CollectionRowData>::new()));
     app.set_scope_options(model(vec![SharedString::from("All indexed media")]));
+    clear_library_answer(app);
 }
 
 fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
@@ -1300,6 +1826,8 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_ytdlp_status(app.get_ytdlp_status());
     settings.set_ffmpeg_status(app.get_ffmpeg_status());
     settings.set_semantic_status(app.get_semantic_status());
+    settings.set_local_llm_status(app.get_local_llm_status());
+    settings.set_local_llm_busy(app.get_local_llm_busy());
 }
 
 fn apply_settings_to_app(app: &AppWindow, settings: &SettingsWindow) {
@@ -1566,7 +2094,7 @@ fn normalize_snippet_fragment(value: &str) -> String {
 fn youtube_embed_url(url: &str, timestamp: TimeMs) -> Option<String> {
     let video_id = youtube_video_id(url)?;
     Some(format!(
-        "https://www.youtube-nocookie.com/embed/{video_id}?start={}&rel=0&playsinline=1",
+        "https://www.youtube-nocookie.com/embed/{video_id}?start={}&rel=0&playsinline=1&origin={YOUTUBE_EMBED_ORIGIN_ENCODED}",
         timestamp.seconds_floor().max(0)
     ))
 }
@@ -1665,6 +2193,27 @@ fn semantic_summary(status: &backend::SemanticStatusResponse) -> String {
     )
 }
 
+fn local_llm_summary(status: &backend::LocalLlmStatusResponse) -> String {
+    let prefix = if !status.compiled {
+        "unavailable"
+    } else if !status.trained {
+        "not trained"
+    } else if status.current {
+        "ready"
+    } else if status.summary.contains("stale") {
+        "stale"
+    } else if status.trained {
+        "unverified"
+    } else {
+        "not trained"
+    };
+    format!("{prefix}: {}", status.summary)
+}
+
+fn short_hash(value: &str) -> String {
+    value.chars().take(12).collect()
+}
+
 fn tool_summary(available: bool, version: Option<&str>) -> String {
     if available {
         version.unwrap_or("available").to_string()
@@ -1760,6 +2309,46 @@ mod tests {
     }
 
     #[test]
+    fn local_llm_summary_distinguishes_readiness_states() {
+        assert_eq!(
+            local_llm_summary(&backend::LocalLlmStatusResponse {
+                compiled: false,
+                trained: false,
+                current: false,
+                summary: "not compiled".to_string(),
+            }),
+            "unavailable: not compiled"
+        );
+        assert_eq!(
+            local_llm_summary(&backend::LocalLlmStatusResponse {
+                compiled: true,
+                trained: false,
+                current: false,
+                summary: "no manifest".to_string(),
+            }),
+            "not trained: no manifest"
+        );
+        assert_eq!(
+            local_llm_summary(&backend::LocalLlmStatusResponse {
+                compiled: true,
+                trained: true,
+                current: true,
+                summary: "library-trained: model".to_string(),
+            }),
+            "ready: library-trained: model"
+        );
+        assert_eq!(
+            local_llm_summary(&backend::LocalLlmStatusResponse {
+                compiled: true,
+                trained: true,
+                current: false,
+                summary: "library-trained: model · stale; current library 123456789abc".to_string(),
+            }),
+            "stale: library-trained: model · stale; current library 123456789abc"
+        );
+    }
+
+    #[test]
     fn youtube_embed_url_extracts_supported_url_shapes() {
         assert_eq!(
             youtube_embed_url(
@@ -1767,11 +2356,11 @@ mod tests {
                 TimeMs(12_345)
             )
             .as_deref(),
-            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=12&rel=0&playsinline=1")
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=12&rel=0&playsinline=1&origin=https%3A%2F%2Fcom.findinmedia.findinmedia")
         );
         assert_eq!(
             youtube_embed_url("https://youtu.be/k-meLQaYP5Y?si=abc", TimeMs(42_000)).as_deref(),
-            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=42&rel=0&playsinline=1")
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=42&rel=0&playsinline=1&origin=https%3A%2F%2Fcom.findinmedia.findinmedia")
         );
         assert_eq!(
             youtube_embed_url(
@@ -1779,7 +2368,7 @@ mod tests {
                 TimeMs(0)
             )
             .as_deref(),
-            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=0&rel=0&playsinline=1")
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=0&rel=0&playsinline=1&origin=https%3A%2F%2Fcom.findinmedia.findinmedia")
         );
         assert_eq!(
             youtube_embed_url(
@@ -1787,7 +2376,7 @@ mod tests {
                 TimeMs(1_000)
             )
             .as_deref(),
-            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=1&rel=0&playsinline=1")
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=1&rel=0&playsinline=1&origin=https%3A%2F%2Fcom.findinmedia.findinmedia")
         );
     }
 
@@ -1802,7 +2391,7 @@ mod tests {
     fn youtube_embed_url_uses_result_timestamp_for_timestamped_urls() {
         assert_eq!(
             youtube_embed_url("https://youtu.be/k-meLQaYP5Y?t=99", TimeMs(42_500)).as_deref(),
-            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=42&rel=0&playsinline=1")
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=42&rel=0&playsinline=1&origin=https%3A%2F%2Fcom.findinmedia.findinmedia")
         );
     }
 
@@ -1843,6 +2432,16 @@ mod tests {
                 after: "again".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn scrolled_video_host_y_moves_opposite_viewport_scroll() {
+        let before = scrolled_video_host_y(160.0, 1, 124.0, 4.0, 150.0, 0.0);
+        let after = scrolled_video_host_y(160.0, 1, 124.0, 4.0, 150.0, -57.0);
+
+        assert_eq!(before, 438.0);
+        assert_eq!(after, 381.0);
+        assert_eq!(before - after, 57.0);
     }
 
     #[test]
@@ -1926,7 +2525,7 @@ mod tests {
         assert_eq!(
             rows[0].embed_url,
             SharedString::from(
-                "https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=722&rel=0&playsinline=1"
+                "https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=722&rel=0&playsinline=1&origin=https%3A%2F%2Fcom.findinmedia.findinmedia"
             )
         );
         assert_eq!(

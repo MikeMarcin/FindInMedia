@@ -1,7 +1,9 @@
 use anyhow::{bail, Context, Result};
 use directories::ProjectDirs;
-use fim_core::{CollectionSummary, MediaId, MediaSummary, SearchResult, TimeMs};
-use fim_db::Database;
+#[cfg(any(feature = "local-llm", test))]
+use fim_core::PersistedCue;
+use fim_core::{CollectionSummary, MediaId, MediaSummary, SearchResult, SegmentId, TimeMs};
+use fim_db::{Database, SearchFeedback};
 use fim_export::{
     render_transcript, render_transcript_with_cleanup, CommandTranscriptCleanupProvider,
     TranscriptFormat,
@@ -45,6 +47,22 @@ pub struct SemanticProfileDto {
     pub reranker_model_key: Option<String>,
     pub is_default: bool,
     pub retrieval_doc_count: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalLlmStatusResponse {
+    pub compiled: bool,
+    pub trained: bool,
+    pub current: bool,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalLlmTrainingExportResponse {
+    pub path: String,
+    pub media_count: usize,
+    pub example_count: usize,
+    pub fingerprint_sha256: String,
 }
 
 #[derive(Debug, Clone)]
@@ -109,6 +127,59 @@ pub struct SearchRequest {
 }
 
 #[derive(Debug, Clone)]
+pub struct LibraryAskRequest {
+    pub question: String,
+    pub profile: Option<String>,
+    pub offline: bool,
+    pub media_id: Option<i64>,
+    pub collection_id: Option<i64>,
+    pub limit: usize,
+    pub allow_degraded: bool,
+    pub use_local_llm: bool,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct LibraryAskResponse {
+    pub answer: String,
+    pub model_key: String,
+    pub weak_evidence: bool,
+    pub citations: Vec<LibraryAnswerCitation>,
+    pub citation_summary: String,
+    pub search_warnings: Vec<String>,
+    pub degraded: bool,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct LibraryAnswerCitation {
+    pub evidence_id: String,
+    pub segment_id: i64,
+    pub media_id: i64,
+    pub title: String,
+    pub timestamp: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub open_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SearchFeedbackRequest {
+    pub query: String,
+    pub segment_id: Option<i64>,
+    pub media_id: Option<i64>,
+    pub action: String,
+    pub metadata_json: Option<String>,
+}
+
+#[cfg(feature = "local-llm")]
+type AnswerProviderSelection = (
+    Box<dyn fim_semantic::AnswerSynthesizerProvider>,
+    String,
+    Vec<String>,
+);
+
+#[derive(Debug, Clone)]
 pub struct LibraryResponse {
     pub media: Vec<MediaSummary>,
     pub collections: Vec<CollectionSummary>,
@@ -142,6 +213,8 @@ pub struct ClipContextRequest {
     pub query: String,
     pub segment_id: i64,
     pub media_id: i64,
+    pub start_ms: i64,
+    pub end_ms: i64,
     pub title: String,
     pub timestamp: String,
     pub snippet: String,
@@ -226,6 +299,164 @@ pub fn semantic_status() -> Result<SemanticStatusResponse> {
             profiles: Vec::new(),
         })
     }
+}
+
+pub fn local_llm_status() -> Result<LocalLlmStatusResponse> {
+    #[cfg(feature = "local-llm")]
+    {
+        use fim_semantic::{LocalLlmTrainingManifest, LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH};
+
+        let path = resolve_data_dir()?.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH);
+        if !path.is_file() {
+            return Ok(LocalLlmStatusResponse {
+                compiled: true,
+                trained: false,
+                current: false,
+                summary: format!("compiled; no trained model manifest at {}", path.display()),
+            });
+        }
+
+        let text = fs::read_to_string(&path)
+            .with_context(|| format!("reading local LLM training manifest {}", path.display()))?;
+        let manifest: LocalLlmTrainingManifest = serde_json::from_str(&text)
+            .with_context(|| format!("parsing local LLM training manifest {}", path.display()))?;
+
+        let database = open_database()?;
+        let current_fingerprint = current_library_training_fingerprint(&database).ok();
+        let current = manifest
+            .library_fingerprint_sha256
+            .as_ref()
+            .zip(current_fingerprint.as_ref())
+            .map(|(manifest_sha, current_fingerprint)| manifest_sha == &current_fingerprint.sha256)
+            .unwrap_or(false);
+
+        Ok(LocalLlmStatusResponse {
+            compiled: true,
+            trained: true,
+            current,
+            summary: local_llm_status_summary(&manifest, current_fingerprint.as_ref()),
+        })
+    }
+
+    #[cfg(not(feature = "local-llm"))]
+    {
+        Ok(LocalLlmStatusResponse {
+            compiled: false,
+            trained: false,
+            current: false,
+            summary: "not compiled; rebuild desktop with --features local-llm".to_string(),
+        })
+    }
+}
+
+pub fn export_local_llm_training_data() -> Result<LocalLlmTrainingExportResponse> {
+    #[cfg(feature = "local-llm")]
+    {
+        let data_dir = resolve_data_dir()?;
+        fs::create_dir_all(&data_dir)
+            .with_context(|| format!("creating data directory {}", data_dir.display()))?;
+        let database = Database::open(&db_path(&data_dir))?;
+        let documents = load_library_training_documents(&database)?;
+        if documents.is_empty() {
+            bail!("no indexed transcripts are available for local LLM training export");
+        }
+        let examples = fim_semantic::chat_training_examples_from_documents(
+            &documents,
+            &fim_semantic::LibraryTrainingOptions::default(),
+        );
+        if examples.is_empty() {
+            bail!("no local LLM training examples were generated from indexed transcripts");
+        }
+
+        let fingerprint =
+            fim_semantic::fingerprint_library_chat_training_examples(&examples, documents.len())?;
+        let rendered = fim_semantic::render_chat_training_jsonl(&examples)?;
+        let path = data_dir.join("local-llm/training.jsonl");
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("creating local LLM directory {}", parent.display()))?;
+        }
+        fs::write(&path, rendered)
+            .with_context(|| format!("writing local LLM training data {}", path.display()))?;
+
+        Ok(LocalLlmTrainingExportResponse {
+            path: path.to_string_lossy().into_owned(),
+            media_count: documents.len(),
+            example_count: examples.len(),
+            fingerprint_sha256: fingerprint.sha256,
+        })
+    }
+
+    #[cfg(not(feature = "local-llm"))]
+    {
+        bail!("local LLM training export not compiled; rebuild desktop with `--features local-llm`")
+    }
+}
+
+#[cfg(feature = "local-llm")]
+fn local_llm_status_summary(
+    manifest: &fim_semantic::LocalLlmTrainingManifest,
+    current_fingerprint: Option<&fim_semantic::LibraryTrainingFingerprint>,
+) -> String {
+    let examples = if manifest.training_examples > 0 {
+        format!(" · {} examples", manifest.training_examples)
+    } else {
+        String::new()
+    };
+    let endpoint = manifest
+        .endpoint
+        .as_deref()
+        .map(|endpoint| format!(" · {endpoint}"))
+        .unwrap_or_default();
+    let freshness = match (
+        manifest.library_fingerprint_sha256.as_ref(),
+        current_fingerprint,
+    ) {
+        (Some(manifest_sha), Some(current)) if manifest_sha == &current.sha256 => {
+            " · current library".to_string()
+        }
+        (Some(_), Some(current)) => {
+            format!(
+                " · stale; current library {}",
+                short_sha256(&current.sha256)
+            )
+        }
+        (Some(_), None) => " · cannot inspect current library".to_string(),
+        (None, _) => " · library fingerprint unknown".to_string(),
+    };
+    format!(
+        "library-trained: {} · dataset {}{}{}{}",
+        manifest.model_key,
+        short_sha256(&manifest.dataset_sha256),
+        examples,
+        endpoint,
+        freshness
+    )
+}
+
+#[cfg(feature = "local-llm")]
+fn current_library_training_fingerprint(
+    database: &Database,
+) -> Result<fim_semantic::LibraryTrainingFingerprint> {
+    let documents = load_library_training_documents(database)?;
+    let examples = fim_semantic::chat_training_examples_from_documents(
+        &documents,
+        &fim_semantic::LibraryTrainingOptions::default(),
+    );
+    fim_semantic::fingerprint_library_chat_training_examples(&examples, documents.len())
+}
+
+#[cfg(feature = "local-llm")]
+fn load_library_training_documents(
+    database: &Database,
+) -> Result<Vec<fim_core::TranscriptDocument>> {
+    let mut documents = Vec::new();
+    for media in database.list_media()? {
+        if let Ok(document) = database.load_transcript(media.id) {
+            documents.push(document);
+        }
+    }
+    Ok(documents)
 }
 
 pub fn import_source(request: ImportRequest) -> Result<ImportResponse> {
@@ -337,6 +568,247 @@ pub fn search(request: SearchRequest) -> Result<Vec<SearchResult>> {
     })
 }
 
+#[cfg(feature = "local-llm")]
+pub fn ask_library(request: LibraryAskRequest) -> Result<LibraryAskResponse> {
+    use fim_semantic::{
+        AnswerSynthesisInput, AnswerSynthesizerProvider, FakeAnswerSynthesizerProvider,
+    };
+
+    let database = open_database()?;
+    let search_options = fim_query::SearchOptions {
+        query: request.question.clone(),
+        mode: fim_query::QueryMode::Hybrid,
+        semantic_profile: request.profile.clone(),
+        explain: true,
+        offline: request.offline,
+        media_id: request.media_id.map(MediaId),
+        collection_id: request.collection_id,
+        limit: request.limit,
+    };
+    let mut degraded = false;
+    let mut search_warnings = Vec::new();
+    let results = match database.search(&search_options) {
+        Ok(results) => results,
+        Err(error) if request.allow_degraded => {
+            degraded = true;
+            search_warnings.push(format!(
+                "hybrid retrieval unavailable ({error}); fell back to lexical retrieval"
+            ));
+            database.search(&fim_query::SearchOptions {
+                mode: fim_query::QueryMode::Lexical,
+                semantic_profile: None,
+                ..search_options
+            })?
+        }
+        Err(error) => return Err(error),
+    };
+    collect_search_warnings(&results, &mut search_warnings);
+    let evidence = answer_evidence_from_results(results);
+    let input = AnswerSynthesisInput {
+        question: request.question,
+        evidence,
+    };
+    let (mut provider, mut model_key, provider_warnings) =
+        answer_provider_for_library(request.use_local_llm);
+    search_warnings.extend(provider_warnings);
+    let mut output = match provider.synthesize(&input) {
+        Ok(output) => output,
+        Err(error) => {
+            search_warnings.push(format!(
+                "answer model {model_key} unavailable ({error}); used top evidence summary"
+            ));
+            let mut provider = FakeAnswerSynthesizerProvider::new("fake-answer");
+            model_key = "fake-answer".to_string();
+            provider.synthesize(&input)?
+        }
+    };
+    output.search_warnings = search_warnings;
+    let citations = output
+        .citations
+        .iter()
+        .map(library_citation_from_answer)
+        .collect::<Vec<_>>();
+    let citation_summary = render_citation_summary(&citations);
+
+    Ok(LibraryAskResponse {
+        answer: output.answer,
+        model_key,
+        weak_evidence: output.weak_evidence,
+        citations,
+        citation_summary,
+        search_warnings: output.search_warnings,
+        degraded,
+    })
+}
+
+#[cfg(not(feature = "local-llm"))]
+pub fn ask_library(_request: LibraryAskRequest) -> Result<LibraryAskResponse> {
+    bail!("library ask support not compiled; rebuild desktop with `--features local-llm`")
+}
+
+#[cfg(feature = "local-llm")]
+fn answer_evidence_from_results(results: Vec<SearchResult>) -> Vec<fim_semantic::AnswerEvidence> {
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(index, result)| fim_semantic::AnswerEvidence {
+            evidence_id: format!("E{}", index + 1),
+            segment_id: result.segment_id,
+            media_id: result.media_id,
+            title: result.title,
+            timestamp: result.timestamp,
+            start_ms: result.start_ms.0,
+            end_ms: result.end_ms.0,
+            open_url: result.open_url,
+            source_url: result.source_url,
+            collection_titles: result.collection_titles,
+            snippet: result.snippet,
+        })
+        .collect()
+}
+
+fn collect_search_warnings(results: &[SearchResult], warnings: &mut Vec<String>) {
+    for warning in results
+        .iter()
+        .filter_map(|result| result.scores.as_ref())
+        .flat_map(|scores| scores.warnings.iter())
+    {
+        if !warnings.contains(warning) {
+            warnings.push(warning.clone());
+        }
+    }
+}
+
+#[cfg(feature = "local-llm")]
+fn answer_provider_for_library(use_local_llm: bool) -> AnswerProviderSelection {
+    if use_local_llm {
+        match local_llm_answer_provider() {
+            Ok(Some(provider)) => return provider,
+            Ok(None) => {
+                return (
+                    Box::new(fim_semantic::FakeAnswerSynthesizerProvider::new(
+                        "fake-answer",
+                    )),
+                    "fake-answer".to_string(),
+                    vec!["no local LLM model configured; used top evidence summary".to_string()],
+                )
+            }
+            Err(error) => {
+                return (
+                    Box::new(fim_semantic::FakeAnswerSynthesizerProvider::new(
+                        "fake-answer",
+                    )),
+                    "fake-answer".to_string(),
+                    vec![format!(
+                        "local LLM configuration unavailable ({error}); used top evidence summary"
+                    )],
+                )
+            }
+        }
+    }
+
+    (
+        Box::new(fim_semantic::FakeAnswerSynthesizerProvider::new(
+            "fake-answer",
+        )),
+        "fake-answer".to_string(),
+        Vec::new(),
+    )
+}
+
+#[cfg(feature = "local-llm")]
+fn local_llm_answer_provider() -> Result<Option<AnswerProviderSelection>> {
+    use fim_semantic::{
+        LocalHttpAnswerSynthesizerProvider, LocalLlmEndpointKind, LocalLlmTrainingManifest,
+        DEFAULT_OLLAMA_GENERATE_ENDPOINT,
+    };
+
+    let manifest = load_local_llm_training_manifest::<LocalLlmTrainingManifest>()?;
+    let model_key = std::env::var("FINDINMEDIA_LOCAL_LLM_MODEL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| manifest.as_ref().map(|manifest| manifest.model_key.clone()));
+    let Some(model_key) = model_key else {
+        return Ok(None);
+    };
+    let endpoint_kind = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT_KIND")
+        .ok()
+        .and_then(|value| parse_endpoint_kind(&value))
+        .or_else(|| manifest.as_ref().map(|manifest| manifest.endpoint_kind))
+        .unwrap_or(LocalLlmEndpointKind::OllamaGenerate);
+    let endpoint = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            manifest
+                .as_ref()
+                .and_then(|manifest| manifest.endpoint.clone())
+        })
+        .unwrap_or_else(|| {
+            if endpoint_kind == LocalLlmEndpointKind::OpenAiChat {
+                "http://127.0.0.1:8080/v1/chat/completions".to_string()
+            } else {
+                DEFAULT_OLLAMA_GENERATE_ENDPOINT.to_string()
+            }
+        });
+    let request_model_key = manifest
+        .as_ref()
+        .filter(|_| endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
+        .and_then(|manifest| manifest.base_model.clone())
+        .unwrap_or_else(|| model_key.clone());
+    let adapter_path = manifest
+        .as_ref()
+        .filter(|_| endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
+        .and_then(|manifest| manifest.adapter_path.clone());
+    let model_label = manifest
+        .as_ref()
+        .map(|manifest| {
+            format!(
+                "{} · library-trained · dataset {}",
+                model_key,
+                short_sha256(&manifest.dataset_sha256)
+            )
+        })
+        .unwrap_or_else(|| model_key.clone());
+    let provider = LocalHttpAnswerSynthesizerProvider::with_endpoint_kind(
+        request_model_key,
+        endpoint,
+        endpoint_kind,
+    )
+    .with_adapter_path(adapter_path);
+
+    Ok(Some((Box::new(provider), model_label, Vec::new())))
+}
+
+#[cfg(feature = "local-llm")]
+fn library_citation_from_answer(citation: &fim_semantic::AnswerCitation) -> LibraryAnswerCitation {
+    LibraryAnswerCitation {
+        evidence_id: citation.evidence_id.clone(),
+        segment_id: citation.segment_id.0,
+        media_id: citation.media_id.0,
+        title: citation.title.clone(),
+        timestamp: citation.timestamp.clone(),
+        start_ms: citation.start_ms,
+        end_ms: citation.end_ms,
+        open_url: citation.open_url.clone(),
+    }
+}
+
+fn render_citation_summary(citations: &[LibraryAnswerCitation]) -> String {
+    citations
+        .iter()
+        .take(4)
+        .map(|citation| {
+            let target = citation.open_url.as_deref().unwrap_or("no open URL");
+            format!(
+                "[{}] {} at {} ({target})",
+                citation.evidence_id, citation.title, citation.timestamp
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
 pub fn get_transcript(media_id: i64) -> Result<TranscriptResponse> {
     let database = open_database()?;
     let document = database.load_transcript(MediaId(media_id))?;
@@ -362,7 +834,7 @@ pub fn get_transcript(media_id: i64) -> Result<TranscriptResponse> {
 pub fn synthesize_clip_context(request: ClipContextRequest) -> Result<ClipContextResponse> {
     use fim_semantic::{
         AnswerEvidence, AnswerSynthesisInput, AnswerSynthesizerProvider,
-        LocalHttpAnswerSynthesizerProvider, LocalLlmTrainingManifest,
+        LocalHttpAnswerSynthesizerProvider, LocalLlmEndpointKind, LocalLlmTrainingManifest,
         DEFAULT_OLLAMA_GENERATE_ENDPOINT,
     };
 
@@ -373,25 +845,152 @@ pub fn synthesize_clip_context(request: ClipContextRequest) -> Result<ClipContex
         .context("set FINDINMEDIA_LOCAL_LLM_MODEL or train a local model manifest with `fim semantic local-llm train`")?;
     let endpoint = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT")
         .ok()
-        .or_else(|| manifest.and_then(|manifest| manifest.endpoint))
-        .unwrap_or_else(|| DEFAULT_OLLAMA_GENERATE_ENDPOINT.to_string());
-    let mut provider = LocalHttpAnswerSynthesizerProvider::new(model_key.clone(), endpoint);
+        .or_else(|| {
+            manifest
+                .as_ref()
+                .and_then(|manifest| manifest.endpoint.clone())
+        })
+        .unwrap_or_else(|| {
+            manifest
+                .as_ref()
+                .filter(|manifest| manifest.endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
+                .map(|_| "http://127.0.0.1:8080/v1/chat/completions".to_string())
+                .unwrap_or_else(|| DEFAULT_OLLAMA_GENERATE_ENDPOINT.to_string())
+        });
+    let endpoint_kind = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT_KIND")
+        .ok()
+        .and_then(|value| parse_endpoint_kind(&value))
+        .or_else(|| manifest.as_ref().map(|manifest| manifest.endpoint_kind))
+        .unwrap_or(LocalLlmEndpointKind::OllamaGenerate);
+    let request_model_key = manifest
+        .as_ref()
+        .filter(|manifest| manifest.endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
+        .and_then(|manifest| manifest.base_model.clone())
+        .unwrap_or_else(|| model_key.clone());
+    let adapter_path = manifest
+        .as_ref()
+        .filter(|manifest| manifest.endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
+        .and_then(|manifest| manifest.adapter_path.clone());
+    let model_label = manifest
+        .as_ref()
+        .map(|manifest| {
+            format!(
+                "{} · library-trained · dataset {}",
+                model_key,
+                short_sha256(&manifest.dataset_sha256)
+            )
+        })
+        .unwrap_or_else(|| model_key.clone());
+    let mut provider = LocalHttpAnswerSynthesizerProvider::with_endpoint_kind(
+        request_model_key,
+        endpoint,
+        endpoint_kind,
+    )
+    .with_adapter_path(adapter_path);
+    let database = open_database()?;
+    let snippet = clip_context_evidence_snippet(&database, &request)
+        .unwrap_or_else(|_| request.snippet.clone());
     let output = provider.synthesize(&AnswerSynthesisInput {
         question: request.query,
         evidence: vec![AnswerEvidence {
+            evidence_id: "E1".to_string(),
             segment_id: fim_core::SegmentId(request.segment_id),
             media_id: MediaId(request.media_id),
             title: request.title,
             timestamp: request.timestamp,
-            snippet: request.snippet,
+            start_ms: request.start_ms,
+            end_ms: request.end_ms,
+            open_url: None,
+            source_url: None,
+            collection_titles: Vec::new(),
+            snippet,
         }],
     })?;
 
     Ok(ClipContextResponse {
         answer: output.answer,
-        model_key,
+        model_key: model_label,
         weak_evidence: output.weak_evidence,
     })
+}
+
+#[cfg(feature = "local-llm")]
+fn clip_context_evidence_snippet(
+    database: &Database,
+    request: &ClipContextRequest,
+) -> Result<String> {
+    let document = database.load_transcript(MediaId(request.media_id))?;
+    Ok(render_clip_context_evidence_snippet(
+        &document.cues,
+        TimeMs(request.start_ms),
+        TimeMs(request.end_ms),
+        &request.snippet,
+    ))
+}
+
+#[cfg(any(feature = "local-llm", test))]
+const CLIP_CONTEXT_WINDOW_MS: i64 = 30_000;
+#[cfg(any(feature = "local-llm", test))]
+const CLIP_CONTEXT_MAX_CHARS: usize = 4_000;
+
+#[cfg(any(feature = "local-llm", test))]
+fn render_clip_context_evidence_snippet(
+    cues: &[PersistedCue],
+    hit_start: TimeMs,
+    hit_end: TimeMs,
+    fallback_snippet: &str,
+) -> String {
+    let window_start = hit_start.0.saturating_sub(CLIP_CONTEXT_WINDOW_MS).max(0);
+    let window_end = hit_end
+        .0
+        .saturating_add(CLIP_CONTEXT_WINDOW_MS)
+        .max(window_start);
+    let mut rendered = String::new();
+
+    for cue in cues
+        .iter()
+        .filter(|cue| cue.end_ms.0 >= window_start && cue.start_ms.0 <= window_end)
+    {
+        let text = cue.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let prefix = if cue.start_ms.0 <= hit_end.0 && cue.end_ms.0 >= hit_start.0 {
+            "selected "
+        } else {
+            ""
+        };
+        let line = format!("[{}] {prefix}{text}\n", cue.start_ms.format_display());
+        if rendered.chars().count() + line.chars().count() > CLIP_CONTEXT_MAX_CHARS {
+            break;
+        }
+        rendered.push_str(&line);
+    }
+
+    let rendered = rendered.trim();
+    if rendered.is_empty() {
+        fallback_snippet.replace("[[", "").replace("]]", "")
+    } else {
+        rendered.to_string()
+    }
+}
+
+#[cfg(feature = "local-llm")]
+fn short_sha256(value: &str) -> String {
+    value.chars().take(12).collect()
+}
+
+#[cfg(feature = "local-llm")]
+fn parse_endpoint_kind(value: &str) -> Option<fim_semantic::LocalLlmEndpointKind> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "ollama" | "ollama-generate" | "ollama_generate" => {
+            Some(fim_semantic::LocalLlmEndpointKind::OllamaGenerate)
+        }
+        "openai" | "openai-chat" | "openai_chat" => {
+            Some(fim_semantic::LocalLlmEndpointKind::OpenAiChat)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(feature = "local-llm")]
@@ -441,6 +1040,21 @@ pub fn render_transcript_format(
     } else {
         render_transcript(&document, format)
     }
+}
+
+pub fn record_search_feedback(request: SearchFeedbackRequest) -> Result<i64> {
+    let database = open_database()?;
+    database.record_search_feedback(&SearchFeedback {
+        query: request.query,
+        segment_id: request.segment_id.map(SegmentId),
+        media_id: request.media_id.map(MediaId),
+        action: request.action,
+        source: "desktop".to_string(),
+        metadata_json: request
+            .metadata_json
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "{}".to_string()),
+    })
 }
 
 pub fn open_media(media_id: i64, time: &str) -> Result<OpenResponse> {
@@ -585,4 +1199,54 @@ fn open_platform_target(target: &str) -> Result<()> {
         bail!("platform opener failed for {target} with status {status}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fim_core::{CueId, TrackId};
+
+    #[test]
+    fn clip_context_evidence_includes_timestamped_surrounding_transcript() {
+        let cues = vec![
+            cue(1, 6_000, 7_000, "intro line"),
+            cue(2, 35_000, 36_000, "first hit line"),
+            cue(3, 36_000, 37_000, "second hit line"),
+            cue(4, 66_000, 67_000, "nearby closing line"),
+            cue(5, 120_000, 121_000, "outside context window"),
+        ];
+
+        let snippet =
+            render_clip_context_evidence_snippet(&cues, TimeMs(35_000), TimeMs(37_000), "");
+
+        assert!(snippet.contains("[00:06] intro line"));
+        assert!(snippet.contains("[00:35] selected first hit line"));
+        assert!(snippet.contains("[00:36] selected second hit line"));
+        assert!(snippet.contains("[01:06] nearby closing line"));
+        assert!(!snippet.contains("outside context window"));
+    }
+
+    #[test]
+    fn clip_context_evidence_falls_back_to_clean_snippet() {
+        let snippet = render_clip_context_evidence_snippet(
+            &[],
+            TimeMs(35_000),
+            TimeMs(37_000),
+            "before [[hit]] after",
+        );
+
+        assert_eq!(snippet, "before hit after");
+    }
+
+    fn cue(id: i64, start_ms: i64, end_ms: i64, text: &str) -> PersistedCue {
+        PersistedCue {
+            id: CueId(id),
+            track_id: TrackId(1),
+            position: id - 1,
+            start_ms: TimeMs(start_ms),
+            end_ms: TimeMs(end_ms),
+            text: text.to_string(),
+            raw_text: text.to_string(),
+        }
+    }
 }

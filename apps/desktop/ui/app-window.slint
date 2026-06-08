@@ -240,10 +240,14 @@ export component SettingsWindow inherits Window {
     in-out property <string> ytdlp-status: "Checking";
     in-out property <string> ffmpeg-status: "Checking";
     in-out property <string> semantic-status: "Checking";
+    in-out property <string> local-llm-status: "Checking";
+    in-out property <bool> local-llm-busy: false;
 
     callback apply-settings();
     callback theme-changed(int);
     callback close-requested();
+    callback refresh-local-llm-status();
+    callback export-local-llm-training();
 
     changed theme-index => {
         Palette.color-scheme = root.theme-index == 1 ? ColorScheme.dark : root.theme-index == 2 ? ColorScheme.light : ColorScheme.unknown;
@@ -296,6 +300,13 @@ export component SettingsWindow inherits Window {
                             root.active-section = 3;
                         }
                     }
+                    SettingsNavItem {
+                        value: "Local LLM";
+                        active: root.active-section == 4;
+                        clicked => {
+                            root.active-section = 4;
+                        }
+                    }
 
                     Rectangle { vertical-stretch: 1; }
                 }
@@ -324,7 +335,7 @@ export component SettingsWindow inherits Window {
                     }
 
                     Rectangle {
-                        height: 250px;
+                        height: 276px;
                         border-radius: 8px;
                         border-width: 1px;
                         border-color: Palette.border.with-alpha(45%);
@@ -342,6 +353,7 @@ export component SettingsWindow inherits Window {
                             Text { text: "yt-dlp: " + root.ytdlp-status; color: Palette.foreground.with-alpha(78%); }
                             Text { text: "ffmpeg: " + root.ffmpeg-status; color: Palette.foreground.with-alpha(78%); }
                             Text { text: "Semantic: " + root.semantic-status; wrap: word-wrap; color: Palette.foreground.with-alpha(78%); }
+                            Text { text: "Local LLM: " + root.local-llm-status; wrap: word-wrap; color: Palette.foreground.with-alpha(78%); }
                         }
                     }
 
@@ -507,6 +519,49 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
+                if root.active-section == 4 : VerticalLayout {
+                    spacing: 14px;
+
+                    Text {
+                        text: "Local LLM";
+                        font-size: 18pt;
+                        font-weight: 800;
+                    }
+
+                    Rectangle {
+                        height: 156px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Palette.border.with-alpha(45%);
+                        background: Palette.control-background;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+
+                            SectionLabel { value: "TRAINED MODEL"; }
+                            Text { text: root.local-llm-status; wrap: word-wrap; color: Palette.foreground.with-alpha(78%); }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Button {
+                                    text: "Refresh";
+                                    enabled: !root.local-llm-busy;
+                                    clicked => {
+                                        root.refresh-local-llm-status();
+                                    }
+                                }
+                                Button {
+                                    text: "Export Training Data";
+                                    enabled: !root.local-llm-busy;
+                                    clicked => {
+                                        root.export-local-llm-training();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Rectangle { vertical-stretch: 1; }
 
                 HorizontalLayout {
@@ -617,10 +672,10 @@ component ConversationBubble inherits Rectangle {
     in property <TranscriptRowData> data;
 
     height: root.data.is-hit ? 58px : 48px;
-    background: root.data.is-hit ? Palette.selection-background.with-alpha(34%) : Palette.control-background;
-    border-width: 1px;
-    border-color: root.data.is-hit ? Palette.accent-background.with-alpha(78%) : Palette.border.with-alpha(38%);
-    border-radius: 8px;
+    background: root.data.is-hit ? Palette.selection-background.with-alpha(24%) : #00000000;
+    border-width: root.data.is-hit ? 1px : 0px;
+    border-color: Palette.accent-background.with-alpha(64%);
+    border-radius: root.data.is-hit ? 8px : 0px;
 
     HorizontalLayout {
         padding-left: 10px;
@@ -633,9 +688,9 @@ component ConversationBubble inherits Rectangle {
 
         Text {
             text: root.data.text;
-            color: root.data.is-hit ? Palette.foreground : Palette.foreground.with-alpha(78%);
+            color: root.data.is-hit ? Palette.foreground : Palette.foreground.with-alpha(72%);
             font-size: 10pt;
-            font-weight: root.data.is-hit ? 720 : 430;
+            font-weight: root.data.is-hit ? 700 : 430;
             wrap: word-wrap;
             height: root.data.is-hit ? 42px : 34px;
             vertical-alignment: center;
@@ -658,9 +713,9 @@ component ConversationPreview inherits Rectangle {
 
         Rectangle {
             height: root.llm-busy ? 46px : 74px;
-            background: Palette.control-background;
-            border-width: 1px;
-            border-color: Palette.accent-background.with-alpha(48%);
+            background: Palette.control-background.with-alpha(54%);
+            border-width: 0px;
+            border-color: #00000000;
             border-radius: 8px;
 
             if root.llm-busy : Text {
@@ -704,9 +759,9 @@ component ConversationPreview inherits Rectangle {
     }
 
     if !root.llm-busy && root.llm-answer == "" && root.busy : Rectangle {
-        background: Palette.control-background;
-        border-width: 1px;
-        border-color: Palette.border.with-alpha(38%);
+        background: #00000000;
+        border-width: 0px;
+        border-color: #00000000;
         border-radius: 8px;
 
         Text {
@@ -719,9 +774,9 @@ component ConversationPreview inherits Rectangle {
     }
 
     if !root.llm-busy && root.llm-answer == "" && !root.busy && root.rows.length == 0 : Rectangle {
-        background: Palette.control-background;
-        border-width: 1px;
-        border-color: Palette.border.with-alpha(38%);
+        background: #00000000;
+        border-width: 0px;
+        border-color: #00000000;
         border-radius: 8px;
 
         Text {
@@ -736,6 +791,73 @@ component ConversationPreview inherits Rectangle {
     if !root.llm-busy && root.llm-answer == "" && !root.busy && root.rows.length > 0 : ListView {
         for cue in root.rows : ConversationBubble {
             data: cue;
+        }
+    }
+}
+
+component LibraryAnswerCard inherits Rectangle {
+    in property <bool> busy;
+    in property <string> answer;
+    in property <string> model;
+    in property <bool> weak-evidence;
+    in property <string> citation-summary;
+
+    height: root.busy ? 54px : root.answer != "" ? 118px : 0px;
+    background: root.busy || root.answer != "" ? Palette.control-background : #00000000;
+    border-width: root.busy || root.answer != "" ? 1px : 0px;
+    border-color: Palette.border.with-alpha(44%);
+    border-radius: 8px;
+
+    if root.busy : Text {
+        text: "Answering from retrieved evidence...";
+        color: Palette.foreground.with-alpha(58%);
+        font-size: 10pt;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if !root.busy && root.answer != "" : VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            height: 18px;
+            spacing: 8px;
+
+            Text {
+                text: "Answer";
+                color: Palette.foreground.with-alpha(62%);
+                font-size: 9pt;
+                font-weight: 760;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.weak-evidence ? "weak evidence" : root.model;
+                color: Palette.foreground.with-alpha(46%);
+                font-size: 8pt;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.answer;
+            color: Palette.foreground;
+            font-size: 10.5pt;
+            font-weight: 560;
+            wrap: word-wrap;
+            height: 42px;
+        }
+
+        Text {
+            text: root.citation-summary;
+            color: Palette.foreground.with-alpha(52%);
+            font-size: 8.5pt;
+            overflow: elide;
         }
     }
 }
@@ -842,10 +964,30 @@ component ConversationResult inherits Rectangle {
     height: root.expanded ? 326px : 124px;
     border-width: 0px;
     border-radius: 0px;
-    background: root.expanded ? Palette.selection-background.with-alpha(8%) : #00000000;
+    background: #00000000;
+
+    Rectangle {
+        x: 0px;
+        y: 10px;
+        width: root.expanded ? 3px : 1px;
+        height: root.height - 20px;
+        background: root.expanded ? Palette.accent-background.with-alpha(70%) : Palette.border.with-alpha(32%);
+        border-radius: 1px;
+    }
+
+    Rectangle {
+        x: 12px;
+        y: root.height - 1px;
+        width: root.width - 24px;
+        height: 1px;
+        background: Palette.border.with-alpha(24%);
+    }
 
     VerticalLayout {
-        padding: 12px;
+        padding-left: 16px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 12px;
         spacing: 8px;
 
         HorizontalLayout {
@@ -888,14 +1030,18 @@ component ConversationResult inherits Rectangle {
             height: 164px;
 
             VerticalLayout {
-                width: root.video-width * 1px;
+                min-width: root.video-width * 1px;
+                max-width: root.video-width * 1px;
+                horizontal-stretch: 0;
                 spacing: 8px;
 
                 VideoHost {
                     has-embed: root.data.has-embed;
                     title: root.data.title;
-                    width: root.video-width * 1px;
-                    height: root.video-height * 1px;
+                    min-width: root.video-width * 1px;
+                    max-width: root.video-width * 1px;
+                    min-height: root.video-height * 1px;
+                    max-height: root.video-height * 1px;
                 }
 
                 HorizontalLayout {
@@ -1193,21 +1339,31 @@ export component AppWindow inherits Window {
     in-out property <string> clip-context-answer;
     in-out property <string> clip-context-model;
     in-out property <bool> clip-context-busy: false;
+    in-out property <string> library-answer;
+    in-out property <string> library-answer-model;
+    in-out property <bool> library-answer-busy: false;
+    in-out property <bool> library-answer-weak-evidence: false;
+    in-out property <string> library-answer-citation-summary;
     in-out property <int> expanded-result-index: -1;
     in-out property <string> active-embed-url;
     in-out property <length> results-viewport-y: 0px;
     private property <length> result-turn-height: 124px;
     private property <length> result-turn-expanded-height: 326px;
-    private property <length> result-turn-spacing: 0px;
+    private property <length> result-turn-spacing: 4px;
     private property <length> search-results-base-y: 104px + (root.error-message != "" ? 34px : 0px);
     private property <length> results-scroll-top: root.search-results-base-y + 56px;
-    private property <length> result-video-offset-y: 128px;
+    private property <length> result-row-padding-top: 12px;
+    private property <length> result-row-section-spacing: 8px;
+    private property <length> result-title-row-height: 28px;
+    private property <length> result-snippet-expanded-height: 62px;
+    private property <length> result-meta-row-height: 24px;
+    private property <length> result-video-offset-y: root.result-row-padding-top + root.result-title-row-height + root.result-row-section-spacing + root.result-snippet-expanded-height + root.result-row-section-spacing + root.result-meta-row-height + root.result-row-section-spacing;
     private property <length> result-expanded-extra: root.selected-segment-id > 0 ? root.result-turn-expanded-height - root.result-turn-height : 0px;
     private property <length> results-feed-height: root.results.length * (root.result-turn-height + root.result-turn-spacing) + root.result-expanded-extra + 8px;
     out property <float> video-well-width: 220;
     out property <float> video-well-height: 124;
-    out property <float> video-host-x: 26;
-    out property <float> video-host-y: (root.results-scroll-top + root.expanded-result-index * (root.result-turn-height + root.result-turn-spacing) + root.result-video-offset-y - root.results-viewport-y) / 1px;
+    out property <float> video-host-x: 30;
+    out property <float> video-host-y: (root.results-scroll-top + root.expanded-result-index * (root.result-turn-height + root.result-turn-spacing) + root.result-video-offset-y + root.results-viewport-y) / 1px;
     out property <float> video-host-width: root.video-well-width;
     out property <float> video-host-height: root.video-well-height;
     out property <bool> video-host-active: root.active-view == 0 && root.selected-segment-id > 0 && root.active-embed-url != "" && root.expanded-result-index >= 0 && root.video-host-y > ((root.search-results-base-y + 6px) / 1px) && root.video-host-y + root.video-host-height < ((root.height - 34px) / 1px);
@@ -1220,6 +1376,8 @@ export component AppWindow inherits Window {
     in-out property <string> ytdlp-status: "Checking";
     in-out property <string> ffmpeg-status: "Checking";
     in-out property <string> semantic-status: "Checking";
+    in-out property <string> local-llm-status: "Checking";
+    in-out property <bool> local-llm-busy: false;
     in-out property <bool> show-import-dialog: false;
     in-out property <string> import-input;
     in-out property <string> import-title;
@@ -1276,6 +1434,10 @@ export component AppWindow inherits Window {
     }
 
     changed video-host-y => {
+        root.video-host-changed();
+    }
+
+    changed results-viewport-y => {
         root.video-host-changed();
     }
 
@@ -1455,6 +1617,14 @@ export component AppWindow inherits Window {
                                     font-size: 11pt;
                                     vertical-alignment: center;
                                 }
+                            }
+
+                            LibraryAnswerCard {
+                                busy: root.library-answer-busy;
+                                answer: root.library-answer;
+                                model: root.library-answer-model;
+                                weak-evidence: root.library-answer-weak-evidence;
+                                citation-summary: root.library-answer-citation-summary;
                             }
 
                             results_scroll := ScrollView {

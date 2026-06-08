@@ -13,9 +13,9 @@ use fim_semantic::{
     cosine_similarity, decode_vector, encode_vector,
     hybrid::{merge_candidate_rank, reciprocal_rank, CandidateRanks},
     DefaultRetrievalDocBuilder, DistanceMetric, EmbeddingProvider, FakeEmbeddingProvider,
-    FakeRerankerProvider, FastEmbedEmbeddingProvider, FastEmbedRerankerProvider, RerankCandidate,
-    RerankerProvider, RetrievalDocBuildOptions, RetrievalDocBuilder, RetrievalDocHashContext,
-    SegmentWithContext,
+    FakeRerankerProvider, FastEmbedEmbeddingProvider, FastEmbedRerankerProvider,
+    HeuristicQueryRewriteProvider, QueryRewriteProvider, RerankCandidate, RerankerProvider,
+    RetrievalDocBuildOptions, RetrievalDocBuilder, RetrievalDocHashContext, SegmentWithContext,
 };
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
@@ -29,6 +29,7 @@ use std::path::Path;
 const MIGRATION_V1: &str = include_str!("migrations/v1.sql");
 const MIGRATION_V2: &str = include_str!("migrations/v2.sql");
 const MIGRATION_V3: &str = include_str!("migrations/v3.sql");
+const MIGRATION_V4: &str = include_str!("migrations/v4.sql");
 
 pub struct Database {
     conn: Connection,
@@ -97,6 +98,16 @@ pub struct SearchEvalCaseCreate {
     pub expected_start_ms: Option<TimeMs>,
     pub tolerance_ms: i64,
     pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchFeedback {
+    pub query: String,
+    pub segment_id: Option<SegmentId>,
+    pub media_id: Option<MediaId>,
+    pub action: String,
+    pub source: String,
+    pub metadata_json: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -377,6 +388,11 @@ impl Database {
             self.backfill_media_chapters_from_metadata()
                 .context("backfilling YouTube chapters from media metadata")?;
         }
+        if version < 4 {
+            self.conn
+                .execute_batch(MIGRATION_V4)
+                .context("applying database migration v4")?;
+        }
         Ok(())
     }
 
@@ -458,6 +474,29 @@ impl Database {
             )
             .optional()
             .context("looking up media by source")
+    }
+
+    pub fn record_search_feedback(&self, feedback: &SearchFeedback) -> Result<i64> {
+        if feedback.query.trim().is_empty() {
+            bail!("search feedback query cannot be empty");
+        }
+        if feedback.metadata_json.trim().is_empty() {
+            bail!("search feedback metadata_json cannot be empty");
+        }
+        self.conn.execute(
+            "INSERT INTO search_feedback
+             (query, segment_id, media_id, action, source, metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                feedback.query.trim(),
+                feedback.segment_id.map(|id| id.0),
+                feedback.media_id.map(|id| id.0),
+                feedback.action,
+                feedback.source,
+                feedback.metadata_json,
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
     }
 
     pub fn replace_media_chapters(
@@ -2259,10 +2298,33 @@ impl Database {
         const FUSION_LIMIT: usize = 200;
 
         let profile = self.semantic_profile_for_search(options.semantic_profile.as_deref())?;
+        let mut rewrite_provider = HeuristicQueryRewriteProvider::new();
+        let rewrite = rewrite_provider.rewrite(&options.query)?;
+        let rewrite_warnings = rewrite.warnings.clone();
         let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
-        let terms_query = build_terms_query(&options.query)?;
-        let mut phrase_results = self.search_once(&phrase_query, options, FTS_PHRASE_LIMIT)?;
-        self.refine_results_to_query_cues(&mut phrase_results, &options.query)?;
+        let terms_query = if rewrite.terms_query.trim().is_empty() {
+            build_terms_query(&options.query)?
+        } else {
+            rewrite.terms_query.clone()
+        };
+
+        let mut phrase_queries = vec![(phrase_query, options.query.as_str())];
+        for probe in &rewrite.phrase_probes {
+            let probe_query = build_match_query(probe, QueryMode::Phrase)?;
+            if !phrase_queries
+                .iter()
+                .any(|(existing_query, _)| existing_query == &probe_query)
+            {
+                phrase_queries.push((probe_query, probe.as_str()));
+            }
+        }
+
+        let mut phrase_results = Vec::new();
+        for (query, refine_query) in phrase_queries {
+            let mut results = self.search_once(&query, options, FTS_PHRASE_LIMIT)?;
+            self.refine_results_to_query_cues(&mut results, refine_query)?;
+            push_unique_results(&mut phrase_results, results);
+        }
         let mut term_results = self.search_once(&terms_query, options, FTS_TERMS_LIMIT)?;
         self.refine_results_to_query_cues(&mut term_results, &options.query)?;
         let retrieval_doc_results = self.retrieval_doc_search_once(
@@ -2271,8 +2333,10 @@ impl Database {
             options,
             RETRIEVAL_DOC_FTS_LIMIT,
         )?;
+        let mut semantic_options = options.clone();
+        semantic_options.query = rewrite.semantic_query.clone();
         let vector_results =
-            self.ranked_semantic_vector_candidates(&profile, options, VECTOR_LIMIT)?;
+            self.ranked_semantic_vector_candidates(&profile, &semantic_options, VECTOR_LIMIT)?;
 
         let mut ranks_by_segment: HashMap<SegmentId, CandidateRanks> = HashMap::new();
         let mut results_by_segment: HashMap<SegmentId, SearchResult> = HashMap::new();
@@ -2333,7 +2397,7 @@ impl Database {
                 reranker_score: None,
                 final_score: fusion_score,
                 semantic_profile: Some(profile.profile_key.clone()),
-                warnings: Vec::new(),
+                warnings: rewrite_warnings.clone(),
             });
             candidates.push(HybridSearchCandidate {
                 result,
@@ -2858,6 +2922,18 @@ fn query_mode_key(mode: QueryMode) -> &'static str {
         QueryMode::Terms => "terms",
         QueryMode::Semantic => "semantic",
         QueryMode::Hybrid => "hybrid",
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn push_unique_results(target: &mut Vec<SearchResult>, results: Vec<SearchResult>) {
+    for result in results {
+        if !target
+            .iter()
+            .any(|existing| existing.segment_id == result.segment_id)
+        {
+            target.push(result);
+        }
     }
 }
 
@@ -3885,10 +3961,46 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
+        let feedback_table_count: i64 = database
+            .conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM sqlite_master
+                 WHERE type = 'table' AND name = 'search_feedback'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
 
-        assert_eq!(user_version, 3);
+        assert_eq!(user_version, 4);
         assert_eq!(table_count, 1);
         assert_eq!(chapter_table_count, 1);
+        assert_eq!(feedback_table_count, 1);
+    }
+
+    #[test]
+    fn records_search_feedback() {
+        let database = Database::open_in_memory().unwrap();
+        let id = database
+            .record_search_feedback(&SearchFeedback {
+                query: "rollback networking".to_string(),
+                segment_id: None,
+                media_id: None,
+                action: "opened".to_string(),
+                source: "cli".to_string(),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let action: String = database
+            .conn
+            .query_row(
+                "SELECT action FROM search_feedback WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(action, "opened");
     }
 
     #[test]
@@ -4209,6 +4321,18 @@ mod tests {
                 limit: 10,
             })
             .unwrap();
+        let noisy_results = database
+            .search(&SearchOptions {
+                query: "rollback??? networking!!!".to_string(),
+                mode: QueryMode::Hybrid,
+                semantic_profile: Some("default-local-v1".to_string()),
+                explain: true,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
         let eval_case_id = database
             .create_search_eval_case(&SearchEvalCaseCreate {
                 query: "rollback networking".to_string(),
@@ -4287,6 +4411,10 @@ mod tests {
             .snippet
             .contains("reconciliation"));
         assert!(generated_keyword_results[0].matched_terms.is_empty());
+        assert_eq!(noisy_results.len(), 1);
+        let noisy_scores = noisy_results[0].scores.as_ref().unwrap();
+        assert_eq!(noisy_scores.fts_terms_rank, Some(1));
+        assert_eq!(noisy_scores.vector_rank, Some(1));
         assert_eq!(eval_case_id, 1);
         assert_eq!(eval_run.metrics.case_count, 1);
         assert_eq!(eval_run.metrics.recall_at_5, 1.0);

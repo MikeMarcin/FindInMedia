@@ -16,11 +16,13 @@ use fim_ingest::{
 use fim_query::{QueryMode, SearchOptions};
 #[cfg(feature = "semantic")]
 use fim_semantic::{
-    chat_training_examples_from_transcript, render_chat_training_jsonl,
-    render_transcript_training_corpus, AnswerEvidence, AnswerSynthesisInput,
-    AnswerSynthesizerProvider, DistanceMetric, FakeAnswerSynthesizerProvider,
-    FakeEmbeddingProvider, FastEmbedEmbeddingProvider, LibraryChatTrainingExample,
-    LibraryTrainingOptions, LocalLlmTrainingManifest, LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH,
+    chat_training_examples_from_documents, fingerprint_library_chat_training_examples,
+    render_chat_training_jsonl, render_mlx_chat_training_jsonl, render_transcript_training_corpus,
+    AnswerCitation, AnswerEvidence, AnswerSynthesisInput, AnswerSynthesizerProvider,
+    DistanceMetric, FakeAnswerSynthesizerProvider, FakeEmbeddingProvider,
+    FastEmbedEmbeddingProvider, LibraryChatTrainingExample, LibraryTrainingFingerprint,
+    LibraryTrainingOptions, LocalLlmEndpointKind, LocalLlmTrainingManifest,
+    LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH,
 };
 #[cfg(feature = "semantic")]
 use sha2::{Digest, Sha256};
@@ -29,6 +31,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(feature = "semantic")]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Parser)]
 #[command(name = "fim", version, about = "Find in Media local caption index")]
@@ -165,6 +169,18 @@ struct AskArgs {
 
     #[arg(long)]
     offline: bool,
+
+    #[arg(long)]
+    local_llm: bool,
+
+    #[arg(long)]
+    allow_degraded: bool,
+
+    #[arg(long)]
+    media: Option<i64>,
+
+    #[arg(long)]
+    collection: Option<i64>,
 
     #[arg(long)]
     json: bool,
@@ -475,6 +491,8 @@ struct SemanticLocalLlmArgs {
 enum SemanticLocalLlmCommand {
     ExportTraining(SemanticLocalLlmExportTrainingArgs),
     Train(SemanticLocalLlmTrainArgs),
+    TrainMlxLora(SemanticLocalLlmTrainMlxLoraArgs),
+    Status(SemanticLocalLlmStatusArgs),
 }
 
 #[derive(Debug, Args)]
@@ -514,6 +532,51 @@ struct SemanticLocalLlmTrainArgs {
 
     #[arg(long = "trainer-arg", value_name = "ARG")]
     trainer_args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct SemanticLocalLlmTrainMlxLoraArgs {
+    #[arg(long, value_name = "HF_REPO_OR_PATH")]
+    model: String,
+
+    #[arg(long, default_value = "findinmedia-library-mlx-lora")]
+    model_key: String,
+
+    #[arg(long)]
+    endpoint: Option<String>,
+
+    #[arg(long)]
+    out_dir: Option<PathBuf>,
+
+    #[arg(long, default_value = "python3")]
+    python: String,
+
+    #[arg(long, default_value_t = 100)]
+    iters: usize,
+
+    #[arg(long, default_value_t = 1)]
+    batch_size: usize,
+
+    #[arg(long, default_value = "1e-5")]
+    learning_rate: String,
+
+    #[arg(long, default_value_t = 4)]
+    num_layers: usize,
+
+    #[arg(long)]
+    media: Option<i64>,
+
+    #[arg(long, default_value_t = 8)]
+    max_cues_per_example: usize,
+
+    #[arg(long, default_value_t = 1_200)]
+    max_chars_per_example: usize,
+}
+
+#[derive(Debug, Args)]
+struct SemanticLocalLlmStatusArgs {
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -824,6 +887,31 @@ fn ask(_cli: &Cli, _args: &AskArgs) -> Result<()> {
 }
 
 #[cfg(feature = "semantic")]
+#[derive(Debug, Clone)]
+pub struct LibraryAskRequest {
+    pub question: String,
+    pub profile: Option<String>,
+    pub offline: bool,
+    pub media_id: Option<MediaId>,
+    pub collection_id: Option<i64>,
+    pub limit: usize,
+    pub allow_degraded: bool,
+    pub use_local_llm: bool,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LibraryAskResponse {
+    pub answer: String,
+    pub evidence: Vec<AnswerEvidence>,
+    pub citations: Vec<AnswerCitation>,
+    pub weak_evidence: bool,
+    pub search_warnings: Vec<String>,
+    pub model_key: String,
+    pub degraded: bool,
+}
+
+#[cfg(feature = "semantic")]
 fn ask(cli: &Cli, args: &AskArgs) -> Result<()> {
     if args.offline {
         eprintln!("offline mode enabled: no model downloads or cloud calls are permitted");
@@ -831,52 +919,184 @@ fn ask(cli: &Cli, args: &AskArgs) -> Result<()> {
 
     let data_dir = resolve_data_dir(cli)?;
     let database = Database::open(&resolve_db_path(cli, &data_dir))?;
-    let results = database.search(&SearchOptions {
-        query: args.question.clone(),
-        mode: QueryMode::Hybrid,
-        semantic_profile: Some(args.profile.clone()),
-        explain: true,
-        offline: args.offline,
-        media_id: None,
-        collection_id: None,
-        limit: args.limit,
-    })?;
-    let evidence = results
-        .into_iter()
-        .map(|result| AnswerEvidence {
-            segment_id: result.segment_id,
-            media_id: result.media_id,
-            title: result.title,
-            timestamp: result.timestamp,
-            snippet: result.snippet,
-        })
-        .collect::<Vec<_>>();
-    let mut provider = FakeAnswerSynthesizerProvider::new("fake-answer");
-    let output = provider.synthesize(&AnswerSynthesisInput {
-        question: args.question.clone(),
-        evidence,
-    })?;
+    let response = run_library_ask(
+        cli,
+        &database,
+        LibraryAskRequest {
+            question: args.question.clone(),
+            profile: Some(args.profile.clone()),
+            offline: args.offline,
+            media_id: args.media.map(MediaId),
+            collection_id: args.collection,
+            limit: args.limit,
+            allow_degraded: args.allow_degraded,
+            use_local_llm: args.local_llm,
+        },
+    )?;
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&output)?);
+        println!("{}", serde_json::to_string_pretty(&response)?);
     } else {
-        println!("{}", output.answer);
-        if output.weak_evidence {
+        println!("{}", response.answer);
+        if response.weak_evidence {
             println!("warning: evidence is weak or limited");
         }
-        if !output.evidence.is_empty() {
+        for warning in &response.search_warnings {
+            println!("warning: {warning}");
+        }
+        if !response.citations.is_empty() {
             println!();
             println!("Evidence:");
-            for evidence in &output.evidence {
+            for citation in &response.citations {
+                let open_url = citation.open_url.as_deref().unwrap_or("no open URL");
                 println!(
-                    "- [{}] segment:{} media:{} - {}",
-                    evidence.timestamp, evidence.segment_id, evidence.media_id, evidence.snippet
+                    "- [{}] {} at {} segment:{} media:{} - {}",
+                    citation.evidence_id,
+                    citation.title,
+                    citation.timestamp,
+                    citation.segment_id,
+                    citation.media_id,
+                    open_url
                 );
             }
         }
     }
 
     Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn run_library_ask(
+    cli: &Cli,
+    database: &Database,
+    request: LibraryAskRequest,
+) -> Result<LibraryAskResponse> {
+    let search_options = SearchOptions {
+        query: request.question.clone(),
+        mode: QueryMode::Hybrid,
+        semantic_profile: request.profile.clone(),
+        explain: true,
+        offline: request.offline,
+        media_id: request.media_id,
+        collection_id: request.collection_id,
+        limit: request.limit,
+    };
+    let mut search_warnings = Vec::new();
+    let mut degraded = false;
+    let results = match database.search(&search_options) {
+        Ok(results) => results,
+        Err(error) if request.allow_degraded => {
+            search_warnings.push(format!(
+                "hybrid retrieval unavailable ({error}); fell back to lexical retrieval"
+            ));
+            degraded = true;
+            database.search(&SearchOptions {
+                mode: QueryMode::Lexical,
+                semantic_profile: None,
+                ..search_options
+            })?
+        }
+        Err(error) => return Err(error),
+    };
+    collect_search_warnings(&results, &mut search_warnings);
+    let evidence = answer_evidence_from_results(results);
+    let input = AnswerSynthesisInput {
+        question: request.question,
+        evidence,
+    };
+    let (mut provider, mut model_key, provider_warnings) =
+        answer_provider_for_request(cli, request.use_local_llm);
+    search_warnings.extend(provider_warnings);
+    let mut output = match provider.synthesize(&input) {
+        Ok(output) => output,
+        Err(error) => {
+            search_warnings.push(format!(
+                "answer model {model_key} unavailable ({error}); used top evidence summary"
+            ));
+            let mut provider = FakeAnswerSynthesizerProvider::new("fake-answer");
+            model_key = "fake-answer".to_string();
+            provider.synthesize(&input)?
+        }
+    };
+    output.search_warnings = search_warnings;
+
+    Ok(LibraryAskResponse {
+        answer: output.answer,
+        evidence: output.evidence,
+        citations: output.citations,
+        weak_evidence: output.weak_evidence,
+        search_warnings: output.search_warnings,
+        model_key,
+        degraded,
+    })
+}
+
+#[cfg(feature = "semantic")]
+fn answer_evidence_from_results(results: Vec<SearchResult>) -> Vec<AnswerEvidence> {
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(index, result)| AnswerEvidence {
+            evidence_id: format!("E{}", index + 1),
+            segment_id: result.segment_id,
+            media_id: result.media_id,
+            title: result.title,
+            timestamp: result.timestamp,
+            start_ms: result.start_ms.0,
+            end_ms: result.end_ms.0,
+            open_url: result.open_url,
+            source_url: result.source_url,
+            collection_titles: result.collection_titles,
+            snippet: result.snippet,
+        })
+        .collect()
+}
+
+#[cfg(feature = "semantic")]
+fn collect_search_warnings(results: &[SearchResult], warnings: &mut Vec<String>) {
+    for warning in results
+        .iter()
+        .filter_map(|result| result.scores.as_ref())
+        .flat_map(|scores| scores.warnings.iter())
+    {
+        if !warnings.contains(warning) {
+            warnings.push(warning.clone());
+        }
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn answer_provider_for_request(
+    cli: &Cli,
+    use_local_llm: bool,
+) -> (Box<dyn AnswerSynthesizerProvider>, String, Vec<String>) {
+    if use_local_llm {
+        match local_llm_answer_provider(cli) {
+            Ok(Some(provider)) => return provider,
+            Ok(None) => {
+                return (
+                    Box::new(FakeAnswerSynthesizerProvider::new("fake-answer")),
+                    "fake-answer".to_string(),
+                    vec!["no local LLM model configured; used top evidence summary".to_string()],
+                )
+            }
+            Err(error) => {
+                return (
+                    Box::new(FakeAnswerSynthesizerProvider::new("fake-answer")),
+                    "fake-answer".to_string(),
+                    vec![format!(
+                        "local LLM configuration unavailable ({error}); used top evidence summary"
+                    )],
+                )
+            }
+        }
+    }
+
+    (
+        Box::new(FakeAnswerSynthesizerProvider::new("fake-answer")),
+        "fake-answer".to_string(),
+        Vec::new(),
+    )
 }
 
 fn open_command(cli: &Cli, args: &OpenArgs) -> Result<()> {
@@ -942,6 +1162,102 @@ fn open_platform_target(target: &str) -> Result<()> {
         bail!("platform opener failed for {target} with status {status}");
     }
     Ok(())
+}
+
+#[cfg(all(feature = "semantic", feature = "local-llm"))]
+fn local_llm_answer_provider(
+    cli: &Cli,
+) -> Result<Option<(Box<dyn AnswerSynthesizerProvider>, String, Vec<String>)>> {
+    let data_dir = resolve_data_dir(cli)?;
+    let manifest_path = data_dir.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH);
+    let manifest = if manifest_path.is_file() {
+        let manifest_text = fs::read_to_string(&manifest_path)
+            .with_context(|| format!("reading local LLM manifest {}", manifest_path.display()))?;
+        Some(
+            serde_json::from_str::<LocalLlmTrainingManifest>(&manifest_text).with_context(
+                || format!("parsing local LLM manifest {}", manifest_path.display()),
+            )?,
+        )
+    } else {
+        None
+    };
+    let model_key = std::env::var("FINDINMEDIA_LOCAL_LLM_MODEL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| manifest.as_ref().map(|manifest| manifest.model_key.clone()));
+    let Some(model_key) = model_key else {
+        return Ok(None);
+    };
+    let endpoint_kind = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT_KIND")
+        .ok()
+        .and_then(|value| parse_endpoint_kind(&value))
+        .or_else(|| manifest.as_ref().map(|manifest| manifest.endpoint_kind))
+        .unwrap_or(LocalLlmEndpointKind::OllamaGenerate);
+    let endpoint = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            manifest
+                .as_ref()
+                .and_then(|manifest| manifest.endpoint.clone())
+        })
+        .unwrap_or_else(|| {
+            if endpoint_kind == LocalLlmEndpointKind::OpenAiChat {
+                "http://127.0.0.1:8080/v1/chat/completions".to_string()
+            } else {
+                fim_semantic::DEFAULT_OLLAMA_GENERATE_ENDPOINT.to_string()
+            }
+        });
+    let request_model_key = manifest
+        .as_ref()
+        .filter(|_| endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
+        .and_then(|manifest| manifest.base_model.clone())
+        .unwrap_or_else(|| model_key.clone());
+    let adapter_path = manifest
+        .as_ref()
+        .filter(|_| endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
+        .and_then(|manifest| manifest.adapter_path.clone());
+    let model_label = manifest
+        .as_ref()
+        .map(|manifest| {
+            format!(
+                "{} · library-trained · dataset {}",
+                model_key,
+                short_sha256(&manifest.dataset_sha256)
+            )
+        })
+        .unwrap_or_else(|| model_key.clone());
+    let provider = fim_semantic::LocalHttpAnswerSynthesizerProvider::with_endpoint_kind(
+        request_model_key,
+        endpoint,
+        endpoint_kind,
+    )
+    .with_adapter_path(adapter_path);
+
+    Ok(Some((Box::new(provider), model_label, Vec::new())))
+}
+
+#[cfg(all(feature = "semantic", not(feature = "local-llm")))]
+fn local_llm_answer_provider(
+    _cli: &Cli,
+) -> Result<Option<(Box<dyn AnswerSynthesizerProvider>, String, Vec<String>)>> {
+    Ok(None)
+}
+
+#[cfg(all(feature = "semantic", feature = "local-llm"))]
+fn parse_endpoint_kind(value: &str) -> Option<LocalLlmEndpointKind> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "ollama" | "ollama-generate" | "ollama_generate" => {
+            Some(LocalLlmEndpointKind::OllamaGenerate)
+        }
+        "openai" | "openai-chat" | "openai_chat" => Some(LocalLlmEndpointKind::OpenAiChat),
+        _ => None,
+    }
+}
+
+#[cfg(all(feature = "semantic", feature = "local-llm"))]
+fn short_sha256(value: &str) -> String {
+    value.chars().take(12).collect()
 }
 
 fn transcript(cli: &Cli, args: &TranscriptArgs) -> Result<()> {
@@ -1425,6 +1741,10 @@ fn semantic_local_llm(cli: &Cli, args: &SemanticLocalLlmArgs) -> Result<()> {
             semantic_local_llm_export_training(cli, export)
         }
         SemanticLocalLlmCommand::Train(train) => semantic_local_llm_train(cli, train),
+        SemanticLocalLlmCommand::TrainMlxLora(train) => {
+            semantic_local_llm_train_mlx_lora(cli, train)
+        }
+        SemanticLocalLlmCommand::Status(status) => semantic_local_llm_status(cli, status),
     }
 }
 
@@ -1448,10 +1768,7 @@ fn semantic_local_llm_export_training(
                 max_cues_per_example: args.max_cues_per_example,
                 max_chars_per_example: args.max_chars_per_example,
             };
-            let examples = documents
-                .iter()
-                .flat_map(|document| chat_training_examples_from_transcript(document, &options))
-                .collect::<Vec<LibraryChatTrainingExample>>();
+            let examples = chat_training_examples_from_documents(&documents, &options);
             let rendered = render_chat_training_jsonl(&examples)?;
             println!("Training examples: {}", examples.len());
             rendered
@@ -1501,11 +1818,35 @@ fn semantic_local_llm_train(cli: &Cli, args: &SemanticLocalLlmTrainArgs) -> Resu
         .dataset
         .canonicalize()
         .unwrap_or_else(|_| args.dataset.clone());
+    let dataset_sha256 = sha256_file(&dataset_path)?;
+    let library_fingerprint = current_library_training_fingerprint(
+        &Database::open(&resolve_db_path(cli, &data_dir))?,
+        LibraryTrainingOptions::default(),
+    )
+    .ok()
+    .filter(|fingerprint| fingerprint.sha256 == dataset_sha256);
+    let trained_at_unix_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("system clock is before Unix epoch")?
+        .as_secs();
     let manifest = LocalLlmTrainingManifest {
         model_key: args.model_key.clone(),
         dataset_path: dataset_path.to_string_lossy().into_owned(),
+        dataset_sha256,
         trainer_command: args.command.clone(),
+        trainer_args: args.trainer_args.clone(),
+        trained_at_unix_seconds,
+        endpoint_kind: LocalLlmEndpointKind::OllamaGenerate,
         endpoint: args.endpoint.clone(),
+        base_model: None,
+        adapter_path: None,
+        training_examples: library_fingerprint
+            .as_ref()
+            .map(|fingerprint| fingerprint.example_count)
+            .unwrap_or(0),
+        library_fingerprint_sha256: library_fingerprint
+            .as_ref()
+            .map(|fingerprint| fingerprint.sha256.clone()),
     };
     fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?).with_context(|| {
         format!(
@@ -1516,8 +1857,245 @@ fn semantic_local_llm_train(cli: &Cli, args: &SemanticLocalLlmTrainArgs) -> Resu
     println!("Trainer completed successfully");
     println!("Dataset: {}", args.dataset.display());
     println!("Model key: {}", args.model_key);
+    if let Some(fingerprint) = library_fingerprint {
+        println!("Library fingerprint: {}", fingerprint.sha256);
+        println!("Training examples: {}", fingerprint.example_count);
+    }
     println!("Manifest: {}", manifest_path.display());
     Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_local_llm_train_mlx_lora(
+    cli: &Cli,
+    args: &SemanticLocalLlmTrainMlxLoraArgs,
+) -> Result<()> {
+    let data_dir = resolve_data_dir(cli)?;
+    fs::create_dir_all(&data_dir)
+        .with_context(|| format!("creating data directory {}", data_dir.display()))?;
+    let database = Database::open(&resolve_db_path(cli, &data_dir))?;
+    let documents = load_training_documents(&database, args.media)?;
+    if documents.is_empty() {
+        bail!("no transcripts available for MLX LoRA training");
+    }
+
+    let options = LibraryTrainingOptions {
+        max_cues_per_example: args.max_cues_per_example,
+        max_chars_per_example: args.max_chars_per_example,
+    };
+    let examples = chat_training_examples_from_documents(&documents, &options);
+    if examples.is_empty() {
+        bail!("no training examples were generated from the library transcripts");
+    }
+    let library_fingerprint =
+        fingerprint_library_chat_training_examples(&examples, documents.len())?;
+
+    let out_dir = args
+        .out_dir
+        .clone()
+        .unwrap_or_else(|| data_dir.join("local-llm/mlx-lora"));
+    let dataset_dir = out_dir.join("data");
+    let adapter_path = out_dir.join("adapters");
+    fs::create_dir_all(&dataset_dir)
+        .with_context(|| format!("creating MLX dataset directory {}", dataset_dir.display()))?;
+    fs::create_dir_all(&adapter_path)
+        .with_context(|| format!("creating MLX adapter directory {}", adapter_path.display()))?;
+
+    let (train_examples, valid_examples, test_examples) = split_mlx_lora_examples(&examples);
+    let mut dataset_files = Vec::new();
+    let train_path = dataset_dir.join("train.jsonl");
+    fs::write(&train_path, render_mlx_chat_training_jsonl(train_examples)?)
+        .with_context(|| format!("writing MLX train split {}", train_path.display()))?;
+    dataset_files.push(train_path.clone());
+
+    if !valid_examples.is_empty() {
+        let valid_path = dataset_dir.join("valid.jsonl");
+        fs::write(&valid_path, render_mlx_chat_training_jsonl(valid_examples)?)
+            .with_context(|| format!("writing MLX validation split {}", valid_path.display()))?;
+        dataset_files.push(valid_path);
+    }
+    if !test_examples.is_empty() {
+        let test_path = dataset_dir.join("test.jsonl");
+        fs::write(&test_path, render_mlx_chat_training_jsonl(test_examples)?)
+            .with_context(|| format!("writing MLX test split {}", test_path.display()))?;
+        dataset_files.push(test_path);
+    }
+
+    let mut trainer_args = vec![
+        "-m".to_string(),
+        "mlx_lm.lora".to_string(),
+        "--model".to_string(),
+        args.model.clone(),
+        "--train".to_string(),
+        "--data".to_string(),
+        dataset_dir.to_string_lossy().into_owned(),
+        "--adapter-path".to_string(),
+        adapter_path.to_string_lossy().into_owned(),
+        "--iters".to_string(),
+        args.iters.to_string(),
+        "--batch-size".to_string(),
+        args.batch_size.to_string(),
+        "--learning-rate".to_string(),
+        args.learning_rate.clone(),
+        "--num-layers".to_string(),
+        args.num_layers.to_string(),
+        "--mask-prompt".to_string(),
+    ];
+
+    let status = Command::new(&args.python)
+        .args(&trainer_args)
+        .env("FIM_LLM_TRAINING_DATASET", &dataset_dir)
+        .status()
+        .with_context(|| format!("running MLX LoRA trainer {}", args.python))?;
+    if !status.success() {
+        bail!("MLX LoRA trainer exited with status {status}");
+    }
+
+    let manifest_path = data_dir.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH);
+    if let Some(parent) = manifest_path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("creating manifest directory {}", parent.display()))?;
+    }
+    let dataset_path = dataset_dir
+        .canonicalize()
+        .unwrap_or_else(|_| dataset_dir.clone());
+    let adapter_path = adapter_path
+        .canonicalize()
+        .unwrap_or_else(|_| adapter_path.clone());
+    let dataset_sha256 = sha256_files(&dataset_files)?;
+    let trained_at_unix_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("system clock is before Unix epoch")?
+        .as_secs();
+    let manifest = LocalLlmTrainingManifest {
+        model_key: args.model_key.clone(),
+        dataset_path: dataset_path.to_string_lossy().into_owned(),
+        dataset_sha256,
+        trainer_command: args.python.clone(),
+        trainer_args: std::mem::take(&mut trainer_args),
+        trained_at_unix_seconds,
+        endpoint_kind: LocalLlmEndpointKind::OpenAiChat,
+        endpoint: Some(
+            args.endpoint
+                .clone()
+                .unwrap_or_else(|| "http://127.0.0.1:8080/v1/chat/completions".to_string()),
+        ),
+        base_model: Some(args.model.clone()),
+        adapter_path: Some(adapter_path.to_string_lossy().into_owned()),
+        training_examples: examples.len(),
+        library_fingerprint_sha256: Some(library_fingerprint.sha256.clone()),
+    };
+    fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?).with_context(|| {
+        format!(
+            "writing local LLM training manifest {}",
+            manifest_path.display()
+        )
+    })?;
+
+    println!("MLX LoRA trainer completed successfully");
+    println!("Training examples: {}", examples.len());
+    println!("Library fingerprint: {}", library_fingerprint.sha256);
+    println!("Training media: {}", documents.len());
+    println!("Dataset: {}", dataset_path.display());
+    println!("Adapter: {}", adapter_path.display());
+    println!("Model key: {}", args.model_key);
+    println!("Manifest: {}", manifest_path.display());
+    Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_local_llm_status(cli: &Cli, args: &SemanticLocalLlmStatusArgs) -> Result<()> {
+    let data_dir = resolve_data_dir(cli)?;
+    let manifest_path = data_dir.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH);
+    if !manifest_path.is_file() {
+        if args.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "trained": false,
+                    "manifest_path": manifest_path,
+                }))?
+            );
+        } else {
+            println!("No local LLM trained model manifest.");
+            println!("Manifest: {}", manifest_path.display());
+        }
+        return Ok(());
+    }
+
+    let manifest_text = fs::read_to_string(&manifest_path)
+        .with_context(|| format!("reading local LLM manifest {}", manifest_path.display()))?;
+    let manifest: LocalLlmTrainingManifest = serde_json::from_str(&manifest_text)
+        .with_context(|| format!("parsing local LLM manifest {}", manifest_path.display()))?;
+    let current_fingerprint = Database::open(&resolve_db_path(cli, &data_dir))
+        .ok()
+        .and_then(|database| {
+            current_library_training_fingerprint(&database, LibraryTrainingOptions::default()).ok()
+        });
+    let library_status = local_llm_manifest_library_status(&manifest, current_fingerprint.as_ref());
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "trained": true,
+                "manifest_path": manifest_path,
+                "library_status": library_status,
+                "current_library_fingerprint_sha256": current_fingerprint.as_ref().map(|fingerprint| fingerprint.sha256.clone()),
+                "manifest": manifest,
+            }))?
+        );
+    } else {
+        println!("Local LLM trained model: {}", manifest.model_key);
+        println!("Dataset: {}", manifest.dataset_path);
+        println!("Dataset SHA-256: {}", manifest.dataset_sha256);
+        println!("Trainer: {}", manifest.trainer_command);
+        println!("Endpoint kind: {:?}", manifest.endpoint_kind);
+        if let Some(base_model) = manifest.base_model {
+            println!("Base model: {base_model}");
+        }
+        if let Some(adapter_path) = manifest.adapter_path {
+            println!("Adapter: {adapter_path}");
+        }
+        if manifest.training_examples > 0 {
+            println!("Training examples: {}", manifest.training_examples);
+        }
+        if let Some(library_fingerprint) = &manifest.library_fingerprint_sha256 {
+            println!("Manifest library fingerprint: {library_fingerprint}");
+        }
+        if let Some(current_fingerprint) = &current_fingerprint {
+            println!(
+                "Current library fingerprint: {}",
+                current_fingerprint.sha256
+            );
+        }
+        println!("Library status: {library_status}");
+        println!("Trained at: {}", manifest.trained_at_unix_seconds);
+        if let Some(endpoint) = manifest.endpoint {
+            println!("Endpoint: {endpoint}");
+        }
+        println!("Manifest: {}", manifest_path.display());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn local_llm_manifest_library_status(
+    manifest: &LocalLlmTrainingManifest,
+    current_fingerprint: Option<&LibraryTrainingFingerprint>,
+) -> String {
+    match (
+        manifest.library_fingerprint_sha256.as_ref(),
+        current_fingerprint,
+    ) {
+        (Some(manifest_sha), Some(current)) if manifest_sha == &current.sha256 => {
+            "current".to_string()
+        }
+        (Some(_), Some(current)) => {
+            format!("stale; current library fingerprint {}", current.sha256)
+        }
+        (Some(_), None) => "unverified; current library unavailable".to_string(),
+        (None, _) => "unverified; manifest has no library fingerprint".to_string(),
+    }
 }
 
 #[cfg(feature = "semantic")]
@@ -1536,6 +2114,48 @@ fn load_training_documents(
         }
     }
     Ok(documents)
+}
+
+#[cfg(feature = "semantic")]
+fn current_library_training_fingerprint(
+    database: &Database,
+    options: LibraryTrainingOptions,
+) -> Result<LibraryTrainingFingerprint> {
+    let documents = load_training_documents(database, None)?;
+    let examples = chat_training_examples_from_documents(&documents, &options);
+    fingerprint_library_chat_training_examples(&examples, documents.len())
+}
+
+#[cfg(feature = "semantic")]
+fn split_mlx_lora_examples(
+    examples: &[LibraryChatTrainingExample],
+) -> (
+    &[LibraryChatTrainingExample],
+    &[LibraryChatTrainingExample],
+    &[LibraryChatTrainingExample],
+) {
+    if examples.len() <= 1 {
+        return (examples, &[], &[]);
+    }
+
+    let test_count = if examples.len() >= 3 {
+        (examples.len() / 20).max(1)
+    } else {
+        0
+    };
+    let valid_count = (examples.len() / 20).max(1);
+    let train_count = examples
+        .len()
+        .saturating_sub(valid_count + test_count)
+        .max(1);
+    let valid_start = train_count;
+    let test_start = (valid_start + valid_count).min(examples.len());
+
+    (
+        &examples[..train_count.min(examples.len())],
+        &examples[valid_start.min(examples.len())..test_start],
+        &examples[test_start..],
+    )
 }
 
 #[cfg(feature = "semantic")]
@@ -1610,6 +2230,29 @@ fn sha256_file(path: &Path) -> Result<String> {
             break;
         }
         hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[cfg(feature = "semantic")]
+fn sha256_files(paths: &[PathBuf]) -> Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 8192];
+    for path in paths {
+        hasher.update(path.to_string_lossy().as_bytes());
+        hasher.update([0]);
+        let mut file = fs::File::open(path)
+            .with_context(|| format!("opening training split {}", path.display()))?;
+        loop {
+            let read = file
+                .read(&mut buffer)
+                .with_context(|| format!("reading training split {}", path.display()))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        hasher.update([0xff]);
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
@@ -1716,5 +2359,39 @@ mod tests {
             infer_title_from_path(Path::new("rollback-networking_demo.vtt")),
             Some("rollback networking demo".to_string())
         );
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn splits_mlx_lora_examples_with_train_valid_and_test() {
+        let examples = (0..40).map(training_example).collect::<Vec<_>>();
+
+        let (train, valid, test) = split_mlx_lora_examples(&examples);
+
+        assert_eq!(train.len(), 36);
+        assert_eq!(valid.len(), 2);
+        assert_eq!(test.len(), 2);
+        assert_eq!(train[0].metadata.media_id, 0);
+        assert_eq!(valid[0].metadata.media_id, 36);
+        assert_eq!(test[0].metadata.media_id, 38);
+    }
+
+    #[cfg(feature = "semantic")]
+    fn training_example(id: i64) -> LibraryChatTrainingExample {
+        LibraryChatTrainingExample {
+            messages: vec![fim_semantic::ChatTrainingMessage {
+                role: "user".to_string(),
+                content: format!("clip {id}"),
+            }],
+            metadata: fim_semantic::LibraryChatTrainingMetadata {
+                media_id: id,
+                track_id: id,
+                title: format!("Title {id}"),
+                start_ms: id * 1_000,
+                end_ms: id * 1_000 + 1,
+                timestamp: "00:00".to_string(),
+                cue_count: 1,
+            },
+        }
     }
 }

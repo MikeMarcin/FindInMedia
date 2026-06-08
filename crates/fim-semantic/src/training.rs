@@ -1,6 +1,7 @@
 use anyhow::Result;
 use fim_core::{PersistedCue, TimeMs, TranscriptDocument};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub const LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH: &str = "local-llm/trained-model.json";
 
@@ -8,9 +9,35 @@ pub const LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH: &str = "local-llm/trained-m
 pub struct LocalLlmTrainingManifest {
     pub model_key: String,
     pub dataset_path: String,
+    pub dataset_sha256: String,
     pub trainer_command: String,
+    pub trainer_args: Vec<String>,
+    pub trained_at_unix_seconds: u64,
+    #[serde(default)]
+    pub endpoint_kind: LocalLlmEndpointKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter_path: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub training_examples: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library_fingerprint_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LocalLlmEndpointKind {
+    OllamaGenerate,
+    OpenAiChat,
+}
+
+impl Default for LocalLlmEndpointKind {
+    fn default() -> Self {
+        Self::OllamaGenerate
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +78,37 @@ pub struct LibraryChatTrainingExample {
     pub metadata: LibraryChatTrainingMetadata,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryTrainingFingerprint {
+    pub sha256: String,
+    pub media_count: usize,
+    pub example_count: usize,
+}
+
+pub fn chat_training_examples_from_documents(
+    documents: &[TranscriptDocument],
+    options: &LibraryTrainingOptions,
+) -> Vec<LibraryChatTrainingExample> {
+    documents
+        .iter()
+        .flat_map(|document| chat_training_examples_from_transcript(document, options))
+        .collect()
+}
+
+pub fn fingerprint_library_chat_training_examples(
+    examples: &[LibraryChatTrainingExample],
+    media_count: usize,
+) -> Result<LibraryTrainingFingerprint> {
+    let rendered = render_chat_training_jsonl(examples)?;
+    let mut hasher = Sha256::new();
+    hasher.update(rendered.as_bytes());
+    Ok(LibraryTrainingFingerprint {
+        sha256: format!("{:x}", hasher.finalize()),
+        media_count,
+        example_count: examples.len(),
+    })
+}
+
 pub fn chat_training_examples_from_transcript(
     document: &TranscriptDocument,
     options: &LibraryTrainingOptions,
@@ -88,6 +146,17 @@ pub fn render_chat_training_jsonl(examples: &[LibraryChatTrainingExample]) -> Re
     Ok(output)
 }
 
+pub fn render_mlx_chat_training_jsonl(examples: &[LibraryChatTrainingExample]) -> Result<String> {
+    let mut output = String::new();
+    for example in examples {
+        output.push_str(&serde_json::to_string(&serde_json::json!({
+            "messages": example.messages,
+        }))?);
+        output.push('\n');
+    }
+    Ok(output)
+}
+
 pub fn render_transcript_training_corpus(documents: &[TranscriptDocument]) -> String {
     let mut output = String::new();
     for document in documents {
@@ -112,6 +181,10 @@ pub fn render_transcript_training_corpus(documents: &[TranscriptDocument]) -> St
         output.push('\n');
     }
     output
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 fn training_example(
@@ -210,6 +283,31 @@ mod tests {
     }
 
     #[test]
+    fn renders_mlx_chat_examples_without_metadata() {
+        let example = LibraryChatTrainingExample {
+            messages: vec![ChatTrainingMessage {
+                role: "user".to_string(),
+                content: "hello".to_string(),
+            }],
+            metadata: LibraryChatTrainingMetadata {
+                media_id: 1,
+                track_id: 2,
+                title: "Title".to_string(),
+                start_ms: 0,
+                end_ms: 1_000,
+                timestamp: "00:00".to_string(),
+                cue_count: 1,
+            },
+        };
+
+        let jsonl = render_mlx_chat_training_jsonl(&[example]).unwrap();
+
+        assert!(jsonl.ends_with('\n'));
+        assert!(jsonl.contains("\"messages\""));
+        assert!(!jsonl.contains("\"metadata\""));
+    }
+
+    #[test]
     fn renders_chat_examples_as_jsonl() {
         let example = LibraryChatTrainingExample {
             messages: vec![ChatTrainingMessage {
@@ -232,6 +330,38 @@ mod tests {
         assert!(jsonl.ends_with('\n'));
         assert!(jsonl.contains("\"messages\""));
         assert!(jsonl.contains("\"metadata\""));
+    }
+
+    #[test]
+    fn fingerprints_chat_training_examples_deterministically() {
+        let example = LibraryChatTrainingExample {
+            messages: vec![ChatTrainingMessage {
+                role: "user".to_string(),
+                content: "hello".to_string(),
+            }],
+            metadata: LibraryChatTrainingMetadata {
+                media_id: 1,
+                track_id: 2,
+                title: "Title".to_string(),
+                start_ms: 0,
+                end_ms: 1_000,
+                timestamp: "00:00".to_string(),
+                cue_count: 1,
+            },
+        };
+        let mut changed = example.clone();
+        changed.messages[0].content = "changed".to_string();
+
+        let first =
+            fingerprint_library_chat_training_examples(std::slice::from_ref(&example), 1).unwrap();
+        let second =
+            fingerprint_library_chat_training_examples(std::slice::from_ref(&example), 1).unwrap();
+        let different = fingerprint_library_chat_training_examples(&[changed], 1).unwrap();
+
+        assert_eq!(first, second);
+        assert_ne!(first.sha256, different.sha256);
+        assert_eq!(first.media_count, 1);
+        assert_eq!(first.example_count, 1);
     }
 
     fn cue(id: i64, start_ms: i64, end_ms: i64, text: &str) -> PersistedCue {

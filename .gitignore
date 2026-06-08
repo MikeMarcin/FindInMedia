@@ -11,6 +11,7 @@ target
 node_modules/
 dist/
 verification/
+artifacts/findinmedia_project_source*.md
 
 # MSVC Windows builds of rustc generate these, which store debugging information
 *.pdb

@@ -9,7 +9,7 @@ repository.workspace = true
 default = []
 semantic = ["fim-db/semantic", "fim-query/semantic", "dep:fim-semantic", "fim-semantic/semantic"]
 semantic-qwen3 = ["semantic", "fim-db/semantic-qwen3", "fim-semantic/semantic-qwen3"]
-local-llm = ["fim-db/local-llm", "fim-semantic/local-llm"]
+local-llm = ["semantic", "fim-db/local-llm", "fim-semantic/local-llm"]
 experimental-gllm = ["fim-db/experimental-gllm", "fim-semantic/experimental-gllm"]
 
 [[bin]]
@@ -26,6 +26,7 @@ fim-export = { path = "../fim-export" }
 fim-ingest = { path = "../fim-ingest" }
 fim-query = { path = "../fim-query" }
 fim-semantic = { path = "../fim-semantic", optional = true }
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tracing.workspace = true
