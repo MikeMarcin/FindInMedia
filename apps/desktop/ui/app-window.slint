@@ -916,6 +916,27 @@ component ClipSnippet inherits Rectangle {
 component VideoHost inherits Rectangle {
     in property <bool> has-embed;
     in property <string> title;
+    callback geometry-changed(float, float, float, float);
+
+    public function report-geometry() {
+        root.geometry-changed(root.absolute-position.x / 1px, root.absolute-position.y / 1px, root.width / 1px, root.height / 1px);
+    }
+
+    init => {
+        root.report-geometry();
+    }
+
+    changed absolute-position => {
+        root.report-geometry();
+    }
+
+    changed width => {
+        root.report-geometry();
+    }
+
+    changed height => {
+        root.report-geometry();
+    }
 
     background: root.has-embed ? #050505 : Palette.control-background;
     border-width: 1px;
@@ -943,6 +964,30 @@ component VideoHost inherits Rectangle {
     }
 }
 
+component GeometryProbe inherits Rectangle {
+    callback geometry-changed(float, float, float, float);
+
+    public function report-geometry() {
+        root.geometry-changed(root.absolute-position.x / 1px, root.absolute-position.y / 1px, root.width / 1px, root.height / 1px);
+    }
+
+    init => {
+        root.report-geometry();
+    }
+
+    changed absolute-position => {
+        root.report-geometry();
+    }
+
+    changed width => {
+        root.report-geometry();
+    }
+
+    changed height => {
+        root.report-geometry();
+    }
+}
+
 component ConversationResult inherits Rectangle {
     in property <ResultRowData> data;
     in property <int> active-segment-id;
@@ -958,6 +1003,7 @@ component ConversationResult inherits Rectangle {
     callback open-time();
     callback open-chapter();
     callback copy-url();
+    callback video-host-geometry-changed(int, float, float, float, float);
 
     property <bool> expanded: root.data.segment-id == root.active-segment-id;
 
@@ -1042,6 +1088,9 @@ component ConversationResult inherits Rectangle {
                     max-width: root.video-width * 1px;
                     min-height: root.video-height * 1px;
                     max-height: root.video-height * 1px;
+                    geometry-changed(x, y, width, height) => {
+                        root.video-host-geometry-changed(root.data.segment-id, x, y, width, height);
+                    }
                 }
 
                 HorizontalLayout {
@@ -1350,23 +1399,19 @@ export component AppWindow inherits Window {
     private property <length> result-turn-height: 124px;
     private property <length> result-turn-expanded-height: 326px;
     private property <length> result-turn-spacing: 4px;
-    private property <length> search-results-base-y: 104px + (root.error-message != "" ? 34px : 0px);
-    private property <length> results-scroll-top: root.search-results-base-y + 56px;
-    private property <length> result-row-padding-top: 12px;
-    private property <length> result-row-section-spacing: 8px;
-    private property <length> result-title-row-height: 28px;
-    private property <length> result-snippet-expanded-height: 62px;
-    private property <length> result-meta-row-height: 24px;
-    private property <length> result-video-offset-y: root.result-row-padding-top + root.result-title-row-height + root.result-row-section-spacing + root.result-snippet-expanded-height + root.result-row-section-spacing + root.result-meta-row-height + root.result-row-section-spacing;
     private property <length> result-expanded-extra: root.selected-segment-id > 0 ? root.result-turn-expanded-height - root.result-turn-height : 0px;
     private property <length> results-feed-height: root.results.length * (root.result-turn-height + root.result-turn-spacing) + root.result-expanded-extra + 8px;
     out property <float> video-well-width: 220;
     out property <float> video-well-height: 124;
-    out property <float> video-host-x: 30;
-    out property <float> video-host-y: (root.results-scroll-top + root.expanded-result-index * (root.result-turn-height + root.result-turn-spacing) + root.result-video-offset-y + root.results-viewport-y) / 1px;
-    out property <float> video-host-width: root.video-well-width;
-    out property <float> video-host-height: root.video-well-height;
-    out property <bool> video-host-active: root.active-view == 0 && root.selected-segment-id > 0 && root.active-embed-url != "" && root.expanded-result-index >= 0 && root.video-host-y > ((root.search-results-base-y + 6px) / 1px) && root.video-host-y + root.video-host-height < ((root.height - 34px) / 1px);
+    in-out property <float> video-host-x: -1;
+    in-out property <float> video-host-y: -1;
+    in-out property <float> video-host-width: 0;
+    in-out property <float> video-host-height: 0;
+    out property <float> results-viewport-window-x: 0;
+    out property <float> results-viewport-window-y: 0;
+    out property <float> results-viewport-window-width: 0;
+    out property <float> results-viewport-window-height: 0;
+    out property <bool> video-host-active: root.active-view == 0 && root.selected-segment-id > 0 && root.active-embed-url != "" && root.expanded-result-index >= 0 && root.video-host-width > 1 && root.video-host-height > 1;
     in-out property <[MediaRowData]> media;
     in-out property <[CollectionRowData]> collections;
     in-out property <bool> library-busy: false;
@@ -1417,6 +1462,32 @@ export component AppWindow inherits Window {
     callback open-settings();
     callback quit-requested();
 
+    function update-video-host-geometry(segment-id: int, x: float, y: float, width: float, height: float) {
+        if segment-id == root.selected-segment-id {
+            root.video-host-x = x;
+            root.video-host-y = y;
+            root.video-host-width = width;
+            root.video-host-height = height;
+            root.video-host-changed();
+        }
+    }
+
+    function reset-video-host-geometry() {
+        root.video-host-x = -1;
+        root.video-host-y = -1;
+        root.video-host-width = 0;
+        root.video-host-height = 0;
+        root.video-host-changed();
+    }
+
+    function update-results-viewport-geometry(x: float, y: float, width: float, height: float) {
+        root.results-viewport-window-x = x;
+        root.results-viewport-window-y = y;
+        root.results-viewport-window-width = width;
+        root.results-viewport-window-height = height;
+        root.video-host-changed();
+    }
+
     changed theme-index => {
         Palette.color-scheme = root.theme-index == 1 ? ColorScheme.dark : root.theme-index == 2 ? ColorScheme.light : ColorScheme.unknown;
     }
@@ -1431,6 +1502,10 @@ export component AppWindow inherits Window {
 
     changed expanded-result-index => {
         root.video-host-changed();
+    }
+
+    changed selected-segment-id => {
+        root.reset-video-host-geometry();
     }
 
     changed video-host-y => {
@@ -1627,43 +1702,59 @@ export component AppWindow inherits Window {
                                 citation-summary: root.library-answer-citation-summary;
                             }
 
-                            results_scroll := ScrollView {
-                                viewport-width: self.visible-width;
-                                viewport-height: root.results-feed-height;
-                                viewport-y <=> root.results-viewport-y;
+                            results_viewport := Rectangle {
                                 vertical-stretch: 1;
-                                scrolled => {
-                                    root.video-host-changed();
+
+                                GeometryProbe {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    geometry-changed(x, y, width, height) => {
+                                        root.update-results-viewport-geometry(x, y, width, height);
+                                    }
                                 }
 
-                                VerticalLayout {
-                                    width: results_scroll.visible-width - 4px;
-                                    spacing: root.result-turn-spacing;
+                                results_scroll := ScrollView {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    viewport-width: self.visible-width;
+                                    viewport-height: root.results-feed-height;
+                                    viewport-y <=> root.results-viewport-y;
+                                    scrolled => {
+                                        root.video-host-changed();
+                                    }
 
-                                    for result in root.results : ConversationResult {
-                                        data: result;
-                                        active-segment-id: root.selected-segment-id;
-                                        video-width: root.video-well-width;
-                                        video-height: root.video-well-height;
-                                        transcript-rows: root.transcript-rows;
-                                        transcript-busy: root.transcript-busy;
-                                        clip-context-busy: root.clip-context-busy;
-                                        clip-context-answer: root.clip-context-answer;
-                                        clip-context-model: root.clip-context-model;
-                                        chosen(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url) => {
-                                            root.select-result(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url);
-                                        }
-                                        collapse => {
-                                            root.collapse-result();
-                                        }
-                                        open-time => {
-                                            root.open-selected();
-                                        }
-                                        open-chapter => {
-                                            root.open-selected-chapter();
-                                        }
-                                        copy-url => {
-                                            root.copy-selected-url();
+                                    VerticalLayout {
+                                        width: results_scroll.visible-width - 4px;
+                                        spacing: root.result-turn-spacing;
+
+                                        for result in root.results : ConversationResult {
+                                            data: result;
+                                            active-segment-id: root.selected-segment-id;
+                                            video-width: root.video-well-width;
+                                            video-height: root.video-well-height;
+                                            transcript-rows: root.transcript-rows;
+                                            transcript-busy: root.transcript-busy;
+                                            clip-context-busy: root.clip-context-busy;
+                                            clip-context-answer: root.clip-context-answer;
+                                            clip-context-model: root.clip-context-model;
+                                            chosen(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url) => {
+                                                root.select-result(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url);
+                                            }
+                                            collapse => {
+                                                root.collapse-result();
+                                            }
+                                            open-time => {
+                                                root.open-selected();
+                                            }
+                                            open-chapter => {
+                                                root.open-selected-chapter();
+                                            }
+                                            copy-url => {
+                                                root.copy-selected-url();
+                                            }
+                                            video-host-geometry-changed(segment-id, x, y, width, height) => {
+                                                root.update-video-host-geometry(segment-id, x, y, width, height);
+                                            }
                                         }
                                     }
                                 }

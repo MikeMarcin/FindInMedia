@@ -99,14 +99,23 @@ impl VideoEmbedController {
             self.clear();
             return Ok(());
         };
-        if !app.get_video_host_active() || url.trim().is_empty() {
+        let host_visible = video_host_visible_in_viewport(app);
+        if !app.get_video_host_active() || !host_visible || url.trim().is_empty() {
             #[cfg(debug_assertions)]
             if env_flag("FINDINMEDIA_DEBUG_LOG_VIDEO") {
                 eprintln!(
-                    "video sync clear active={} url_empty={} y={} scroll={}",
+                    "video sync clear active={} visible={} url_empty={} host=({}, {}, {}, {}) viewport=({}, {}, {}, {}) scroll={}",
                     app.get_video_host_active(),
+                    host_visible,
                     url.trim().is_empty(),
+                    app.get_video_host_x(),
                     app.get_video_host_y(),
+                    app.get_video_host_width(),
+                    app.get_video_host_height(),
+                    app.get_results_viewport_window_x(),
+                    app.get_results_viewport_window_y(),
+                    app.get_results_viewport_window_width(),
+                    app.get_results_viewport_window_height(),
                     app.get_results_viewport_y()
                 );
             }
@@ -117,12 +126,16 @@ impl VideoEmbedController {
         #[cfg(debug_assertions)]
         if env_flag("FINDINMEDIA_DEBUG_LOG_VIDEO") {
             eprintln!(
-                "video sync active url={} x={} y={} w={} h={} scroll={} selected={} expanded={}",
+                "video sync active url={} host=({}, {}, {}, {}) viewport=({}, {}, {}, {}) scroll={} selected={} expanded={}",
                 url,
                 app.get_video_host_x(),
                 app.get_video_host_y(),
                 app.get_video_host_width(),
                 app.get_video_host_height(),
+                app.get_results_viewport_window_x(),
+                app.get_results_viewport_window_y(),
+                app.get_results_viewport_window_width(),
+                app.get_results_viewport_window_height(),
                 app.get_results_viewport_y(),
                 app.get_selected_segment_id(),
                 app.get_expanded_result_index()
@@ -239,19 +252,49 @@ fn video_host_bounds(app: &AppWindow) -> Option<Rect> {
     })
 }
 
-#[cfg(test)]
-fn scrolled_video_host_y(
-    results_scroll_top: f32,
-    expanded_result_index: i32,
-    result_turn_height: f32,
-    result_turn_spacing: f32,
-    result_video_offset_y: f32,
-    results_viewport_y: f32,
-) -> f32 {
-    results_scroll_top
-        + expanded_result_index as f32 * (result_turn_height + result_turn_spacing)
-        + result_video_offset_y
-        + results_viewport_y
+fn video_host_visible_in_viewport(app: &AppWindow) -> bool {
+    rect_fully_contains(
+        app.get_video_host_x(),
+        app.get_video_host_y(),
+        app.get_video_host_width(),
+        app.get_video_host_height(),
+        app.get_results_viewport_window_x(),
+        app.get_results_viewport_window_y(),
+        app.get_results_viewport_window_width(),
+        app.get_results_viewport_window_height(),
+    )
+}
+
+fn rect_fully_contains(
+    inner_x: f32,
+    inner_y: f32,
+    inner_width: f32,
+    inner_height: f32,
+    outer_x: f32,
+    outer_y: f32,
+    outer_width: f32,
+    outer_height: f32,
+) -> bool {
+    [
+        inner_x,
+        inner_y,
+        inner_width,
+        inner_height,
+        outer_x,
+        outer_y,
+        outer_width,
+        outer_height,
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+        && inner_width > 1.0
+        && inner_height > 1.0
+        && outer_width > 1.0
+        && outer_height > 1.0
+        && inner_x >= outer_x
+        && inner_y >= outer_y
+        && inner_x + inner_width <= outer_x + outer_width
+        && inner_y + inner_height <= outer_y + outer_height
 }
 
 fn sync_video_embed(app: &AppWindow, controller: &Rc<RefCell<VideoEmbedController>>) {
@@ -2435,13 +2478,29 @@ mod tests {
     }
 
     #[test]
-    fn scrolled_video_host_y_moves_opposite_viewport_scroll() {
-        let before = scrolled_video_host_y(160.0, 1, 124.0, 4.0, 150.0, 0.0);
-        let after = scrolled_video_host_y(160.0, 1, 124.0, 4.0, 150.0, -57.0);
-
-        assert_eq!(before, 438.0);
-        assert_eq!(after, 381.0);
-        assert_eq!(before - after, 57.0);
+    fn video_host_visibility_requires_full_viewport_containment() {
+        assert!(rect_fully_contains(
+            30.0, 410.0, 220.0, 124.0, 14.0, 278.0, 1848.0, 910.0
+        ));
+        assert!(!rect_fully_contains(
+            30.0, 250.0, 220.0, 124.0, 14.0, 278.0, 1848.0, 910.0
+        ));
+        assert!(!rect_fully_contains(
+            30.0, 1100.0, 220.0, 124.0, 14.0, 278.0, 1848.0, 910.0
+        ));
+        assert!(!rect_fully_contains(
+            30.0, 410.0, 0.0, 124.0, 14.0, 278.0, 1848.0, 910.0
+        ));
+        assert!(!rect_fully_contains(
+            30.0,
+            f32::NAN,
+            220.0,
+            124.0,
+            14.0,
+            278.0,
+            1848.0,
+            910.0
+        ));
     }
 
     #[test]
