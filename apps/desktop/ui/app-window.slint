@@ -6,6 +6,7 @@ import {
     LineEdit,
     ListView,
     ScrollView,
+    Spinner,
     SpinBox,
     TextEdit
 } from "std-widgets.slint";
@@ -281,6 +282,9 @@ component SettingsRow inherits Rectangle {
     in property <string> detail;
     in property <string> badge: "";
     in property <int> badge-tone: 0;
+    in property <string> action-label: "";
+    in property <bool> action-enabled: true;
+    callback action-requested();
 
     min-height: 56px;
     background: #00000000;
@@ -308,7 +312,15 @@ component SettingsRow inherits Rectangle {
             }
         }
 
-        if root.badge != "" : StatusBadge {
+        if root.action-label != "" : Button {
+            text: root.action-label;
+            enabled: root.action-enabled;
+            clicked => {
+                root.action-requested();
+            }
+        }
+
+        if root.action-label == "" && root.badge != "" : StatusBadge {
             value: root.badge;
             tone: root.badge-tone;
         }
@@ -415,6 +427,7 @@ export component SettingsWindow inherits Window {
     callback copy-settings-value(string);
     callback reveal-settings-path(string);
     callback refresh-app-status();
+    callback setup-dependency-tool(string);
     callback refresh-local-llm-status();
     callback setup-local-ai();
     callback export-local-llm-training();
@@ -564,6 +577,11 @@ export component SettingsWindow inherits Window {
                                 detail: root.ytdlp-status;
                                 badge: root.ytdlp-available ? "Ready" : "Missing";
                                 badge-tone: root.ytdlp-available ? 1 : 3;
+                                action-label: root.ytdlp-available ? "" : root.app-status-busy ? "Working" : "Install";
+                                action-enabled: !root.app-status-busy;
+                                action-requested => {
+                                    root.setup-dependency-tool("yt-dlp");
+                                }
                             }
                             Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
                             SettingsRow {
@@ -571,6 +589,11 @@ export component SettingsWindow inherits Window {
                                 detail: root.ffmpeg-status;
                                 badge: root.ffmpeg-available ? "Ready" : "Missing";
                                 badge-tone: root.ffmpeg-available ? 1 : 3;
+                                action-label: root.ffmpeg-available ? "" : root.app-status-busy ? "Working" : "Install";
+                                action-enabled: !root.app-status-busy;
+                                action-requested => {
+                                    root.setup-dependency-tool("ffmpeg");
+                                }
                             }
                             Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
                             SettingsRow {
@@ -585,6 +608,11 @@ export component SettingsWindow inherits Window {
                                 detail: root.local-llm-status;
                                 badge: root.local-llm-status-badge;
                                 badge-tone: root.local-llm-status-tone;
+                                action-label: root.local-llm-ready ? "" : root.local-llm-busy ? "Working" : root.local-llm-running && !root.local-llm-model-installed ? "Install" : "Setup";
+                                action-enabled: !root.local-llm-busy;
+                                action-requested => {
+                                    root.setup-local-ai();
+                                }
                             }
                         }
                     }
@@ -1832,6 +1860,7 @@ export component AppWindow inherits Window {
     in-out property <int> import-limit: 5;
     in-out property <string> whisper-model;
     in-out property <bool> import-busy: false;
+    in-out property <bool> import-canceling: false;
     in-out property <int> export-format-index: 0;
     in-out property <bool> cleanup-enabled: false;
     in-out property <string> cleanup-command;
@@ -1848,6 +1877,7 @@ export component AppWindow inherits Window {
     callback scope-changed(int);
     callback choose-import-file();
     callback run-import();
+    callback cancel-import();
     callback refresh-library();
     callback select-result(int, int, int, int, int, string, string, string, string, string, string, string, string, string);
     callback collapse-result();
@@ -2456,7 +2486,7 @@ export component AppWindow inherits Window {
 
         Rectangle {
             width: parent.width > 820px ? 760px : parent.width - 48px;
-            height: root.error-message != "" ? 534px : 424px;
+            height: root.error-message != "" ? (root.import-busy ? 584px : 512px) : (root.import-busy ? 474px : 402px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 9px;
@@ -2484,16 +2514,18 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                Rectangle {
-                    height: 104px;
-                    border-width: 1px;
-                    border-color: Palette.border.with-alpha(70%);
-                    border-radius: 8px;
-                    background: Palette.control-background;
+                VerticalLayout {
+                    spacing: 6px;
 
-                    VerticalLayout {
-                        padding: 10px;
-                        spacing: 8px;
+                    Text {
+                        text: "Source";
+                        color: Palette.foreground.with-alpha(70%);
+                        font-size: 10pt;
+                        font-weight: 700;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
 
                         EditLineEdit {
                             edit-action: root.edit-command-action;
@@ -2502,29 +2534,24 @@ export component AppWindow inherits Window {
                                 root.text-input-focused = focused;
                             }
                             text <=> root.import-input;
-                            placeholder-text: "URL or local file path";
+                            placeholder-text: "Paste URL or file path";
                             font-size: 11pt;
                             horizontal-stretch: 1;
+                            enabled: !root.import-busy;
                         }
 
-                        HorizontalLayout {
-                            Text {
-                                text: "";
-                                horizontal-stretch: 1;
-                            }
-                            Button {
-                                text: "Choose File";
-                                enabled: !root.import-busy;
-                                clicked => {
-                                    root.choose-import-file();
-                                }
+                        Button {
+                            text: "Choose File";
+                            enabled: !root.import-busy;
+                            clicked => {
+                                root.choose-import-file();
                             }
                         }
                     }
                 }
 
                 Rectangle {
-                    height: 140px;
+                    height: 160px;
                     border-width: 1px;
                     border-color: Palette.border.with-alpha(54%);
                     border-radius: 8px;
@@ -2545,8 +2572,9 @@ export component AppWindow inherits Window {
                                     root.text-input-focused = focused;
                                 }
                                 text <=> root.import-title;
-                                placeholder-text: "Optional title";
+                                placeholder-text: "Title (optional)";
                                 horizontal-stretch: 1;
+                                enabled: !root.import-busy;
                             }
                             EditLineEdit {
                                 edit-action: root.edit-command-action;
@@ -2557,6 +2585,7 @@ export component AppWindow inherits Window {
                                 text <=> root.import-language;
                                 width: 80px;
                                 placeholder-text: "en";
+                                enabled: !root.import-busy;
                             }
                         }
 
@@ -2565,21 +2594,24 @@ export component AppWindow inherits Window {
                             CheckBox {
                                 text: "Refresh existing";
                                 checked <=> root.import-refresh;
+                                enabled: !root.import-busy;
                             }
                             CheckBox {
                                 text: "Transcribe local media";
                                 checked <=> root.import-transcribe;
+                                enabled: !root.import-busy;
                             }
                             CheckBox {
                                 text: "Limit playlist";
                                 checked <=> root.import-limit-enabled;
+                                enabled: !root.import-busy;
                             }
                             SpinBox {
                                 value <=> root.import-limit;
                                 minimum: 1;
                                 maximum: 500;
                                 width: 94px;
-                                enabled: root.import-limit-enabled;
+                                enabled: root.import-limit-enabled && !root.import-busy;
                             }
                         }
 
@@ -2591,7 +2623,48 @@ export component AppWindow inherits Window {
                             }
                             text <=> root.whisper-model;
                             placeholder-text: "Whisper model path";
-                            enabled: root.import-transcribe;
+                            enabled: root.import-transcribe && !root.import-busy;
+                        }
+                    }
+                }
+
+                if root.import-busy : Rectangle {
+                    height: 60px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Palette.accent-background.with-alpha(64%);
+                    background: Palette.selection-background.with-alpha(22%);
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        alignment: start;
+
+                        Spinner {
+                            width: 26px;
+                            height: 26px;
+                            indeterminate: true;
+                        }
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+
+                            Text {
+                                text: root.import-canceling ? "Canceling import" : "Importing media";
+                                color: Palette.foreground;
+                                font-size: 11pt;
+                                font-weight: 750;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: root.import-canceling ? "Stopping the active import process." : "Fetching metadata and captions. This can take a while for playlists.";
+                                color: Palette.foreground.with-alpha(64%);
+                                font-size: 9pt;
+                                overflow: elide;
+                            }
                         }
                     }
                 }
@@ -2634,14 +2707,18 @@ export component AppWindow inherits Window {
                     alignment: end;
                     spacing: 10px;
                     Button {
-                        text: "Cancel";
-                        enabled: !root.import-busy;
+                        text: root.import-busy ? (root.import-canceling ? "Canceling" : "Cancel Import") : "Cancel";
+                        enabled: !root.import-canceling;
                         clicked => {
-                            root.show-import-dialog = false;
+                            if root.import-busy {
+                                root.cancel-import();
+                            } else {
+                                root.show-import-dialog = false;
+                            }
                         }
                     }
                     Button {
-                        text: root.import-busy ? "Importing" : "Import";
+                        text: root.import-busy ? (root.import-canceling ? "Canceling" : "Importing") : "Import";
                         enabled: !root.import-busy && root.import-input != "";
                         clicked => {
                             root.run-import();

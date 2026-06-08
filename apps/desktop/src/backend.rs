@@ -8,18 +8,25 @@ use fim_export::{
     render_transcript, render_transcript_with_cleanup, CommandTranscriptCleanupProvider,
     TranscriptFormat,
 };
+use fim_ingest::external_tool::{sanitize_args, tool_search_summary};
 use fim_ingest::{
-    import_local_caption, import_local_media, import_youtube_playlist, import_youtube_video,
-    is_supported_media_path, is_supported_youtube_playlist_url, is_supported_youtube_url,
-    resolve_tool_program, ImportCaptionOptions, ImportLocalMediaOptions, YoutubeImportOptions,
+    import_local_caption, import_local_media_with_runner, import_youtube_playlist_with_runner,
+    import_youtube_video_with_runner, is_supported_media_path, is_supported_youtube_playlist_url,
+    is_supported_youtube_url, resolve_tool_program, ExternalToolError, ExternalToolRunner,
+    ImportCaptionOptions, ImportLocalMediaOptions, ToolOutput, ToolRunner, YoutubeImportOptions,
     YoutubeImportSummary, YoutubePlaylistImportOptions, YoutubePlaylistImportSummary,
 };
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Error, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, OnceLock,
+};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone)]
 pub struct AppStatus {
@@ -93,6 +100,138 @@ pub struct ImportRequest {
     pub whisper_model: Option<String>,
     pub whisper_command: Option<String>,
     pub ffmpeg_command: Option<String>,
+}
+
+struct CancellableToolRunner {
+    cancel_requested: Arc<AtomicBool>,
+}
+
+impl CancellableToolRunner {
+    fn canceled(&self, program: &str) -> Result<ToolOutput, ExternalToolError> {
+        Err(ExternalToolError::Canceled {
+            program: program.to_string(),
+        })
+    }
+}
+
+impl ToolRunner for CancellableToolRunner {
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        working_dir: Option<&Path>,
+    ) -> Result<ToolOutput, ExternalToolError> {
+        if self.cancel_requested.load(Ordering::SeqCst) {
+            return self.canceled(program);
+        }
+
+        let executable =
+            resolve_tool_program(program).ok_or_else(|| ExternalToolError::NotFound {
+                program: program.to_string(),
+                override_env: fim_ingest::external_tool::override_env_name(program),
+                searched: tool_search_summary(program),
+            })?;
+        let mut command = Command::new(&executable);
+        command.args(args);
+        command.stdout(Stdio::piped());
+        command.stderr(Stdio::piped());
+        if let Some(working_dir) = working_dir {
+            command.current_dir(working_dir);
+        }
+
+        let mut child = command.spawn().map_err(|source| ExternalToolError::Start {
+            program: program.to_string(),
+            source,
+        })?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| ExternalToolError::Start {
+                program: program.to_string(),
+                source: Error::other("missing stdout pipe"),
+            })?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| ExternalToolError::Start {
+                program: program.to_string(),
+                source: Error::other("missing stderr pipe"),
+            })?;
+
+        let stdout_handle = thread::spawn(move || read_child_pipe(stdout));
+        let stderr_handle = thread::spawn(move || read_child_pipe(stderr));
+
+        let status = loop {
+            if self.cancel_requested.load(Ordering::SeqCst) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = join_child_reader(stdout_handle, program, "stdout");
+                let _ = join_child_reader(stderr_handle, program, "stderr");
+                return self.canceled(program);
+            }
+
+            match child
+                .try_wait()
+                .map_err(|source| ExternalToolError::Start {
+                    program: program.to_string(),
+                    source,
+                })? {
+                Some(status) => break status,
+                None => thread::sleep(Duration::from_millis(100)),
+            }
+        };
+
+        let stdout = join_child_reader(stdout_handle, program, "stdout")?;
+        let stderr = join_child_reader(stderr_handle, program, "stderr")?;
+        let status_code = status.code().unwrap_or(-1);
+
+        if !status.success() {
+            return Err(ExternalToolError::Failed {
+                program: program.to_string(),
+                status: status_code,
+                args: sanitize_args(args),
+                stderr_excerpt: stderr_excerpt(&stderr),
+            });
+        }
+
+        Ok(ToolOutput {
+            status: status_code,
+            stdout,
+            stderr,
+        })
+    }
+}
+
+fn read_child_pipe<R: Read>(mut reader: R) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn join_child_reader(
+    handle: thread::JoinHandle<std::io::Result<String>>,
+    program: &str,
+    stream_name: &str,
+) -> Result<String, ExternalToolError> {
+    handle
+        .join()
+        .map_err(|_| ExternalToolError::Start {
+            program: program.to_string(),
+            source: Error::other(format!("{stream_name} reader panicked")),
+        })?
+        .map_err(|source| ExternalToolError::Start {
+            program: program.to_string(),
+            source,
+        })
+}
+
+fn stderr_excerpt(stderr: &str) -> String {
+    let excerpt = stderr.lines().take(12).collect::<Vec<_>>().join("\n");
+    if excerpt.len() > 1_000 {
+        format!("{}...", &excerpt[..1_000])
+    } else {
+        excerpt
+    }
 }
 
 #[allow(dead_code)]
@@ -314,6 +453,19 @@ pub fn app_status() -> Result<AppStatus> {
         ffmpeg_available,
         ffmpeg_version,
     })
+}
+
+pub fn setup_dependency_tool(tool: &str) -> Result<AppStatus> {
+    let tool = match tool {
+        "ffmpeg" => "ffmpeg",
+        "yt-dlp" => "yt-dlp",
+        other => bail!("unsupported dependency tool {other}"),
+    };
+    let (available, _) = dependency_tool_status(tool);
+    if !available {
+        install_dependency_tool(tool)?;
+    }
+    app_status()
 }
 
 pub fn list_library() -> Result<LibraryResponse> {
@@ -762,7 +914,31 @@ fn load_library_training_documents(
     Ok(documents)
 }
 
+#[allow(dead_code)]
 pub fn import_source(request: ImportRequest) -> Result<ImportResponse> {
+    import_source_with_runner(request, &ExternalToolRunner)
+}
+
+pub fn import_source_with_cancel(
+    request: ImportRequest,
+    cancel_requested: Arc<AtomicBool>,
+) -> Result<ImportResponse> {
+    let runner = CancellableToolRunner { cancel_requested };
+    import_source_with_runner(request, &runner)
+}
+
+pub fn is_import_canceled(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<ExternalToolError>()
+            .is_some_and(|error| matches!(error, ExternalToolError::Canceled { .. }))
+    })
+}
+
+fn import_source_with_runner<R: ToolRunner>(
+    request: ImportRequest,
+    runner: &R,
+) -> Result<ImportResponse> {
     let data_dir = resolve_data_dir()?;
     fs::create_dir_all(&data_dir)
         .with_context(|| format!("creating data directory {}", data_dir.display()))?;
@@ -771,9 +947,10 @@ pub fn import_source(request: ImportRequest) -> Result<ImportResponse> {
     let refresh = request.refresh.unwrap_or(false);
 
     if is_supported_youtube_playlist_url(&request.input) {
-        return playlist_response(import_youtube_playlist(
+        return playlist_response(import_youtube_playlist_with_runner(
             &mut database,
             &data_dir,
+            runner,
             YoutubePlaylistImportOptions {
                 url: request.input,
                 language,
@@ -784,9 +961,10 @@ pub fn import_source(request: ImportRequest) -> Result<ImportResponse> {
     }
 
     if is_supported_youtube_url(&request.input) {
-        return media_response(import_youtube_video(
+        return media_response(import_youtube_video_with_runner(
             &mut database,
             &data_dir,
+            runner,
             YoutubeImportOptions {
                 url: request.input,
                 language,
@@ -802,9 +980,10 @@ pub fn import_source(request: ImportRequest) -> Result<ImportResponse> {
             .filter(|value| !value.trim().is_empty())
             .map(PathBuf::from)
             .context("local media transcription needs a whisper model path")?;
-        let summary = import_local_media(
+        let summary = import_local_media_with_runner(
             &mut database,
             &data_dir,
+            runner,
             ImportLocalMediaOptions {
                 path,
                 title: request.title,
@@ -1634,6 +1813,35 @@ fn tool_status(program: &str, args: &[&str]) -> (bool, Option<String>) {
     }
 }
 
+fn dependency_tool_status(program: &str) -> (bool, Option<String>) {
+    match program {
+        "ffmpeg" => tool_status("ffmpeg", &["-version"]),
+        "yt-dlp" => tool_status("yt-dlp", &["--version"]),
+        _ => (false, None),
+    }
+}
+
+fn install_dependency_tool(program: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let brew = resolve_tool_program("brew")
+            .context("Homebrew is required to install missing dependencies from Settings")?;
+        let status = Command::new(brew)
+            .args(["install", program])
+            .status()
+            .with_context(|| format!("installing {program} with Homebrew"))?;
+        if !status.success() {
+            bail!("Homebrew failed to install {program} with status {status}");
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        bail!("install {program} with your operating system package manager, then refresh status")
+    }
+}
+
 fn parse_query_mode(mode: &str) -> Result<fim_query::QueryMode> {
     match mode {
         "auto" => Ok(fim_query::QueryMode::Auto),
@@ -1832,6 +2040,17 @@ mod tests {
         std::env::remove_var("FINDINMEDIA_LOCAL_LLM_ENDPOINT_KIND");
         std::env::remove_var("FINDINMEDIA_ENABLE_ADVANCED_LOCAL_LLM_ENDPOINTS");
         std::env::remove_var("FINDINMEDIA_TRUST_LOCAL_LLM_MANIFEST_ENDPOINT");
+    }
+
+    #[test]
+    fn cancellable_tool_runner_reports_cancel_before_launch() {
+        let runner = CancellableToolRunner {
+            cancel_requested: Arc::new(AtomicBool::new(true)),
+        };
+
+        let error = runner.run("yt-dlp", &[], None).unwrap_err();
+
+        assert!(matches!(error, ExternalToolError::Canceled { .. }));
     }
 
     fn insert_backend_fixture(data_dir: &Path, title: &str, text: &str) -> (i64, i64) {

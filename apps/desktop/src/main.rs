@@ -14,7 +14,7 @@ use std::rc::Rc;
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::thread;
@@ -58,9 +58,11 @@ const FINDINMEDIA_REPOSITORY_URL: &str = "https://github.com/jaeger/FindInMedia"
 #[derive(Default)]
 struct AppState {
     search_generation: AtomicU64,
+    import_generation: AtomicU64,
     transcript_generation: AtomicU64,
     clip_context_generation: AtomicU64,
     library_answer_generation: AtomicU64,
+    import_cancel_requested: Mutex<Option<Arc<AtomicBool>>>,
     scope_collection_ids: Mutex<Vec<Option<i64>>>,
     library_answer_citations: Mutex<Vec<backend::LibraryAnswerCitation>>,
 }
@@ -806,6 +808,12 @@ fn wire_callbacks(
 
     let app_weak = app.as_weak();
     let settings_weak = settings.as_weak();
+    settings.on_setup_dependency_tool(move |tool| {
+        setup_dependency_tool(app_weak.clone(), settings_weak.clone(), tool.to_string());
+    });
+
+    let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
     settings.on_refresh_local_llm_status(move || {
         refresh_local_llm_status(app_weak.clone(), settings_weak.clone());
     });
@@ -912,6 +920,12 @@ fn wire_callbacks(
             };
             run_import(weak.clone(), state_for_import.clone(), request);
         }
+    });
+
+    let weak = app.as_weak();
+    let state_for_cancel_import = state.clone();
+    app.on_cancel_import(move || {
+        request_cancel_import(weak.clone(), state_for_cancel_import.clone());
     });
 
     let weak = app.as_weak();
@@ -1258,6 +1272,51 @@ fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>
                         .unwrap_or_else(|| "failed to refresh app status".to_string());
                     app.set_error_message(message.clone().into());
                     app.set_status_message(SharedString::new());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_settings_message(message.into());
+                        settings.set_settings_message_is_error(true);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn setup_dependency_tool(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, tool: String) {
+    if let Some(app) = weak.upgrade() {
+        app.set_status_message(format!("Installing {tool}").into());
+    }
+    if let Some(settings) = settings_weak.upgrade() {
+        settings.set_app_status_busy(true);
+        settings.set_settings_message(format!("Installing {tool}").into());
+        settings.set_settings_message_is_error(false);
+    }
+
+    thread::spawn(move || {
+        let result = backend::setup_dependency_tool(&tool).and_then(|status| {
+            let semantic = backend::semantic_status()?;
+            let local_llm = backend::local_llm_status()?;
+            Ok((status, semantic, local_llm))
+        });
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            if let Some(settings) = settings_weak.upgrade() {
+                settings.set_app_status_busy(false);
+            }
+            match result {
+                Ok((status, semantic, local_llm)) => {
+                    apply_status_to_app(&app, &status, &semantic, &local_llm);
+                    app.set_status_message(SharedString::new());
+                    app.set_error_message(SharedString::new());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        sync_settings_from_app(&app, &settings);
+                        settings.set_settings_message(format!("{tool} is ready").into());
+                        settings.set_settings_message_is_error(false);
+                    }
+                }
+                Err(error) => {
+                    let message = format!("{tool} setup failed: {error:#}");
+                    app.set_status_message(message.clone().into());
+                    app.set_error_message(message.clone().into());
                     if let Some(settings) = settings_weak.upgrade() {
                         settings.set_settings_message(message.into());
                         settings.set_settings_message_is_error(true);
@@ -1677,50 +1736,125 @@ fn run_import(weak: Weak<AppWindow>, state: Arc<AppState>, request: backend::Imp
         return;
     }
 
+    let generation = state.import_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let cancel_requested = Arc::new(AtomicBool::new(false));
+    {
+        let mut slot = state
+            .import_cancel_requested
+            .lock()
+            .expect("import cancel lock");
+        *slot = Some(cancel_requested.clone());
+    }
+
     if let Some(app) = weak.upgrade() {
         app.set_import_busy(true);
+        app.set_import_canceling(false);
         app.set_status_message("Importing media".into());
         app.set_error_message(SharedString::new());
     }
 
-    thread::spawn(move || match backend::import_source(request) {
-        Ok(response) => match backend::list_library() {
-            Ok(library) => {
-                let message = format_import_message(&response);
-                let update = library_update(&library.media, &library.collections);
-                {
-                    let mut scopes = state.scope_collection_ids.lock().expect("scope lock");
-                    *scopes = update.scope_ids.clone();
-                }
+    thread::spawn(move || {
+        let response = backend::import_source_with_cancel(request, cancel_requested.clone());
+        if state.import_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+
+        {
+            let mut slot = state
+                .import_cancel_requested
+                .lock()
+                .expect("import cancel lock");
+            if slot
+                .as_ref()
+                .is_some_and(|token| Arc::ptr_eq(token, &cancel_requested))
+            {
+                *slot = None;
+            }
+        }
+
+        match response {
+            Ok(response) if cancel_requested.load(Ordering::SeqCst) => {
                 let _ = weak.upgrade_in_event_loop(move |app| {
-                    apply_library_update(&app, update);
                     app.set_import_busy(false);
+                    app.set_import_canceling(false);
                     app.set_show_import_dialog(false);
-                    app.set_status_message(message.into());
+                    app.set_status_message("Import canceled".into());
                     app.set_error_message(SharedString::new());
-                    app.set_import_input(SharedString::new());
-                    app.set_import_title(SharedString::new());
-                    app.set_whisper_model(SharedString::new());
+                });
+            }
+            Ok(response) => match backend::list_library() {
+                Ok(library) => {
+                    let message = format_import_message(&response);
+                    let update = library_update(&library.media, &library.collections);
+                    {
+                        let mut scopes = state.scope_collection_ids.lock().expect("scope lock");
+                        *scopes = update.scope_ids.clone();
+                    }
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        apply_library_update(&app, update);
+                        app.set_import_busy(false);
+                        app.set_import_canceling(false);
+                        app.set_show_import_dialog(false);
+                        app.set_status_message(message.into());
+                        app.set_error_message(SharedString::new());
+                        app.set_import_input(SharedString::new());
+                        app.set_import_title(SharedString::new());
+                        app.set_whisper_model(SharedString::new());
+                    });
+                }
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    let _ = weak.upgrade_in_event_loop(move |app| {
+                        app.set_import_busy(false);
+                        app.set_import_canceling(false);
+                        app.set_error_message(message.into());
+                        app.set_status_message(SharedString::new());
+                    });
+                }
+            },
+            Err(error) if backend::is_import_canceled(&error) => {
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_import_busy(false);
+                    app.set_import_canceling(false);
+                    app.set_show_import_dialog(false);
+                    app.set_status_message("Import canceled".into());
+                    app.set_error_message(SharedString::new());
                 });
             }
             Err(error) => {
                 let message = format!("{error:#}");
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_import_busy(false);
+                    app.set_import_canceling(false);
                     app.set_error_message(message.into());
                     app.set_status_message(SharedString::new());
                 });
             }
-        },
-        Err(error) => {
-            let message = format!("{error:#}");
-            let _ = weak.upgrade_in_event_loop(move |app| {
-                app.set_import_busy(false);
-                app.set_error_message(message.into());
-                app.set_status_message(SharedString::new());
-            });
         }
     });
+}
+
+fn request_cancel_import(weak: Weak<AppWindow>, state: Arc<AppState>) {
+    let requested = {
+        let slot = state
+            .import_cancel_requested
+            .lock()
+            .expect("import cancel lock");
+        if let Some(cancel_requested) = slot.as_ref() {
+            cancel_requested.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    };
+
+    if requested {
+        if let Some(app) = weak.upgrade() {
+            app.set_import_canceling(true);
+            app.set_status_message("Canceling import".into());
+            app.set_error_message(SharedString::new());
+        }
+    }
 }
 
 fn schedule_search(

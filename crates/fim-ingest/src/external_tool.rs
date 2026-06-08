@@ -33,6 +33,8 @@ pub enum ExternalToolError {
         args: String,
         stderr_excerpt: String,
     },
+    #[error("{program} was canceled")]
+    Canceled { program: String },
 }
 
 pub trait ToolRunner {

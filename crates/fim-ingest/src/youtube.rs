@@ -1,4 +1,4 @@
-use crate::external_tool::{ExternalToolRunner, ToolRunner};
+use crate::external_tool::{ExternalToolError, ExternalToolRunner, ToolRunner};
 use anyhow::{bail, Context, Result};
 use fim_caption::{build_segments, parse_caption_by_extension, SegmentOptions};
 use fim_core::{CollectionId, MediaId, TimeMs, TrackId};
@@ -249,6 +249,7 @@ pub fn import_youtube_playlist_with_runner<R: ToolRunner>(
                     error: None,
                 });
             }
+            Err(error) if is_canceled_import(&error) => return Err(error),
             Err(error) => statuses.push(PlaylistVideoImportStatus {
                 position,
                 url: entry.url.clone(),
@@ -278,6 +279,14 @@ pub fn import_youtube_playlist_with_runner<R: ToolRunner>(
         failed_count,
         videos: statuses,
         metadata_artifact_path: metadata_artifact_path.to_string_lossy().into_owned(),
+    })
+}
+
+fn is_canceled_import(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<ExternalToolError>()
+            .is_some_and(|error| matches!(error, ExternalToolError::Canceled { .. }))
     })
 }
 
@@ -901,6 +910,11 @@ mod tests {
 
     struct PanicRunner;
 
+    struct CancelAfterFirstCallRunner {
+        calls: RefCell<usize>,
+        stdout: String,
+    }
+
     impl ToolRunner for PanicRunner {
         fn run(
             &self,
@@ -909,6 +923,29 @@ mod tests {
             _working_dir: Option<&Path>,
         ) -> Result<ToolOutput, ExternalToolError> {
             panic!("unexpected external tool call: {program}");
+        }
+    }
+
+    impl ToolRunner for CancelAfterFirstCallRunner {
+        fn run(
+            &self,
+            program: &str,
+            _args: &[String],
+            _working_dir: Option<&Path>,
+        ) -> Result<ToolOutput, ExternalToolError> {
+            let mut calls = self.calls.borrow_mut();
+            *calls += 1;
+            if *calls == 1 {
+                Ok(ToolOutput {
+                    status: 0,
+                    stdout: self.stdout.clone(),
+                    stderr: String::new(),
+                })
+            } else {
+                Err(ExternalToolError::Canceled {
+                    program: program.to_string(),
+                })
+            }
         }
     }
 
@@ -1379,6 +1416,41 @@ mod tests {
         assert!(scoped[0]
             .collection_titles
             .contains(&"Netcode Playlist".to_string()));
+    }
+
+    #[test]
+    fn playlist_import_propagates_cancellation() {
+        let mut database = Database::open_in_memory().unwrap();
+        let data_dir = tempfile::tempdir().unwrap();
+        let playlist_metadata = serde_json::json!({
+            "id": "PL123",
+            "title": "Netcode Playlist",
+            "webpage_url": "https://www.youtube.com/playlist?list=PL123",
+            "entries": [
+                {"id": "video1", "title": "First"},
+                {"id": "video2", "title": "Second"}
+            ]
+        });
+        let runner = CancelAfterFirstCallRunner {
+            calls: RefCell::new(0),
+            stdout: playlist_metadata.to_string(),
+        };
+
+        let error = import_youtube_playlist_with_runner(
+            &mut database,
+            data_dir.path(),
+            &runner,
+            YoutubePlaylistImportOptions {
+                url: "https://www.youtube.com/playlist?list=PL123".to_string(),
+                language: "en".to_string(),
+                refresh: false,
+                limit: None,
+            },
+        )
+        .unwrap_err();
+
+        assert!(is_canceled_import(&error));
+        assert_eq!(*runner.calls.borrow(), 2);
     }
 
     #[test]
