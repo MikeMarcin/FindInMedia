@@ -28,10 +28,6 @@ use std::collections::HashMap;
 use std::path::Path;
 
 const MIGRATION_V1: &str = include_str!("migrations/v1.sql");
-const MIGRATION_V2: &str = include_str!("migrations/v2.sql");
-const MIGRATION_V3: &str = include_str!("migrations/v3.sql");
-const MIGRATION_V4: &str = include_str!("migrations/v4.sql");
-const MIGRATION_V5: &str = include_str!("migrations/v5.sql");
 
 pub struct Database {
     conn: Connection,
@@ -455,41 +451,10 @@ impl Database {
     }
 
     pub fn migrate(&self) -> Result<()> {
-        let version = self.current_user_version()?;
-        if version < 1 {
-            self.conn
-                .execute_batch(MIGRATION_V1)
-                .context("applying database migration v1")?;
-        }
-        if version < 2 {
-            self.conn
-                .execute_batch(MIGRATION_V2)
-                .context("applying database migration v2")?;
-        }
-        if version < 3 {
-            self.conn
-                .execute_batch(MIGRATION_V3)
-                .context("applying database migration v3")?;
-            self.backfill_media_chapters_from_metadata()
-                .context("backfilling YouTube chapters from media metadata")?;
-        }
-        if version < 4 {
-            self.conn
-                .execute_batch(MIGRATION_V4)
-                .context("applying database migration v4")?;
-        }
-        if version < 5 {
-            self.conn
-                .execute_batch(MIGRATION_V5)
-                .context("applying database migration v5")?;
-        }
-        Ok(())
-    }
-
-    fn current_user_version(&self) -> Result<i64> {
         self.conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .context("reading database user_version")
+            .execute_batch(MIGRATION_V1)
+            .context("applying database schema")?;
+        Ok(())
     }
 
     pub fn upsert_media(&self, input: &NewMediaItem) -> Result<MediaId> {
@@ -625,20 +590,6 @@ impl Database {
     ) -> Result<()> {
         let chapters = media_chapters_from_metadata_json(metadata_json)?;
         self.replace_media_chapters(media_id, &chapters)
-    }
-
-    fn backfill_media_chapters_from_metadata(&self) -> Result<()> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT id, metadata_json FROM media_item WHERE source_kind = 'youtube'")?;
-        let rows = statement.query_map([], |row| {
-            Ok((MediaId(row.get::<_, i64>(0)?), row.get::<_, String>(1)?))
-        })?;
-        let media = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        for (media_id, metadata_json) in media {
-            self.replace_media_chapters_from_metadata(media_id, &metadata_json)?;
-        }
-        Ok(())
     }
 
     pub fn upsert_collection(&self, input: &NewCollection) -> Result<CollectionId> {
@@ -4705,18 +4656,28 @@ mod tests {
     }
 
     #[test]
-    fn migrates_to_current_schema_without_feature_runtime() {
+    fn creates_current_schema_without_feature_runtime() {
         let database = Database::open_in_memory().unwrap();
         let user_version: i64 = database
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        let table_count: i64 = database
+        let semantic_profile_table_count: i64 = database
             .conn
             .query_row(
                 "SELECT COUNT(*)
                  FROM sqlite_master
                  WHERE type = 'table' AND name = 'semantic_profile'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let vector_table_count: i64 = database
+            .conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM sqlite_master
+                 WHERE type = 'table' AND name = 'semantic_vector_index'",
                 [],
                 |row| row.get(0),
             )
@@ -4752,83 +4713,12 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(user_version, 5);
-        assert_eq!(table_count, 1);
+        assert_eq!(user_version, 1);
+        assert_eq!(semantic_profile_table_count, 1);
+        assert_eq!(vector_table_count, 1);
         assert_eq!(chapter_table_count, 1);
         assert_eq!(feedback_table_count, 1);
         assert_eq!(reranker_table_count, 1);
-    }
-
-    #[test]
-    fn migrates_v4_schema_missing_reranker_table() {
-        let conn = Connection::open_in_memory().unwrap();
-        configure_connection(&conn).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE embedding_model (
-               id INTEGER PRIMARY KEY,
-               model_key TEXT NOT NULL UNIQUE,
-               provider TEXT NOT NULL,
-               dims INTEGER NOT NULL,
-               distance_metric TEXT NOT NULL
-             );
-             CREATE TABLE semantic_profile (
-               id INTEGER PRIMARY KEY,
-               profile_key TEXT NOT NULL UNIQUE,
-               embedding_model_id INTEGER NOT NULL,
-               reranker_model_key TEXT,
-               vector_backend TEXT NOT NULL,
-               retrieval_doc_version TEXT NOT NULL,
-               is_default INTEGER NOT NULL DEFAULT 0
-             );
-             CREATE TABLE segment_retrieval_doc (
-               id INTEGER PRIMARY KEY,
-               profile_id INTEGER NOT NULL
-             );
-             INSERT INTO embedding_model
-               (id, model_key, provider, dims, distance_metric)
-             VALUES
-               (1, 'fake-embedding', 'fake-local', 4, 'cosine');
-             INSERT INTO semantic_profile
-               (id, profile_key, embedding_model_id, reranker_model_key,
-                vector_backend, retrieval_doc_version, is_default)
-             VALUES
-               (1, 'default', 1, 'old-reranker', 'sqlite-blob', 'v1', 1);
-             PRAGMA user_version = 4;",
-        )
-        .unwrap();
-        let database = Database { conn };
-
-        database.migrate().unwrap();
-
-        let user_version: i64 = database
-            .conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .unwrap();
-        let reranker_table_count: i64 = database
-            .conn
-            .query_row(
-                "SELECT COUNT(*)
-                 FROM sqlite_master
-                 WHERE type = 'table' AND name = 'reranker_model'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-
-        assert_eq!(user_version, 5);
-        assert_eq!(reranker_table_count, 1);
-
-        #[cfg(feature = "semantic")]
-        {
-            let profiles = database.list_semantic_profiles().unwrap();
-
-            assert_eq!(profiles.len(), 1);
-            assert_eq!(
-                profiles[0].reranker_model_key.as_deref(),
-                Some("old-reranker")
-            );
-            assert_eq!(profiles[0].reranker_provider, None);
-        }
     }
 
     #[test]
