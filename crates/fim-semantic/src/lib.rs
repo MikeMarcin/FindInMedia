@@ -5,6 +5,7 @@ pub mod embedding;
 pub mod eval;
 pub mod explain;
 pub mod hybrid;
+pub mod local_ai;
 pub mod providers;
 pub mod query_rewrite;
 pub mod rerank;
@@ -23,6 +24,11 @@ pub use derived::{
     KeywordGeneratorProvider,
 };
 pub use embedding::{cosine_similarity, decode_vector, encode_vector, EmbeddingProvider};
+pub use local_ai::{
+    parse_endpoint_kind, parse_local_answer_backend, LocalAnswerBackend, LocalAnswerRuntimeConfig,
+    DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_GENERATE_ENDPOINT, DEFAULT_OLLAMA_MODEL,
+    DEFAULT_OLLAMA_TAGS_ENDPOINT,
+};
 pub use providers::embedded::EmbeddedAnswerSynthesizerProvider;
 pub use providers::fake::{FakeEmbeddingProvider, FakeRerankerProvider};
 #[cfg(feature = "semantic")]
@@ -30,8 +36,9 @@ pub use providers::fastembed::{FastEmbedEmbeddingProvider, FastEmbedRerankerProv
 #[cfg(feature = "local-llm")]
 pub use providers::local_llm_http::{
     LocalHttpAnswerSynthesizerError, LocalHttpAnswerSynthesizerProvider,
-    DEFAULT_OLLAMA_GENERATE_ENDPOINT,
 };
+#[cfg(feature = "local-llm")]
+pub use providers::ollama::{OllamaAnswerSynthesizerProvider, OllamaClient};
 #[cfg(feature = "semantic")]
 pub use providers::sqlite_vec::SqliteVecVectorIndex;
 pub use query_rewrite::{HeuristicQueryRewriteProvider, QueryRewrite, QueryRewriteProvider};

@@ -23,6 +23,8 @@ use fim_semantic::{
     LibraryTrainingFingerprint, LibraryTrainingOptions, LocalLlmEndpointKind,
     LocalLlmTrainingManifest, LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH,
 };
+#[cfg(all(feature = "semantic", feature = "local-llm"))]
+use fim_semantic::{LocalAnswerBackend, LocalAnswerRuntimeConfig};
 #[cfg(feature = "semantic")]
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -975,21 +977,12 @@ fn answer_provider_for_request(
 ) -> (Box<dyn AnswerSynthesizerProvider>, String, Vec<String>) {
     if use_local_llm {
         match local_llm_answer_provider(cli) {
-            Ok(Some(provider)) => return provider,
-            Ok(None) => {
-                return (
-                    Box::new(EvidenceOnlyAnswerSynthesizerProvider::default()),
-                    "evidence-only".to_string(),
-                    vec!["no local LLM model configured; used evidence-only context".to_string()],
-                )
-            }
+            Ok(provider) => return provider,
             Err(error) => {
                 return (
                     Box::new(EvidenceOnlyAnswerSynthesizerProvider::default()),
                     "evidence-only".to_string(),
-                    vec![format!(
-                        "local LLM configuration unavailable ({error}); used evidence-only context"
-                    )],
+                    vec![error.friendly_warning()],
                 )
             }
         }
@@ -1067,95 +1060,141 @@ fn open_platform_target(target: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "semantic")]
+type CliAnswerProviderSelection = (Box<dyn AnswerSynthesizerProvider>, String, Vec<String>);
+
 #[cfg(all(feature = "semantic", feature = "local-llm"))]
 fn local_llm_answer_provider(
     cli: &Cli,
-) -> Result<Option<(Box<dyn AnswerSynthesizerProvider>, String, Vec<String>)>> {
-    let data_dir = resolve_data_dir(cli)?;
-    let manifest_path = data_dir.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH);
-    let manifest = if manifest_path.is_file() {
-        let manifest_text = fs::read_to_string(&manifest_path)
-            .with_context(|| format!("reading local LLM manifest {}", manifest_path.display()))?;
-        Some(
-            serde_json::from_str::<LocalLlmTrainingManifest>(&manifest_text).with_context(
-                || format!("parsing local LLM manifest {}", manifest_path.display()),
-            )?,
-        )
-    } else {
-        None
-    };
-    let model_key = std::env::var("FINDINMEDIA_LOCAL_LLM_MODEL")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| manifest.as_ref().map(|manifest| manifest.model_key.clone()));
-    let Some(model_key) = model_key else {
-        return Ok(None);
-    };
-    let endpoint_kind = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT_KIND")
-        .ok()
-        .and_then(|value| parse_endpoint_kind(&value))
-        .or_else(|| manifest.as_ref().map(|manifest| manifest.endpoint_kind))
-        .unwrap_or(LocalLlmEndpointKind::OllamaGenerate);
-    let endpoint = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            manifest
-                .as_ref()
-                .and_then(|manifest| manifest.endpoint.clone())
-        })
-        .unwrap_or_else(|| {
-            if endpoint_kind == LocalLlmEndpointKind::OpenAiChat {
-                "http://127.0.0.1:8080/v1/chat/completions".to_string()
-            } else {
-                fim_semantic::DEFAULT_OLLAMA_GENERATE_ENDPOINT.to_string()
-            }
-        });
-    let request_model_key = manifest
-        .as_ref()
-        .filter(|_| endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
-        .and_then(|manifest| manifest.base_model.clone())
-        .unwrap_or_else(|| model_key.clone());
-    let adapter_path = manifest
-        .as_ref()
-        .filter(|_| endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
-        .and_then(|manifest| manifest.adapter_path.clone());
-    let model_label = manifest
-        .as_ref()
-        .map(|manifest| {
-            format!(
-                "{} · library-trained · dataset {}",
-                model_key,
-                short_sha256(&manifest.dataset_sha256)
-            )
-        })
-        .unwrap_or_else(|| model_key.clone());
-    let provider = fim_semantic::LocalHttpAnswerSynthesizerProvider::with_endpoint_kind(
-        request_model_key,
-        endpoint,
-        endpoint_kind,
-    )
-    .with_adapter_path(adapter_path);
+) -> std::result::Result<CliAnswerProviderSelection, CliLocalAiProviderError> {
+    let manifest = trusted_local_llm_training_manifest(cli);
+    let config = LocalAnswerRuntimeConfig::from_env(manifest.as_ref());
 
-    Ok(Some((Box::new(provider), model_label, Vec::new())))
+    match config.backend {
+        LocalAnswerBackend::EvidenceOnly => Ok((
+            Box::new(EvidenceOnlyAnswerSynthesizerProvider::default()),
+            "evidence-only".to_string(),
+            Vec::new(),
+        )),
+        LocalAnswerBackend::Ollama => {
+            let client = fim_semantic::OllamaClient::new(config.ollama_base_url.clone());
+            match client.has_model(&config.ollama_model) {
+                Ok(true) => {
+                    let provider = fim_semantic::OllamaAnswerSynthesizerProvider::new(
+                        config.ollama_model.clone(),
+                        config.ollama_base_url,
+                    );
+                    Ok((
+                        Box::new(provider),
+                        format!("Ollama · {}", config.ollama_model),
+                        Vec::new(),
+                    ))
+                }
+                Ok(false) => Err(CliLocalAiProviderError::OllamaModelMissing {
+                    model: config.ollama_model,
+                }),
+                Err(error) => Err(CliLocalAiProviderError::OllamaUnavailable {
+                    detail: error.to_string(),
+                }),
+            }
+        }
+        LocalAnswerBackend::OpenAiCompatible => {
+            let endpoint = config
+                .advanced_endpoint
+                .clone()
+                .ok_or(CliLocalAiProviderError::AdvancedEndpointUnconfigured)?;
+            let model_key = config
+                .advanced_model_key
+                .clone()
+                .unwrap_or_else(|| "local-chat".to_string());
+            let provider = fim_semantic::LocalHttpAnswerSynthesizerProvider::with_endpoint_kind(
+                model_key,
+                endpoint,
+                config.advanced_endpoint_kind,
+            )
+            .with_adapter_path(config.advanced_adapter_path.clone());
+            provider.health_check().map_err(|error| {
+                CliLocalAiProviderError::AdvancedEndpointUnavailable {
+                    detail: error.to_string(),
+                }
+            })?;
+            Ok((
+                Box::new(provider),
+                "OpenAI-compatible local endpoint".to_string(),
+                Vec::new(),
+            ))
+        }
+    }
 }
 
 #[cfg(all(feature = "semantic", not(feature = "local-llm")))]
 fn local_llm_answer_provider(
     _cli: &Cli,
-) -> Result<Option<(Box<dyn AnswerSynthesizerProvider>, String, Vec<String>)>> {
-    Ok(None)
+) -> std::result::Result<CliAnswerProviderSelection, CliLocalAiProviderError> {
+    Err(CliLocalAiProviderError::RuntimeNotCompiled)
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone)]
+enum CliLocalAiProviderError {
+    RuntimeNotCompiled,
+    #[cfg(feature = "local-llm")]
+    OllamaUnavailable {
+        detail: String,
+    },
+    #[cfg(feature = "local-llm")]
+    OllamaModelMissing {
+        model: String,
+    },
+    #[cfg(feature = "local-llm")]
+    AdvancedEndpointUnconfigured,
+    #[cfg(feature = "local-llm")]
+    AdvancedEndpointUnavailable {
+        detail: String,
+    },
+}
+
+#[cfg(feature = "semantic")]
+impl CliLocalAiProviderError {
+    fn friendly_warning(&self) -> String {
+        match self {
+            Self::RuntimeNotCompiled => {
+                "local AI runtime not compiled; used evidence-only context".to_string()
+            }
+            #[cfg(feature = "local-llm")]
+            Self::OllamaUnavailable { detail } => {
+                format!(
+                    "Ollama is not installed or not running ({detail}); used evidence-only context"
+                )
+            }
+            #[cfg(feature = "local-llm")]
+            Self::OllamaModelMissing { model } => {
+                format!("Ollama model {model} is not installed; used evidence-only context")
+            }
+            #[cfg(feature = "local-llm")]
+            Self::AdvancedEndpointUnconfigured => {
+                "advanced local AI endpoint is not configured; used evidence-only context"
+                    .to_string()
+            }
+            #[cfg(feature = "local-llm")]
+            Self::AdvancedEndpointUnavailable { detail } => {
+                format!("advanced local AI endpoint is unavailable ({detail}); used evidence-only context")
+            }
+        }
+    }
 }
 
 #[cfg(all(feature = "semantic", feature = "local-llm"))]
-fn parse_endpoint_kind(value: &str) -> Option<LocalLlmEndpointKind> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "ollama" | "ollama-generate" | "ollama_generate" => {
-            Some(LocalLlmEndpointKind::OllamaGenerate)
-        }
-        "openai" | "openai-chat" | "openai_chat" => Some(LocalLlmEndpointKind::OpenAiChat),
-        _ => None,
-    }
+fn trusted_local_llm_training_manifest(cli: &Cli) -> Option<LocalLlmTrainingManifest> {
+    std::env::var("FINDINMEDIA_TRUST_LOCAL_LLM_MANIFEST_ENDPOINT")
+        .ok()
+        .filter(|value| value.trim() == "1")
+        .and_then(|_| {
+            let data_dir = resolve_data_dir(cli).ok()?;
+            let manifest_path = data_dir.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH);
+            let manifest_text = fs::read_to_string(manifest_path).ok()?;
+            serde_json::from_str::<LocalLlmTrainingManifest>(&manifest_text).ok()
+        })
 }
 
 #[cfg(all(feature = "semantic", feature = "local-llm"))]
@@ -1933,26 +1972,38 @@ fn semantic_local_llm_train_mlx_lora(
 fn semantic_local_llm_status(cli: &Cli, args: &SemanticLocalLlmStatusArgs) -> Result<()> {
     let data_dir = resolve_data_dir(cli)?;
     let manifest_path = data_dir.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH);
+    let manifest = if manifest_path.is_file() {
+        let manifest_text = fs::read_to_string(&manifest_path)
+            .with_context(|| format!("reading local LLM manifest {}", manifest_path.display()))?;
+        Some(
+            serde_json::from_str::<LocalLlmTrainingManifest>(&manifest_text).with_context(
+                || format!("parsing local LLM manifest {}", manifest_path.display()),
+            )?,
+        )
+    } else {
+        None
+    };
+    let runtime_status = local_ai_runtime_status_for_cli(manifest.as_ref());
+
     if !manifest_path.is_file() {
         if args.json {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
+                    "runtime": runtime_status,
                     "trained": false,
                     "manifest_path": manifest_path,
                 }))?
             );
         } else {
-            println!("No local LLM trained model manifest.");
+            print_local_ai_runtime_status_for_cli(&runtime_status);
+            println!("Training manifest: absent");
             println!("Manifest: {}", manifest_path.display());
         }
         return Ok(());
     }
 
-    let manifest_text = fs::read_to_string(&manifest_path)
-        .with_context(|| format!("reading local LLM manifest {}", manifest_path.display()))?;
-    let manifest: LocalLlmTrainingManifest = serde_json::from_str(&manifest_text)
-        .with_context(|| format!("parsing local LLM manifest {}", manifest_path.display()))?;
+    let manifest = manifest.expect("manifest exists after file check");
     let current_fingerprint = Database::open(&resolve_db_path(cli, &data_dir))
         .ok()
         .and_then(|database| {
@@ -1963,6 +2014,7 @@ fn semantic_local_llm_status(cli: &Cli, args: &SemanticLocalLlmStatusArgs) -> Re
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
+                "runtime": runtime_status,
                 "trained": true,
                 "manifest_path": manifest_path,
                 "library_status": library_status,
@@ -1971,6 +2023,8 @@ fn semantic_local_llm_status(cli: &Cli, args: &SemanticLocalLlmStatusArgs) -> Re
             }))?
         );
     } else {
+        print_local_ai_runtime_status_for_cli(&runtime_status);
+        println!("Training manifest: present");
         println!("Local LLM trained model: {}", manifest.model_key);
         println!("Dataset: {}", manifest.dataset_path);
         println!("Dataset SHA-256: {}", manifest.dataset_sha256);
@@ -1996,12 +2050,133 @@ fn semantic_local_llm_status(cli: &Cli, args: &SemanticLocalLlmStatusArgs) -> Re
         }
         println!("Library status: {library_status}");
         println!("Trained at: {}", manifest.trained_at_unix_seconds);
-        if let Some(endpoint) = manifest.endpoint {
-            println!("Endpoint: {endpoint}");
+        if std::env::var("FINDINMEDIA_TRUST_LOCAL_LLM_MANIFEST_ENDPOINT")
+            .map(|value| value.trim() == "1")
+            .unwrap_or(false)
+        {
+            if let Some(endpoint) = manifest.endpoint {
+                println!("Endpoint: {endpoint}");
+            }
         }
         println!("Manifest: {}", manifest_path.display());
     }
     Ok(())
+}
+
+#[cfg(all(feature = "semantic", feature = "local-llm"))]
+fn local_ai_runtime_status_for_cli(
+    manifest: Option<&LocalLlmTrainingManifest>,
+) -> serde_json::Value {
+    let config = LocalAnswerRuntimeConfig::from_env(manifest);
+    match config.backend {
+        LocalAnswerBackend::EvidenceOnly => serde_json::json!({
+            "provider": "Evidence-only",
+            "model_key": null,
+            "running": true,
+            "model_installed": true,
+            "ready": true,
+            "summary": "fallback: evidence-only context",
+        }),
+        LocalAnswerBackend::Ollama => {
+            let client = fim_semantic::OllamaClient::new(config.ollama_base_url);
+            match client.list_models() {
+                Ok(models) => {
+                    let model_installed = models
+                        .iter()
+                        .any(|model| model.eq_ignore_ascii_case(&config.ollama_model));
+                    serde_json::json!({
+                        "provider": "Ollama",
+                        "model_key": config.ollama_model,
+                        "running": true,
+                        "model_installed": model_installed,
+                        "ready": model_installed,
+                        "summary": if model_installed {
+                            format!("ready: Ollama · {}", config.ollama_model)
+                        } else {
+                            format!("needs model: {}", config.ollama_model)
+                        },
+                    })
+                }
+                Err(error) => serde_json::json!({
+                    "provider": "Ollama",
+                    "model_key": config.ollama_model,
+                    "running": false,
+                    "model_installed": false,
+                    "ready": false,
+                    "summary": "needs setup: Ollama is not installed or not running",
+                    "diagnostic": error.to_string(),
+                }),
+            }
+        }
+        LocalAnswerBackend::OpenAiCompatible => {
+            let ready = config
+                .advanced_endpoint
+                .as_ref()
+                .zip(config.advanced_model_key.as_ref())
+                .map(|(endpoint, model)| {
+                    let provider =
+                        fim_semantic::LocalHttpAnswerSynthesizerProvider::with_endpoint_kind(
+                            model.clone(),
+                            endpoint.clone(),
+                            config.advanced_endpoint_kind,
+                        );
+                    provider.health_check().is_ok()
+                })
+                .unwrap_or(false);
+            serde_json::json!({
+                "provider": "OpenAI-compatible",
+                "model_key": config.advanced_model_key,
+                "running": ready,
+                "model_installed": ready,
+                "ready": ready,
+                "summary": if ready {
+                    "advanced: OpenAI-compatible local endpoint"
+                } else {
+                    "advanced: OpenAI-compatible local endpoint needs configuration"
+                },
+            })
+        }
+    }
+}
+
+#[cfg(all(feature = "semantic", not(feature = "local-llm")))]
+fn local_ai_runtime_status_for_cli(
+    _manifest: Option<&LocalLlmTrainingManifest>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "provider": "Evidence-only",
+        "model_key": null,
+        "running": false,
+        "model_installed": false,
+        "ready": true,
+        "summary": "fallback: evidence-only context",
+        "diagnostic": "local AI runtime not compiled; rebuild with --features local-llm",
+    })
+}
+
+#[cfg(feature = "semantic")]
+fn print_local_ai_runtime_status_for_cli(runtime_status: &serde_json::Value) {
+    println!(
+        "Runtime provider: {}",
+        runtime_status
+            .get("provider")
+            .and_then(|value| value.as_str())
+            .unwrap_or("Unknown")
+    );
+    if let Some(model) = runtime_status
+        .get("model_key")
+        .and_then(|value| value.as_str())
+        .filter(|model| !model.trim().is_empty())
+    {
+        println!("Runtime model: {model}");
+    }
+    println!(
+        "Runtime status: {}",
+        runtime_status
+            .get("summary")
+            .and_then(|value| value.as_str())
+            .unwrap_or("unknown")
+    );
 }
 
 #[cfg(feature = "semantic")]

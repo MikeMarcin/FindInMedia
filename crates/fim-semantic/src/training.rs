@@ -27,17 +27,12 @@ pub struct LocalLlmTrainingManifest {
     pub library_fingerprint_sha256: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum LocalLlmEndpointKind {
+    #[default]
     OllamaGenerate,
     OpenAiChat,
-}
-
-impl Default for LocalLlmEndpointKind {
-    fn default() -> Self {
-        Self::OllamaGenerate
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

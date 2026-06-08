@@ -6,5 +6,7 @@ pub mod fastembed;
 pub mod gllm;
 #[cfg(feature = "local-llm")]
 pub mod local_llm_http;
+#[cfg(feature = "local-llm")]
+pub mod ollama;
 #[cfg(feature = "semantic")]
 pub mod sqlite_vec;

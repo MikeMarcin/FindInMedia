@@ -45,9 +45,9 @@ const NATIVE_MENU_PASTE_ID: &str = "findinmedia.edit.paste";
 #[cfg(target_os = "macos")]
 const NATIVE_MENU_SELECT_ALL_ID: &str = "findinmedia.edit.select_all";
 #[cfg(target_os = "macos")]
-static NATIVE_MENU_TARGETS: OnceLock<
-    Mutex<Option<(Weak<AppWindow>, Weak<SettingsWindow>, Weak<AboutWindow>)>>,
-> = OnceLock::new();
+type NativeMenuTargets = Option<(Weak<AppWindow>, Weak<SettingsWindow>, Weak<AboutWindow>)>;
+#[cfg(target_os = "macos")]
+static NATIVE_MENU_TARGETS: OnceLock<Mutex<NativeMenuTargets>> = OnceLock::new();
 
 const YOUTUBE_EMBED_ORIGIN: &str = "https://com.findinmedia.findinmedia";
 const YOUTUBE_EMBED_ORIGIN_ENCODED: &str = "https%3A%2F%2Fcom.findinmedia.findinmedia";
@@ -273,47 +273,61 @@ fn video_host_bounds(app: &AppWindow) -> Option<Rect> {
 
 fn video_host_visible_in_viewport(app: &AppWindow) -> bool {
     rect_fully_contains(
-        app.get_video_host_x(),
-        app.get_video_host_y(),
-        app.get_video_host_width(),
-        app.get_video_host_height(),
-        app.get_results_viewport_window_x(),
-        app.get_results_viewport_window_y(),
-        app.get_results_viewport_window_width(),
-        app.get_results_viewport_window_height(),
+        FloatRect::new(
+            app.get_video_host_x(),
+            app.get_video_host_y(),
+            app.get_video_host_width(),
+            app.get_video_host_height(),
+        ),
+        FloatRect::new(
+            app.get_results_viewport_window_x(),
+            app.get_results_viewport_window_y(),
+            app.get_results_viewport_window_width(),
+            app.get_results_viewport_window_height(),
+        ),
     )
 }
 
-fn rect_fully_contains(
-    inner_x: f32,
-    inner_y: f32,
-    inner_width: f32,
-    inner_height: f32,
-    outer_x: f32,
-    outer_y: f32,
-    outer_width: f32,
-    outer_height: f32,
-) -> bool {
+#[derive(Debug, Clone, Copy)]
+struct FloatRect {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+impl FloatRect {
+    fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+fn rect_fully_contains(inner: FloatRect, outer: FloatRect) -> bool {
     [
-        inner_x,
-        inner_y,
-        inner_width,
-        inner_height,
-        outer_x,
-        outer_y,
-        outer_width,
-        outer_height,
+        inner.x,
+        inner.y,
+        inner.width,
+        inner.height,
+        outer.x,
+        outer.y,
+        outer.width,
+        outer.height,
     ]
     .into_iter()
     .all(f32::is_finite)
-        && inner_width > 1.0
-        && inner_height > 1.0
-        && outer_width > 1.0
-        && outer_height > 1.0
-        && inner_x >= outer_x
-        && inner_y >= outer_y
-        && inner_x + inner_width <= outer_x + outer_width
-        && inner_y + inner_height <= outer_y + outer_height
+        && inner.width > 1.0
+        && inner.height > 1.0
+        && outer.width > 1.0
+        && outer.height > 1.0
+        && inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x + inner.width <= outer.x + outer.width
+        && inner.y + inner.height <= outer.y + outer.height
 }
 
 fn sync_video_embed(app: &AppWindow, controller: &Rc<RefCell<VideoEmbedController>>) {
@@ -394,8 +408,7 @@ fn select_winit_backend_without_default_menu() -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn native_menu_targets(
-) -> &'static Mutex<Option<(Weak<AppWindow>, Weak<SettingsWindow>, Weak<AboutWindow>)>> {
+fn native_menu_targets() -> &'static Mutex<NativeMenuTargets> {
     NATIVE_MENU_TARGETS.get_or_init(|| Mutex::new(None))
 }
 
@@ -799,6 +812,12 @@ fn wire_callbacks(
 
     let app_weak = app.as_weak();
     let settings_weak = settings.as_weak();
+    settings.on_setup_local_ai(move || {
+        setup_local_ai(app_weak.clone(), settings_weak.clone());
+    });
+
+    let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
     settings.on_export_local_llm_training(move || {
         export_local_llm_training_data(app_weak.clone(), settings_weak.clone());
     });
@@ -1108,13 +1127,15 @@ fn wire_callbacks(
             };
             run_export(
                 weak.clone(),
-                media_id as i64,
-                format.to_string(),
-                app.get_cleanup_enabled(),
-                app.get_cleanup_command().to_string(),
-                app.get_cleanup_args().to_string(),
-                app.get_cleanup_model().to_string(),
-                path,
+                ExportJob {
+                    media_id: media_id as i64,
+                    format: format.to_string(),
+                    cleanup_enabled: app.get_cleanup_enabled(),
+                    cleanup_command: app.get_cleanup_command().to_string(),
+                    cleanup_args: app.get_cleanup_args().to_string(),
+                    cleanup_model: app.get_cleanup_model().to_string(),
+                    path,
+                },
             );
         }
     });
@@ -1145,6 +1166,17 @@ fn apply_status_to_app(
 
 fn apply_local_llm_status_to_app(app: &AppWindow, status: &backend::LocalLlmStatusResponse) {
     app.set_local_llm_status(local_llm_summary(status).into());
+    app.set_local_llm_provider(status.provider.clone().into());
+    app.set_local_llm_model(
+        status
+            .model_key
+            .clone()
+            .unwrap_or_else(|| "None".to_string())
+            .into(),
+    );
+    app.set_local_llm_running(status.running);
+    app.set_local_llm_model_installed(status.model_installed);
+    app.set_local_llm_ready(status.ready);
     let (badge, tone) = local_llm_status_badge(status);
     app.set_local_llm_status_badge(badge.into());
     app.set_local_llm_status_tone(tone);
@@ -1296,7 +1328,7 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
 fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
     if let Some(app) = weak.upgrade() {
         app.set_local_llm_busy(true);
-        app.set_status_message("Checking local LLM".into());
+        app.set_status_message("Checking local AI".into());
         if let Some(settings) = settings_weak.upgrade() {
             settings.set_local_llm_busy(true);
         }
@@ -1315,16 +1347,66 @@ fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsW
                     app.set_status_message(SharedString::new());
                     if let Some(settings) = settings_weak.upgrade() {
                         sync_settings_from_app(&app, &settings);
-                        settings.set_settings_message("Local LLM status refreshed".into());
+                        settings.set_settings_message("Local AI status refreshed".into());
                         settings.set_settings_message_is_error(false);
                     }
                 }
                 Err(error) => {
-                    let message = format!("Local LLM status failed: {error:#}");
+                    let message = format!("Local AI status failed: {error:#}");
                     app.set_status_message(message.clone().into());
                     app.set_error_message(message.into());
                     if let Some(settings) = settings_weak.upgrade() {
-                        settings.set_settings_message("Local LLM status failed".into());
+                        settings.set_settings_message("Local AI status failed".into());
+                        settings.set_settings_message_is_error(true);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn setup_local_ai(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
+    if let Some(app) = weak.upgrade() {
+        app.set_local_llm_busy(true);
+        app.set_status_message("Setting up local AI".into());
+        if let Some(settings) = settings_weak.upgrade() {
+            settings.set_local_llm_busy(true);
+            settings.set_settings_message("Setting up local AI".into());
+            settings.set_settings_message_is_error(false);
+        }
+    }
+
+    thread::spawn(move || {
+        let response = backend::setup_local_ai();
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_local_llm_busy(false);
+            if let Some(settings) = settings_weak.upgrade() {
+                settings.set_local_llm_busy(false);
+            }
+            match response {
+                Ok(status) => {
+                    let ready = status.ready;
+                    apply_local_llm_status_to_app(&app, &status);
+                    app.set_status_message(SharedString::new());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        sync_settings_from_app(&app, &settings);
+                        settings.set_settings_message(
+                            if ready {
+                                "Local AI is ready"
+                            } else {
+                                "Local AI setup needs attention"
+                            }
+                            .into(),
+                        );
+                        settings.set_settings_message_is_error(!ready);
+                    }
+                }
+                Err(error) => {
+                    let message = format!("Local AI setup failed: {error:#}");
+                    app.set_status_message(message.clone().into());
+                    app.set_error_message(message.into());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_settings_message("Local AI setup failed".into());
                         settings.set_settings_message_is_error(true);
                     }
                 }
@@ -1336,7 +1418,7 @@ fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsW
 fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
     if let Some(app) = weak.upgrade() {
         app.set_local_llm_busy(true);
-        app.set_status_message("Exporting local LLM training data".into());
+        app.set_status_message("Exporting local AI training data".into());
         if let Some(settings) = settings_weak.upgrade() {
             settings.set_local_llm_busy(true);
         }
@@ -1355,7 +1437,7 @@ fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<Set
                     apply_local_llm_status_to_app(&app, &status);
                     app.set_status_message(
                         format!(
-                            "Exported {} local LLM examples from {} media to {} (fingerprint {})",
+                            "Exported {} local AI training examples from {} media to {} (fingerprint {})",
                             export.example_count,
                             export.media_count,
                             export.path,
@@ -1370,7 +1452,7 @@ fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<Set
                     }
                 }
                 Err(error) => {
-                    let message = format!("Local LLM training export failed: {error:#}");
+                    let message = format!("Local AI training export failed: {error:#}");
                     app.set_status_message(message.clone().into());
                     app.set_error_message(message.into());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -2093,8 +2175,7 @@ fn record_search_feedback_best_effort(
     });
 }
 
-fn run_export(
-    weak: Weak<AppWindow>,
+struct ExportJob {
     media_id: i64,
     format: String,
     cleanup_enabled: bool,
@@ -2102,30 +2183,38 @@ fn run_export(
     cleanup_args: String,
     cleanup_model: String,
     path: std::path::PathBuf,
-) {
+}
+
+fn run_export(weak: Weak<AppWindow>, job: ExportJob) {
     if let Some(app) = weak.upgrade() {
         app.set_status_message("Exporting transcript".into());
         app.set_error_message(SharedString::new());
     }
 
     thread::spawn(move || {
-        let cleanup_command = cleanup_enabled.then(|| cleanup_command).and_then(non_empty);
-        let cleanup_model = cleanup_enabled.then(|| cleanup_model).and_then(non_empty);
-        let cleanup_args = if cleanup_enabled {
-            split_args(&cleanup_args)
+        let cleanup_command = job
+            .cleanup_enabled
+            .then_some(job.cleanup_command)
+            .and_then(non_empty);
+        let cleanup_model = job
+            .cleanup_enabled
+            .then_some(job.cleanup_model)
+            .and_then(non_empty);
+        let cleanup_args = if job.cleanup_enabled {
+            split_args(&job.cleanup_args)
         } else {
             Vec::new()
         };
         let result = backend::render_transcript_format(
-            media_id,
-            &format,
+            job.media_id,
+            &job.format,
             cleanup_command,
             cleanup_args,
             cleanup_model,
         )
         .and_then(|content| {
-            std::fs::write(&path, content)
-                .map(|_| path)
+            std::fs::write(&job.path, content)
+                .map(|_| job.path)
                 .map_err(anyhow::Error::from)
         });
 
@@ -2211,6 +2300,11 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_semantic_status_badge(app.get_semantic_status_badge());
     settings.set_semantic_status_tone(app.get_semantic_status_tone());
     settings.set_local_llm_status(app.get_local_llm_status());
+    settings.set_local_llm_provider(app.get_local_llm_provider());
+    settings.set_local_llm_model(app.get_local_llm_model());
+    settings.set_local_llm_running(app.get_local_llm_running());
+    settings.set_local_llm_model_installed(app.get_local_llm_model_installed());
+    settings.set_local_llm_ready(app.get_local_llm_ready());
     settings.set_local_llm_status_badge(app.get_local_llm_status_badge());
     settings.set_local_llm_status_tone(app.get_local_llm_status_tone());
     settings.set_local_llm_busy(app.get_local_llm_busy());
@@ -2565,9 +2659,7 @@ fn query_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn trim_youtube_id(value: &str) -> Option<&str> {
-    let end = value
-        .find(|ch: char| matches!(ch, '?' | '&' | '#' | '/' | '='))
-        .unwrap_or(value.len());
+    let end = value.find(['?', '&', '#', '/', '=']).unwrap_or(value.len());
     let id = &value[..end];
     let valid = (6..=128).contains(&id.len())
         && id
@@ -2661,36 +2753,26 @@ fn semantic_status_badge(status: &backend::SemanticStatusResponse) -> (&'static 
 }
 
 fn local_llm_summary(status: &backend::LocalLlmStatusResponse) -> String {
-    let prefix = if !status.compiled {
-        "unavailable"
-    } else if !status.trained {
-        "not trained"
-    } else if status.current {
-        "ready"
-    } else if status.summary.contains("stale") {
-        "stale"
-    } else if status.trained {
-        "unverified"
-    } else {
-        "not trained"
-    };
-    format!("{prefix}: {}", status.summary)
+    status.summary.clone()
 }
 
 fn local_llm_status_badge(status: &backend::LocalLlmStatusResponse) -> (&'static str, i32) {
     if !status.compiled {
         return ("Unavailable", 3);
     }
-    if !status.trained {
-        return ("Not trained", 2);
-    }
-    if status.current {
+    if status.ready {
         return ("Ready", 1);
     }
-    if status.summary.contains("stale") {
-        return ("Stale", 2);
+    if status.provider == "Evidence-only" {
+        return ("Fallback", 2);
     }
-    ("Unverified", 2)
+    if status.provider == "Ollama" && !status.running {
+        return ("Setup", 2);
+    }
+    if status.provider == "Ollama" && !status.model_installed {
+        return ("Install", 2);
+    }
+    ("Attention", 2)
 }
 
 fn short_hash(value: &str) -> String {
@@ -2793,42 +2875,90 @@ mod tests {
 
     #[test]
     fn local_llm_summary_distinguishes_readiness_states() {
+        fn status(
+            provider: &str,
+            summary: &str,
+            running: bool,
+            model_installed: bool,
+            ready: bool,
+        ) -> backend::LocalLlmStatusResponse {
+            backend::LocalLlmStatusResponse {
+                compiled: true,
+                trained: false,
+                current: false,
+                provider: provider.to_string(),
+                model_key: Some("qwen3:4b-instruct".to_string()),
+                running,
+                model_installed,
+                ready,
+                summary: summary.to_string(),
+                diagnostic: None,
+            }
+        }
+
+        assert_eq!(
+            local_llm_summary(&status(
+                "Ollama",
+                "ready: Ollama · qwen3:4b-instruct",
+                true,
+                true,
+                true,
+            )),
+            "ready: Ollama · qwen3:4b-instruct"
+        );
+        assert_eq!(
+            local_llm_summary(&status(
+                "Ollama",
+                "needs model: qwen3:4b-instruct",
+                true,
+                false,
+                false,
+            )),
+            "needs model: qwen3:4b-instruct"
+        );
         assert_eq!(
             local_llm_summary(&backend::LocalLlmStatusResponse {
                 compiled: false,
                 trained: false,
                 current: false,
-                summary: "not compiled".to_string(),
+                provider: "Evidence-only".to_string(),
+                model_key: None,
+                running: false,
+                model_installed: false,
+                ready: true,
+                summary: "fallback: evidence-only context".to_string(),
+                diagnostic: Some("not compiled".to_string()),
             }),
-            "unavailable: not compiled"
+            "fallback: evidence-only context"
         );
         assert_eq!(
-            local_llm_summary(&backend::LocalLlmStatusResponse {
-                compiled: true,
-                trained: false,
-                current: false,
-                summary: "no manifest".to_string(),
-            }),
-            "not trained: no manifest"
+            local_llm_status_badge(&status(
+                "Ollama",
+                "ready: Ollama · qwen3:4b-instruct",
+                true,
+                true,
+                true,
+            )),
+            ("Ready", 1)
         );
         assert_eq!(
-            local_llm_summary(&backend::LocalLlmStatusResponse {
-                compiled: true,
-                trained: true,
-                current: true,
-                summary: "library-trained: model".to_string(),
-            }),
-            "ready: library-trained: model"
+            local_llm_status_badge(&status(
+                "Ollama",
+                "needs model: qwen3:4b-instruct",
+                true,
+                false,
+                false,
+            )),
+            ("Install", 2)
         );
-        assert_eq!(
-            local_llm_summary(&backend::LocalLlmStatusResponse {
-                compiled: true,
-                trained: true,
-                current: false,
-                summary: "library-trained: model · stale; current library 123456789abc".to_string(),
-            }),
-            "stale: library-trained: model · stale; current library 123456789abc"
-        );
+        assert!(!local_llm_summary(&status(
+            "Ollama",
+            "ready: Ollama · qwen3:4b-instruct · library tuning metadata: findinmedia-library-mlx-lora · dataset abc123 · current library",
+            true,
+            true,
+            true,
+        ))
+        .contains("8080"));
     }
 
     #[test]
@@ -2919,27 +3049,26 @@ mod tests {
 
     #[test]
     fn video_host_visibility_requires_full_viewport_containment() {
+        let viewport = FloatRect::new(14.0, 278.0, 1848.0, 910.0);
         assert!(rect_fully_contains(
-            30.0, 410.0, 220.0, 124.0, 14.0, 278.0, 1848.0, 910.0
+            FloatRect::new(30.0, 410.0, 220.0, 124.0),
+            viewport
         ));
         assert!(!rect_fully_contains(
-            30.0, 250.0, 220.0, 124.0, 14.0, 278.0, 1848.0, 910.0
+            FloatRect::new(30.0, 250.0, 220.0, 124.0),
+            viewport
         ));
         assert!(!rect_fully_contains(
-            30.0, 1100.0, 220.0, 124.0, 14.0, 278.0, 1848.0, 910.0
+            FloatRect::new(30.0, 1100.0, 220.0, 124.0),
+            viewport
         ));
         assert!(!rect_fully_contains(
-            30.0, 410.0, 0.0, 124.0, 14.0, 278.0, 1848.0, 910.0
+            FloatRect::new(30.0, 410.0, 0.0, 124.0),
+            viewport
         ));
         assert!(!rect_fully_contains(
-            30.0,
-            f32::NAN,
-            220.0,
-            124.0,
-            14.0,
-            278.0,
-            1848.0,
-            910.0
+            FloatRect::new(30.0, f32::NAN, 220.0, 124.0),
+            viewport
         ));
     }
 

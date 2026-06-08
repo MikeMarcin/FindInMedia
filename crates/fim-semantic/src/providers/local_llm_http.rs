@@ -1,13 +1,12 @@
 use crate::{
     AnswerEvidence, AnswerSynthesisInput, AnswerSynthesisOutput, AnswerSynthesizerProvider,
-    LocalLlmEndpointKind,
+    LocalLlmEndpointKind, DEFAULT_OLLAMA_GENERATE_ENDPOINT,
 };
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::Duration;
 
-pub const DEFAULT_OLLAMA_GENERATE_ENDPOINT: &str = "http://127.0.0.1:11434/api/generate";
 const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_millis(750);
 const HEALTH_CHECK_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -152,6 +151,8 @@ impl LocalHttpAnswerSynthesizerProvider {
             model: self.model_key.clone(),
             prompt: build_library_context_prompt(input),
             stream: false,
+            keep_alive: "10m".to_string(),
+            options: OllamaGenerateOptions { temperature: 0.0 },
         };
         let mut response = ureq::post(&self.endpoint)
             .send_json(&request)
@@ -190,6 +191,13 @@ struct OllamaGenerateRequest {
     model: String,
     prompt: String,
     stream: bool,
+    keep_alive: String,
+    options: OllamaGenerateOptions,
+}
+
+#[derive(Debug, Serialize)]
+struct OllamaGenerateOptions {
+    temperature: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -366,7 +374,7 @@ fn endpoint_origin(endpoint: &str) -> Option<&str> {
     Some(&endpoint[..path_start])
 }
 
-fn build_library_context_prompt(input: &AnswerSynthesisInput) -> String {
+pub(crate) fn build_library_context_prompt(input: &AnswerSynthesisInput) -> String {
     let mut prompt = String::from(
         "Transcript answer task. Answer only from the retrieved evidence blocks below. If the \
          evidence is insufficient, say so clearly. Do not add outside facts, biography, reputation, \

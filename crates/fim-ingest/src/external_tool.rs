@@ -212,6 +212,15 @@ pub fn sanitize_args(args: &[String]) -> String {
         .join(" ")
 }
 
+fn stderr_excerpt(stderr: &str) -> String {
+    let excerpt = stderr.lines().take(12).collect::<Vec<_>>().join("\n");
+    if excerpt.len() > 1_000 {
+        format!("{}...", &excerpt[..1_000])
+    } else {
+        excerpt
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,14 +239,5 @@ mod tests {
             "/tmp/custom-yt-dlp"
         };
         assert_eq!(resolve_tool_program(path), Some(PathBuf::from(path)));
-    }
-}
-
-fn stderr_excerpt(stderr: &str) -> String {
-    let excerpt = stderr.lines().take(12).collect::<Vec<_>>().join("\n");
-    if excerpt.len() > 1_000 {
-        format!("{}...", &excerpt[..1_000])
-    } else {
-        excerpt
     }
 }

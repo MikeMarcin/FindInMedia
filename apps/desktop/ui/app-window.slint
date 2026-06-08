@@ -397,6 +397,11 @@ export component SettingsWindow inherits Window {
     in-out property <string> semantic-status-badge: "Checking";
     in-out property <int> semantic-status-tone: 0;
     in-out property <string> local-llm-status: "Checking";
+    in-out property <string> local-llm-provider: "Ollama";
+    in-out property <string> local-llm-model: "qwen3:4b-instruct";
+    in-out property <bool> local-llm-running: false;
+    in-out property <bool> local-llm-model-installed: false;
+    in-out property <bool> local-llm-ready: false;
     in-out property <string> local-llm-status-badge: "Checking";
     in-out property <int> local-llm-status-tone: 0;
     in-out property <bool> local-llm-busy: false;
@@ -411,6 +416,7 @@ export component SettingsWindow inherits Window {
     callback reveal-settings-path(string);
     callback refresh-app-status();
     callback refresh-local-llm-status();
+    callback setup-local-ai();
     callback export-local-llm-training();
 
     changed theme-index => {
@@ -465,7 +471,7 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     SettingsNavItem {
-                        value: "Local LLM";
+                        value: "Local AI";
                         active: root.active-section == 4;
                         clicked => {
                             root.active-section = 4;
@@ -575,7 +581,7 @@ export component SettingsWindow inherits Window {
                             }
                             Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
                             SettingsRow {
-                                label: "Local LLM";
+                                label: "Local AI";
                                 detail: root.local-llm-status;
                                 badge: root.local-llm-status-badge;
                                 badge-tone: root.local-llm-status-tone;
@@ -719,19 +725,39 @@ export component SettingsWindow inherits Window {
                     spacing: 12px;
 
                     SettingsPageHeader {
-                        title: "Local LLM";
-                        detail: "Status and export tools for the library-trained local model.";
+                        title: "Local AI";
+                        detail: "Managed local answer generation and advanced library-tuning metadata.";
                     }
 
                     SettingsCard {
-                        min-height: 156px;
+                        min-height: 238px;
 
                         VerticalLayout {
                             padding: 14px;
-                            spacing: 12px;
+                            spacing: 0px;
 
-                            SectionLabel { value: "TRAINED MODEL"; }
-                            Text { text: root.local-llm-status; wrap: word-wrap; color: Palette.foreground.with-alpha(78%); }
+                            SectionLabel { value: "RUNTIME"; }
+                            SettingsRow {
+                                label: "Provider";
+                                detail: root.local-llm-provider;
+                                badge: root.local-llm-status-badge;
+                                badge-tone: root.local-llm-status-tone;
+                            }
+                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                            SettingsRow {
+                                label: "Model";
+                                detail: root.local-llm-model;
+                                badge: root.local-llm-model-installed ? "Installed" : "Needed";
+                                badge-tone: root.local-llm-model-installed ? 1 : 2;
+                            }
+                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                            SettingsRow {
+                                label: "Status";
+                                detail: root.local-llm-status;
+                                badge: root.local-llm-ready ? "Ready" : "Fallback";
+                                badge-tone: root.local-llm-ready ? 1 : 2;
+                            }
+                            Rectangle { height: 12px; }
                             HorizontalLayout {
                                 spacing: 8px;
                                 Button {
@@ -742,7 +768,14 @@ export component SettingsWindow inherits Window {
                                     }
                                 }
                                 Button {
-                                    text: "Export Training Data";
+                                    text: root.local-llm-running && !root.local-llm-model-installed ? "Install Recommended Model" : "Setup Local AI";
+                                    enabled: !root.local-llm-busy;
+                                    clicked => {
+                                        root.setup-local-ai();
+                                    }
+                                }
+                                Button {
+                                    text: "Export Library-Tuning Data";
                                     enabled: !root.local-llm-busy;
                                     clicked => {
                                         root.export-local-llm-training();
@@ -1781,6 +1814,11 @@ export component AppWindow inherits Window {
     in-out property <string> semantic-status-badge: "Checking";
     in-out property <int> semantic-status-tone: 0;
     in-out property <string> local-llm-status: "Checking";
+    in-out property <string> local-llm-provider: "Ollama";
+    in-out property <string> local-llm-model: "qwen3:4b-instruct";
+    in-out property <bool> local-llm-running: false;
+    in-out property <bool> local-llm-model-installed: false;
+    in-out property <bool> local-llm-ready: false;
     in-out property <string> local-llm-status-badge: "Checking";
     in-out property <int> local-llm-status-tone: 0;
     in-out property <bool> local-llm-busy: false;
