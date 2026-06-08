@@ -18,11 +18,10 @@ use fim_query::{QueryMode, SearchOptions};
 use fim_semantic::{
     chat_training_examples_from_documents, fingerprint_library_chat_training_examples,
     render_chat_training_jsonl, render_mlx_chat_training_jsonl, render_transcript_training_corpus,
-    AnswerCitation, AnswerEvidence, AnswerSynthesisInput, AnswerSynthesizerProvider,
-    DistanceMetric, FakeAnswerSynthesizerProvider, FakeEmbeddingProvider,
-    FastEmbedEmbeddingProvider, LibraryChatTrainingExample, LibraryTrainingFingerprint,
-    LibraryTrainingOptions, LocalLlmEndpointKind, LocalLlmTrainingManifest,
-    LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH,
+    AnswerSynthesizerProvider, DistanceMetric, EvidenceOnlyAnswerSynthesizerProvider,
+    FakeEmbeddingProvider, FastEmbedEmbeddingProvider, LibraryChatTrainingExample,
+    LibraryTrainingFingerprint, LibraryTrainingOptions, LocalLlmEndpointKind,
+    LocalLlmTrainingManifest, LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH,
 };
 #[cfg(feature = "semantic")]
 use sha2::{Digest, Sha256};
@@ -181,6 +180,15 @@ struct AskArgs {
 
     #[arg(long)]
     collection: Option<i64>,
+
+    #[arg(long, default_value_t = 30_000)]
+    context_before_ms: i64,
+
+    #[arg(long, default_value_t = 30_000)]
+    context_after_ms: i64,
+
+    #[arg(long)]
+    evidence_limit: Option<usize>,
 
     #[arg(long)]
     json: bool,
@@ -842,7 +850,7 @@ fn search(cli: &Cli, args: &SearchArgs) -> Result<()> {
         QueryMode::Phrase
     } else if args.terms {
         QueryMode::Terms
-    } else if args.lexical || (semantic_requested && args.allow_degraded) {
+    } else if args.lexical {
         QueryMode::Lexical
     } else if args.semantic {
         QueryMode::Semantic
@@ -852,16 +860,13 @@ fn search(cli: &Cli, args: &SearchArgs) -> Result<()> {
         QueryMode::Auto
     };
 
-    if semantic_requested && args.allow_degraded {
-        eprintln!("semantic support degraded to lexical search by --allow-degraded");
-    }
     if args.offline && semantic_requested {
         eprintln!("offline mode enabled: no model downloads or cloud calls are permitted");
     }
 
     let data_dir = resolve_data_dir(cli)?;
     let database = Database::open(&resolve_db_path(cli, &data_dir))?;
-    let results = database.search(&SearchOptions {
+    let search_options = SearchOptions {
         query: args.query.clone(),
         mode,
         semantic_profile: args.profile.clone(),
@@ -870,12 +875,28 @@ fn search(cli: &Cli, args: &SearchArgs) -> Result<()> {
         media_id: args.media.map(MediaId),
         collection_id: args.collection,
         limit: args.limit,
-    })?;
+    };
+    let mut effective_mode = mode;
+    let results = match database.search(&search_options) {
+        Ok(results) => results,
+        Err(error) if semantic_requested && args.allow_degraded => {
+            eprintln!(
+                "semantic support unavailable ({error}); fell back to planned lexical retrieval"
+            );
+            effective_mode = QueryMode::Auto;
+            database.search(&SearchOptions {
+                mode: effective_mode,
+                semantic_profile: None,
+                ..search_options
+            })?
+        }
+        Err(error) => return Err(error),
+    };
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&results)?);
     } else {
-        print_search_results(&results, args.explain, mode);
+        print_search_results(&results, args.explain, effective_mode);
     }
 
     Ok(())
@@ -887,31 +908,6 @@ fn ask(_cli: &Cli, _args: &AskArgs) -> Result<()> {
 }
 
 #[cfg(feature = "semantic")]
-#[derive(Debug, Clone)]
-pub struct LibraryAskRequest {
-    pub question: String,
-    pub profile: Option<String>,
-    pub offline: bool,
-    pub media_id: Option<MediaId>,
-    pub collection_id: Option<i64>,
-    pub limit: usize,
-    pub allow_degraded: bool,
-    pub use_local_llm: bool,
-}
-
-#[cfg(feature = "semantic")]
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct LibraryAskResponse {
-    pub answer: String,
-    pub evidence: Vec<AnswerEvidence>,
-    pub citations: Vec<AnswerCitation>,
-    pub weak_evidence: bool,
-    pub search_warnings: Vec<String>,
-    pub model_key: String,
-    pub degraded: bool,
-}
-
-#[cfg(feature = "semantic")]
 fn ask(cli: &Cli, args: &AskArgs) -> Result<()> {
     if args.offline {
         eprintln!("offline mode enabled: no model downloads or cloud calls are permitted");
@@ -919,20 +915,27 @@ fn ask(cli: &Cli, args: &AskArgs) -> Result<()> {
 
     let data_dir = resolve_data_dir(cli)?;
     let database = Database::open(&resolve_db_path(cli, &data_dir))?;
-    let response = run_library_ask(
-        cli,
-        &database,
-        LibraryAskRequest {
-            question: args.question.clone(),
-            profile: Some(args.profile.clone()),
-            offline: args.offline,
-            media_id: args.media.map(MediaId),
-            collection_id: args.collection,
-            limit: args.limit,
-            allow_degraded: args.allow_degraded,
-            use_local_llm: args.local_llm,
-        },
-    )?;
+    let request = fim_db::LibraryAskRequest {
+        question: args.question.clone(),
+        profile: Some(args.profile.clone()),
+        media_id: args.media.map(MediaId),
+        collection_id: args.collection,
+        limit: args.limit,
+        offline: args.offline,
+        allow_degraded: args.allow_degraded,
+        use_local_llm: args.local_llm,
+        context_before_ms: args.context_before_ms,
+        context_after_ms: args.context_after_ms,
+        evidence_limit: args.evidence_limit.unwrap_or(args.limit),
+    };
+    let (mut provider, model_key, provider_warnings) =
+        answer_provider_for_request(cli, args.local_llm);
+    let mut response = database.ask_library_with_provider(request, provider.as_mut(), model_key)?;
+    for warning in provider_warnings {
+        if !response.search_warnings.contains(&warning) {
+            response.search_warnings.push(warning);
+        }
+    }
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&response)?);
@@ -966,106 +969,6 @@ fn ask(cli: &Cli, args: &AskArgs) -> Result<()> {
 }
 
 #[cfg(feature = "semantic")]
-fn run_library_ask(
-    cli: &Cli,
-    database: &Database,
-    request: LibraryAskRequest,
-) -> Result<LibraryAskResponse> {
-    let search_options = SearchOptions {
-        query: request.question.clone(),
-        mode: QueryMode::Hybrid,
-        semantic_profile: request.profile.clone(),
-        explain: true,
-        offline: request.offline,
-        media_id: request.media_id,
-        collection_id: request.collection_id,
-        limit: request.limit,
-    };
-    let mut search_warnings = Vec::new();
-    let mut degraded = false;
-    let results = match database.search(&search_options) {
-        Ok(results) => results,
-        Err(error) if request.allow_degraded => {
-            search_warnings.push(format!(
-                "hybrid retrieval unavailable ({error}); fell back to lexical retrieval"
-            ));
-            degraded = true;
-            database.search(&SearchOptions {
-                mode: QueryMode::Lexical,
-                semantic_profile: None,
-                ..search_options
-            })?
-        }
-        Err(error) => return Err(error),
-    };
-    collect_search_warnings(&results, &mut search_warnings);
-    let evidence = answer_evidence_from_results(results);
-    let input = AnswerSynthesisInput {
-        question: request.question,
-        evidence,
-    };
-    let (mut provider, mut model_key, provider_warnings) =
-        answer_provider_for_request(cli, request.use_local_llm);
-    search_warnings.extend(provider_warnings);
-    let mut output = match provider.synthesize(&input) {
-        Ok(output) => output,
-        Err(error) => {
-            search_warnings.push(format!(
-                "answer model {model_key} unavailable ({error}); used top evidence summary"
-            ));
-            let mut provider = FakeAnswerSynthesizerProvider::new("fake-answer");
-            model_key = "fake-answer".to_string();
-            provider.synthesize(&input)?
-        }
-    };
-    output.search_warnings = search_warnings;
-
-    Ok(LibraryAskResponse {
-        answer: output.answer,
-        evidence: output.evidence,
-        citations: output.citations,
-        weak_evidence: output.weak_evidence,
-        search_warnings: output.search_warnings,
-        model_key,
-        degraded,
-    })
-}
-
-#[cfg(feature = "semantic")]
-fn answer_evidence_from_results(results: Vec<SearchResult>) -> Vec<AnswerEvidence> {
-    results
-        .into_iter()
-        .enumerate()
-        .map(|(index, result)| AnswerEvidence {
-            evidence_id: format!("E{}", index + 1),
-            segment_id: result.segment_id,
-            media_id: result.media_id,
-            title: result.title,
-            timestamp: result.timestamp,
-            start_ms: result.start_ms.0,
-            end_ms: result.end_ms.0,
-            open_url: result.open_url,
-            source_url: result.source_url,
-            collection_titles: result.collection_titles,
-            snippet: result.snippet,
-        })
-        .collect()
-}
-
-#[cfg(feature = "semantic")]
-fn collect_search_warnings(results: &[SearchResult], warnings: &mut Vec<String>) {
-    for warning in results
-        .iter()
-        .filter_map(|result| result.scores.as_ref())
-        .flat_map(|scores| scores.warnings.iter())
-    {
-        if !warnings.contains(warning) {
-            warnings.push(warning.clone());
-        }
-    }
-}
-
-#[cfg(feature = "semantic")]
 fn answer_provider_for_request(
     cli: &Cli,
     use_local_llm: bool,
@@ -1075,17 +978,17 @@ fn answer_provider_for_request(
             Ok(Some(provider)) => return provider,
             Ok(None) => {
                 return (
-                    Box::new(FakeAnswerSynthesizerProvider::new("fake-answer")),
-                    "fake-answer".to_string(),
-                    vec!["no local LLM model configured; used top evidence summary".to_string()],
+                    Box::new(EvidenceOnlyAnswerSynthesizerProvider::default()),
+                    "evidence-only".to_string(),
+                    vec!["no local LLM model configured; used evidence-only context".to_string()],
                 )
             }
             Err(error) => {
                 return (
-                    Box::new(FakeAnswerSynthesizerProvider::new("fake-answer")),
-                    "fake-answer".to_string(),
+                    Box::new(EvidenceOnlyAnswerSynthesizerProvider::default()),
+                    "evidence-only".to_string(),
                     vec![format!(
-                        "local LLM configuration unavailable ({error}); used top evidence summary"
+                        "local LLM configuration unavailable ({error}); used evidence-only context"
                     )],
                 )
             }
@@ -1093,8 +996,8 @@ fn answer_provider_for_request(
     }
 
     (
-        Box::new(FakeAnswerSynthesizerProvider::new("fake-answer")),
-        "fake-answer".to_string(),
+        Box::new(EvidenceOnlyAnswerSynthesizerProvider::default()),
+        "evidence-only".to_string(),
         Vec::new(),
     )
 }
@@ -1473,6 +1376,7 @@ fn semantic_doctor(cli: &Cli) -> Result<()> {
     let profiles = database.list_semantic_profiles()?;
     let models = database.list_semantic_embedding_models()?;
     let reranker_models = database.list_semantic_reranker_models()?;
+    let index_status = database.semantic_index_status(None)?;
     let retrieval_doc_count: i64 = profiles
         .iter()
         .map(|profile| profile.retrieval_doc_count)
@@ -1483,6 +1387,28 @@ fn semantic_doctor(cli: &Cli) -> Result<()> {
     println!("embedding models: {}", models.len());
     println!("reranker models: {}", reranker_models.len());
     println!("retrieval docs: {retrieval_doc_count}");
+    println!("embeddings: {}", index_status.embedding_count);
+    println!("vector rows: {}", index_status.vector_index_count);
+    println!(
+        "current embedding: {} / {}",
+        index_status
+            .embedding_provider
+            .as_deref()
+            .unwrap_or("<none>"),
+        index_status
+            .embedding_model_key
+            .as_deref()
+            .unwrap_or("<none>")
+    );
+    if profiles.is_empty() || index_status.vector_index_count == 0 {
+        println!(
+            "hint: Auto search will use lexical retrieval until you create a profile and run `fim semantic reindex --profile <profile>`"
+        );
+    } else if index_status.stale == Some(true) {
+        println!(
+            "hint: semantic index appears stale; run `fim semantic reindex --profile <profile>`"
+        );
+    }
     println!("embedding providers: fake-local, fastembed-local");
     println!("reranker providers: fake-local offline provider available");
     println!("vector backends: sqlite-vec, sqlite-blob");
@@ -2294,6 +2220,9 @@ fn print_search_results(results: &[SearchResult], explain: bool, mode: QueryMode
                 }
                 if let Some(score) = scores.reranker_score {
                     parts.push(format!("reranker={score:.3}"));
+                }
+                if !scores.warnings.is_empty() {
+                    parts.push(format!("warnings={}", scores.warnings.join(" | ")));
                 }
                 if !result.collapsed_segment_ids.is_empty() {
                     parts.push(format!("collapsed={}", result.collapsed_segment_ids.len()));

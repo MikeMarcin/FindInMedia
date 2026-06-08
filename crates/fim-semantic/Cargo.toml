@@ -16,6 +16,7 @@ low-level-ml = []
 [dependencies]
 anyhow.workspace = true
 fim-core = { path = "../fim-core" }
+fim-query = { path = "../fim-query" }
 fastembed = { version = "5.16.0", default-features = false, features = ["ort-load-dynamic"], optional = true }
 rusqlite = { workspace = true, optional = true }
 serde.workspace = true

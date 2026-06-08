@@ -133,6 +133,48 @@ fn ask_allow_degraded_falls_back_to_lexical_when_semantic_profile_is_unavailable
         .stdout(predicate::str::contains("fell back to lexical retrieval"));
 }
 
+#[cfg(feature = "semantic")]
+#[test]
+fn search_allow_degraded_retries_planned_lexical_when_semantic_profile_is_unavailable() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/simple.vtt")
+        .canonicalize()
+        .unwrap();
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["import-caption"])
+        .arg(&fixture)
+        .args(["--title", "Simple Demo"])
+        .assert()
+        .success();
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args([
+            "search",
+            "There was a video where rollback networking happened",
+            "--hybrid",
+            "--profile",
+            "missing-profile",
+            "--allow-degraded",
+            "--offline",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[00:03] Simple Demo"))
+        .stdout(predicate::str::contains("[[rollback]]"))
+        .stdout(predicate::str::contains("[[networking]]"))
+        .stderr(predicate::str::contains(
+            "fell back to planned lexical retrieval",
+        ));
+}
+
 #[cfg(all(feature = "semantic", unix))]
 #[test]
 fn local_llm_train_records_trained_model_manifest() {

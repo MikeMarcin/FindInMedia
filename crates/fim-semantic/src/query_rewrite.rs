@@ -1,4 +1,5 @@
-use anyhow::{bail, Result};
+use anyhow::Result;
+use fim_query::{plan_query, QueryPlan, QueryPlannerOptions};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryRewrite {
@@ -8,6 +9,7 @@ pub struct QueryRewrite {
     pub terms_query: String,
     pub generated_keywords: Vec<String>,
     pub warnings: Vec<String>,
+    pub query_plan: QueryPlan,
 }
 
 pub trait QueryRewriteProvider {
@@ -30,76 +32,24 @@ impl QueryRewriteProvider for HeuristicQueryRewriteProvider {
     }
 
     fn rewrite(&mut self, query: &str) -> Result<QueryRewrite> {
-        let original_query = query.trim().to_string();
-        if original_query.is_empty() {
-            bail!("search query cannot be empty");
-        }
-
-        let phrase_probes = quoted_phrases(&original_query);
-        let generated_keywords = generated_keywords(&original_query);
-        let terms_query = generated_keywords
-            .iter()
-            .map(|term| quote_fts_term(term))
-            .collect::<Vec<_>>()
-            .join(" AND ");
-        let mut warnings = Vec::new();
-        if generated_keywords.is_empty() {
-            warnings.push("heuristic query rewrite did not find searchable terms".to_string());
-        }
+        let plan = plan_query(query, &QueryPlannerOptions::default())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let terms_query = plan
+            .fts_all_terms_query
+            .clone()
+            .or_else(|| plan.fts_any_terms_query.clone())
+            .unwrap_or_default();
 
         Ok(QueryRewrite {
-            original_query: original_query.clone(),
-            semantic_query: original_query,
-            phrase_probes,
+            original_query: plan.original_query.clone(),
+            semantic_query: plan.semantic_query.clone(),
+            phrase_probes: plan.phrase_probes.clone(),
             terms_query,
-            generated_keywords,
-            warnings,
+            generated_keywords: plan.important_terms.clone(),
+            warnings: plan.warnings.clone(),
+            query_plan: plan,
         })
     }
-}
-
-fn quoted_phrases(query: &str) -> Vec<String> {
-    let mut phrases = Vec::new();
-    let mut current = String::new();
-    let mut in_quote = false;
-
-    for ch in query.chars() {
-        if ch == '"' {
-            if in_quote {
-                let phrase = current.trim();
-                if !phrase.is_empty() && !phrases.iter().any(|existing| existing == phrase) {
-                    phrases.push(phrase.to_string());
-                }
-                current.clear();
-            }
-            in_quote = !in_quote;
-            continue;
-        }
-
-        if in_quote {
-            current.push(ch);
-        }
-    }
-
-    phrases
-}
-
-fn generated_keywords(query: &str) -> Vec<String> {
-    let mut keywords = Vec::new();
-    for token in query
-        .split(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '_'))
-        .map(|term| term.trim_matches('\'').to_ascii_lowercase())
-        .filter(|term| !term.is_empty())
-    {
-        if !keywords.contains(&token) {
-            keywords.push(token);
-        }
-    }
-    keywords
-}
-
-fn quote_fts_term(term: &str) -> String {
-    format!("\"{}\"", term.replace('"', "\"\""))
 }
 
 #[cfg(test)]
@@ -114,16 +64,24 @@ mod tests {
             .unwrap();
 
         assert_eq!(rewrite.original_query, "that bit about rollback prediction");
-        assert_eq!(rewrite.semantic_query, rewrite.original_query);
+        assert_eq!(rewrite.semantic_query, "that rollback prediction");
         assert_eq!(
             rewrite.generated_keywords,
-            vec!["that", "bit", "about", "rollback", "prediction"]
+            vec!["that", "rollback", "prediction"]
         );
         assert_eq!(
             rewrite.terms_query,
-            "\"that\" AND \"bit\" AND \"about\" AND \"rollback\" AND \"prediction\""
+            "\"that\" AND \"rollback\" AND \"prediction\""
         );
         assert!(rewrite.phrase_probes.is_empty());
+        assert!(rewrite
+            .query_plan
+            .dropped_terms
+            .contains(&"bit".to_string()));
+        assert!(rewrite
+            .query_plan
+            .dropped_terms
+            .contains(&"about".to_string()));
         assert!(rewrite.warnings.is_empty());
     }
 

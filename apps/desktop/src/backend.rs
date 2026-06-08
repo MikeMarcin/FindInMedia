@@ -14,9 +14,12 @@ use fim_ingest::{
     resolve_tool_program, ImportCaptionOptions, ImportLocalMediaOptions, YoutubeImportOptions,
     YoutubeImportSummary, YoutubePlaylistImportOptions, YoutubePlaylistImportSummary,
 };
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone)]
 pub struct AppStatus {
@@ -36,6 +39,12 @@ pub struct SemanticStatusResponse {
     pub embedding_model_count: usize,
     pub reranker_model_count: usize,
     pub retrieval_doc_count: i64,
+    pub embedding_count: i64,
+    pub vector_index_count: i64,
+    pub default_profile_exists: bool,
+    pub index_stale: Option<bool>,
+    pub current_embedding_model_key: Option<String>,
+    pub current_embedding_provider: Option<String>,
     pub profiles: Vec<SemanticProfileDto>,
 }
 
@@ -136,6 +145,9 @@ pub struct LibraryAskRequest {
     pub limit: usize,
     pub allow_degraded: bool,
     pub use_local_llm: bool,
+    pub context_before_ms: i64,
+    pub context_after_ms: i64,
+    pub evidence_limit: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -145,9 +157,11 @@ pub struct LibraryAskResponse {
     pub model_key: String,
     pub weak_evidence: bool,
     pub citations: Vec<LibraryAnswerCitation>,
+    pub evidence: Vec<LibraryAnswerEvidence>,
     pub citation_summary: String,
     pub search_warnings: Vec<String>,
     pub degraded: bool,
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +178,53 @@ pub struct LibraryAnswerCitation {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct LibraryAnswerEvidence {
+    pub evidence_id: String,
+    pub segment_id: i64,
+    pub media_id: i64,
+    pub title: String,
+    pub timestamp: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub open_url: Option<String>,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ChatTurn {
+    pub role: String,
+    pub content: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ConversationSession {
+    pub session_id: String,
+    pub query: String,
+    pub turns: Vec<ChatTurn>,
+    pub cited_segment_ids: Vec<i64>,
+    pub selected_segment_id: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct LibraryAskFollowupRequest {
+    pub session_id: String,
+    pub question: String,
+    pub selected_segment_id: Option<i64>,
+    pub profile: Option<String>,
+    pub offline: bool,
+    pub allow_degraded: bool,
+    pub use_local_llm: bool,
+    pub context_before_ms: i64,
+    pub context_after_ms: i64,
+    pub evidence_limit: usize,
+}
+
+#[derive(Debug, Clone)]
 pub struct SearchFeedbackRequest {
     pub query: String,
     pub segment_id: Option<i64>,
@@ -172,7 +233,7 @@ pub struct SearchFeedbackRequest {
     pub metadata_json: Option<String>,
 }
 
-#[cfg(feature = "local-llm")]
+#[cfg(feature = "semantic")]
 type AnswerProviderSelection = (
     Box<dyn fim_semantic::AnswerSynthesizerProvider>,
     String,
@@ -261,6 +322,7 @@ pub fn semantic_status() -> Result<SemanticStatusResponse> {
     {
         let database = open_database()?;
         let profiles = database.list_semantic_profiles()?;
+        let index_status = database.semantic_index_status(None)?;
         let embedding_model_count = database.list_semantic_embedding_models()?.len();
         let reranker_model_count = database.list_semantic_reranker_models()?.len();
         let retrieval_doc_count = profiles
@@ -285,6 +347,12 @@ pub fn semantic_status() -> Result<SemanticStatusResponse> {
             embedding_model_count,
             reranker_model_count,
             retrieval_doc_count,
+            embedding_count: index_status.embedding_count,
+            vector_index_count: index_status.vector_index_count,
+            default_profile_exists: index_status.default_profile_exists,
+            index_stale: index_status.stale,
+            current_embedding_model_key: index_status.embedding_model_key,
+            current_embedding_provider: index_status.embedding_provider,
             profiles,
         })
     }
@@ -297,6 +365,12 @@ pub fn semantic_status() -> Result<SemanticStatusResponse> {
             embedding_model_count: 0,
             reranker_model_count: 0,
             retrieval_doc_count: 0,
+            embedding_count: 0,
+            vector_index_count: 0,
+            default_profile_exists: false,
+            index_stale: None,
+            current_embedding_model_key: None,
+            current_embedding_provider: None,
             profiles: Vec::new(),
         })
     }
@@ -569,118 +643,44 @@ pub fn search(request: SearchRequest) -> Result<Vec<SearchResult>> {
     })
 }
 
-#[cfg(feature = "local-llm")]
+#[cfg(feature = "semantic")]
 pub fn ask_library(request: LibraryAskRequest) -> Result<LibraryAskResponse> {
-    use fim_semantic::{
-        AnswerSynthesisInput, AnswerSynthesizerProvider, EvidenceOnlyAnswerSynthesizerProvider,
-    };
-
     let database = open_database()?;
-    let search_options = fim_query::SearchOptions {
-        query: request.question.clone(),
-        mode: fim_query::QueryMode::Hybrid,
-        semantic_profile: request.profile.clone(),
-        explain: true,
-        offline: request.offline,
+    let db_request = fim_db::LibraryAskRequest {
+        question: request.question,
+        profile: request.profile,
         media_id: request.media_id.map(MediaId),
         collection_id: request.collection_id,
         limit: request.limit,
+        offline: request.offline,
+        allow_degraded: request.allow_degraded,
+        use_local_llm: request.use_local_llm,
+        context_before_ms: request.context_before_ms,
+        context_after_ms: request.context_after_ms,
+        evidence_limit: request.evidence_limit,
     };
-    let mut degraded = false;
-    let mut search_warnings = Vec::new();
-    let results = match database.search(&search_options) {
-        Ok(results) => results,
-        Err(error) if request.allow_degraded => {
-            degraded = true;
-            search_warnings.push(format!(
-                "hybrid retrieval unavailable ({error}); fell back to lexical retrieval"
-            ));
-            database.search(&fim_query::SearchOptions {
-                mode: fim_query::QueryMode::Lexical,
-                semantic_profile: None,
-                ..search_options
-            })?
-        }
-        Err(error) => return Err(error),
-    };
-    collect_search_warnings(&results, &mut search_warnings);
-    let evidence = answer_evidence_from_results(results);
-    let input = AnswerSynthesisInput {
-        question: request.question,
-        evidence,
-    };
-    let (mut provider, mut model_key, provider_warnings) =
-        answer_provider_for_library(request.use_local_llm);
-    search_warnings.extend(provider_warnings);
-    let mut output = match provider.synthesize(&input) {
-        Ok(output) => output,
-        Err(error) => {
-            search_warnings.push(format!(
-                "answer model {model_key} unavailable ({error}); used evidence-only context"
-            ));
-            let mut provider = EvidenceOnlyAnswerSynthesizerProvider::default();
-            model_key = "Evidence-only context".to_string();
-            provider.synthesize(&input)?
-        }
-    };
-    output.search_warnings = search_warnings;
-    let citations = output
-        .citations
-        .iter()
-        .map(library_citation_from_answer)
-        .collect::<Vec<_>>();
-    let citation_summary = render_citation_summary(&citations);
-
-    Ok(LibraryAskResponse {
-        answer: output.answer,
-        model_key,
-        weak_evidence: output.weak_evidence,
-        citations,
-        citation_summary,
-        search_warnings: output.search_warnings,
-        degraded,
-    })
-}
-
-#[cfg(not(feature = "local-llm"))]
-pub fn ask_library(_request: LibraryAskRequest) -> Result<LibraryAskResponse> {
-    bail!("library ask support not compiled; rebuild desktop with `--features local-llm`")
-}
-
-#[cfg(feature = "local-llm")]
-fn answer_evidence_from_results(results: Vec<SearchResult>) -> Vec<fim_semantic::AnswerEvidence> {
-    results
-        .into_iter()
-        .enumerate()
-        .map(|(index, result)| fim_semantic::AnswerEvidence {
-            evidence_id: format!("E{}", index + 1),
-            segment_id: result.segment_id,
-            media_id: result.media_id,
-            title: result.title,
-            timestamp: result.timestamp,
-            start_ms: result.start_ms.0,
-            end_ms: result.end_ms.0,
-            open_url: result.open_url,
-            source_url: result.source_url,
-            collection_titles: result.collection_titles,
-            snippet: result.snippet,
-        })
-        .collect()
-}
-
-fn collect_search_warnings(results: &[SearchResult], warnings: &mut Vec<String>) {
-    for warning in results
-        .iter()
-        .filter_map(|result| result.scores.as_ref())
-        .flat_map(|scores| scores.warnings.iter())
-    {
-        if !warnings.contains(warning) {
-            warnings.push(warning.clone());
+    let original_question = db_request.question.clone();
+    let (mut provider, model_key, provider_warnings) =
+        answer_provider_for_library(db_request.use_local_llm);
+    let mut response =
+        database.ask_library_with_provider(db_request, provider.as_mut(), model_key)?;
+    for warning in provider_warnings {
+        if !response.search_warnings.contains(&warning) {
+            response.search_warnings.push(warning);
         }
     }
+    let mut response = library_response_from_db(response);
+    let session_id = remember_conversation_session(&original_question, &response);
+    response.session_id = Some(session_id);
+    Ok(response)
 }
 
-#[cfg(feature = "local-llm")]
+#[cfg(not(feature = "semantic"))]
+pub fn ask_library(_request: LibraryAskRequest) -> Result<LibraryAskResponse> {
+    bail!("library ask support not compiled; rebuild desktop with `--features semantic`")
+}
+
+#[cfg(feature = "semantic")]
 fn answer_provider_for_library(use_local_llm: bool) -> AnswerProviderSelection {
     if !use_local_llm || !http_local_llm_enabled() {
         return (
@@ -694,8 +694,10 @@ fn answer_provider_for_library(use_local_llm: bool) -> AnswerProviderSelection {
         Ok(Some(provider)) => provider,
         Ok(None) => (
             Box::new(fim_semantic::EvidenceOnlyAnswerSynthesizerProvider::default()),
-            "No configured embedded model".to_string(),
-            vec!["no local LLM model configured; used evidence-only context".to_string()],
+            "Evidence-only context".to_string(),
+            vec![
+                "external local LLM endpoint unconfigured; used evidence-only context".to_string(),
+            ],
         ),
         Err(error) => (
             Box::new(fim_semantic::EvidenceOnlyAnswerSynthesizerProvider::default()),
@@ -705,6 +707,269 @@ fn answer_provider_for_library(use_local_llm: bool) -> AnswerProviderSelection {
             )],
         ),
     }
+}
+
+#[cfg(feature = "semantic")]
+fn library_response_from_db(response: fim_db::LibraryAskResponse) -> LibraryAskResponse {
+    let citations = response
+        .citations
+        .into_iter()
+        .map(|citation| LibraryAnswerCitation {
+            evidence_id: citation.evidence_id,
+            segment_id: citation.segment_id.0,
+            media_id: citation.media_id.0,
+            title: citation.title,
+            timestamp: citation.timestamp,
+            start_ms: citation.start_ms,
+            end_ms: citation.end_ms,
+            open_url: citation.open_url,
+        })
+        .collect::<Vec<_>>();
+    let evidence = response
+        .evidence
+        .into_iter()
+        .map(|evidence| LibraryAnswerEvidence {
+            evidence_id: evidence.evidence_id,
+            segment_id: evidence.segment_id.0,
+            media_id: evidence.media_id.0,
+            title: evidence.title,
+            timestamp: evidence.timestamp,
+            start_ms: evidence.start_ms,
+            end_ms: evidence.end_ms,
+            open_url: evidence.open_url,
+            snippet: evidence.snippet,
+        })
+        .collect();
+
+    LibraryAskResponse {
+        answer: response.answer,
+        model_key: response.model_key,
+        weak_evidence: response.weak_evidence,
+        citations,
+        evidence,
+        citation_summary: response.citation_summary,
+        search_warnings: response.search_warnings,
+        degraded: response.degraded,
+        session_id: None,
+    }
+}
+
+#[cfg(feature = "semantic")]
+#[allow(dead_code)]
+pub fn ask_library_followup(request: LibraryAskFollowupRequest) -> Result<LibraryAskResponse> {
+    if request.question.trim().is_empty() {
+        bail!("follow-up question cannot be empty");
+    }
+    let contextual_segment_id = {
+        let sessions = conversation_sessions().lock().unwrap();
+        let session = sessions
+            .get(&request.session_id)
+            .with_context(|| format!("unknown conversation session {}", request.session_id))?;
+        request
+            .selected_segment_id
+            .or(session.selected_segment_id)
+            .or_else(|| session.cited_segment_ids.last().copied())
+    };
+
+    let lower_question = request.question.to_ascii_lowercase();
+    if references_prior_context(&lower_question) {
+        if let Some(segment_id) = contextual_segment_id {
+            use fim_semantic::AnswerSynthesizerProvider;
+
+            let database = open_database()?;
+            let evidence = database.answer_evidence_for_segment_context(
+                SegmentId(segment_id),
+                request.context_before_ms,
+                request.context_after_ms,
+            )?;
+            let input = fim_semantic::AnswerSynthesisInput {
+                question: request.question.clone(),
+                evidence: vec![evidence],
+            };
+            let mut provider = fim_semantic::EvidenceOnlyAnswerSynthesizerProvider::default();
+            let output = provider.synthesize(&input)?;
+            let db_response = fim_db::LibraryAskResponse {
+                answer: output.answer,
+                model_key: "Evidence-only context".to_string(),
+                weak_evidence: output.weak_evidence,
+                citations: output
+                    .citations
+                    .iter()
+                    .map(|citation| fim_db::LibraryAskCitation {
+                        evidence_id: citation.evidence_id.clone(),
+                        segment_id: citation.segment_id,
+                        media_id: citation.media_id,
+                        title: citation.title.clone(),
+                        timestamp: citation.timestamp.clone(),
+                        start_ms: citation.start_ms,
+                        end_ms: citation.end_ms,
+                        open_url: citation.open_url.clone(),
+                    })
+                    .collect(),
+                evidence: output.evidence,
+                citation_summary: String::new(),
+                search_warnings: Vec::new(),
+                degraded: false,
+            };
+            let mut response = library_response_from_db(db_response);
+            update_conversation_session(
+                &request.session_id,
+                &request.question,
+                &response,
+                request.selected_segment_id.or(Some(segment_id)),
+            );
+            response.session_id = Some(request.session_id);
+            return Ok(response);
+        }
+    }
+
+    let mut response = ask_library(LibraryAskRequest {
+        question: request.question.clone(),
+        profile: request.profile,
+        offline: request.offline,
+        media_id: None,
+        collection_id: None,
+        limit: request.evidence_limit.max(1),
+        allow_degraded: request.allow_degraded,
+        use_local_llm: request.use_local_llm,
+        context_before_ms: request.context_before_ms,
+        context_after_ms: request.context_after_ms,
+        evidence_limit: request.evidence_limit,
+    })?;
+    update_conversation_session(
+        &request.session_id,
+        &request.question,
+        &response,
+        request.selected_segment_id,
+    );
+    response.session_id = Some(request.session_id);
+    Ok(response)
+}
+
+#[cfg(not(feature = "semantic"))]
+#[allow(dead_code)]
+pub fn ask_library_followup(_request: LibraryAskFollowupRequest) -> Result<LibraryAskResponse> {
+    bail!("library ask support not compiled; rebuild desktop with `--features semantic`")
+}
+
+#[cfg(feature = "semantic")]
+#[allow(dead_code)]
+pub fn get_segment_context_for_followup(
+    segment_id: i64,
+    before_ms: i64,
+    after_ms: i64,
+) -> Result<String> {
+    let database = open_database()?;
+    database.segment_context_snippet(SegmentId(segment_id), before_ms, after_ms)
+}
+
+#[cfg(not(feature = "semantic"))]
+#[allow(dead_code)]
+pub fn get_segment_context_for_followup(
+    _segment_id: i64,
+    _before_ms: i64,
+    _after_ms: i64,
+) -> Result<String> {
+    bail!("library ask support not compiled; rebuild desktop with `--features semantic`")
+}
+
+#[cfg(feature = "semantic")]
+fn remember_conversation_session(question: &str, response: &LibraryAskResponse) -> String {
+    let session_id = format!("session-{}", now_millis());
+    let session = ConversationSession {
+        session_id: session_id.clone(),
+        query: question.to_string(),
+        turns: vec![
+            ChatTurn {
+                role: "user".to_string(),
+                content: question.to_string(),
+                created_at: now_timestamp(),
+            },
+            ChatTurn {
+                role: "assistant".to_string(),
+                content: response.answer.clone(),
+                created_at: now_timestamp(),
+            },
+        ],
+        cited_segment_ids: response
+            .citations
+            .iter()
+            .map(|citation| citation.segment_id)
+            .collect(),
+        selected_segment_id: None,
+    };
+    conversation_sessions()
+        .lock()
+        .unwrap()
+        .insert(session_id.clone(), session);
+    session_id
+}
+
+#[cfg(feature = "semantic")]
+#[allow(dead_code)]
+fn update_conversation_session(
+    session_id: &str,
+    question: &str,
+    response: &LibraryAskResponse,
+    selected_segment_id: Option<i64>,
+) {
+    let mut sessions = conversation_sessions().lock().unwrap();
+    let session = sessions
+        .entry(session_id.to_string())
+        .or_insert_with(|| ConversationSession {
+            session_id: session_id.to_string(),
+            query: question.to_string(),
+            turns: Vec::new(),
+            cited_segment_ids: Vec::new(),
+            selected_segment_id: None,
+        });
+    session.turns.push(ChatTurn {
+        role: "user".to_string(),
+        content: question.to_string(),
+        created_at: now_timestamp(),
+    });
+    session.turns.push(ChatTurn {
+        role: "assistant".to_string(),
+        content: response.answer.clone(),
+        created_at: now_timestamp(),
+    });
+    for citation in &response.citations {
+        if !session.cited_segment_ids.contains(&citation.segment_id) {
+            session.cited_segment_ids.push(citation.segment_id);
+        }
+    }
+    if let Some(segment_id) = selected_segment_id {
+        session.selected_segment_id = Some(segment_id);
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn conversation_sessions() -> &'static Mutex<HashMap<String, ConversationSession>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<String, ConversationSession>>> = OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(feature = "semantic")]
+#[allow(dead_code)]
+fn references_prior_context(question: &str) -> bool {
+    question.contains("before that")
+        || question.contains("right before")
+        || question.contains("after that")
+        || question.contains("right after")
+        || question.contains("previous")
+}
+
+#[cfg(feature = "semantic")]
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default()
+}
+
+#[cfg(feature = "semantic")]
+fn now_timestamp() -> String {
+    now_millis().to_string()
 }
 
 #[cfg(feature = "local-llm")]
@@ -778,35 +1043,16 @@ fn local_llm_answer_provider() -> Result<Option<AnswerProviderSelection>> {
 
     Ok(Some((Box::new(provider), model_label, Vec::new())))
 }
-#[cfg(feature = "local-llm")]
-fn library_citation_from_answer(citation: &fim_semantic::AnswerCitation) -> LibraryAnswerCitation {
-    LibraryAnswerCitation {
-        evidence_id: citation.evidence_id.clone(),
-        segment_id: citation.segment_id.0,
-        media_id: citation.media_id.0,
-        title: citation.title.clone(),
-        timestamp: citation.timestamp.clone(),
-        start_ms: citation.start_ms,
-        end_ms: citation.end_ms,
-        open_url: citation.open_url.clone(),
-    }
+
+#[cfg(all(feature = "semantic", not(feature = "local-llm")))]
+fn http_local_llm_enabled() -> bool {
+    false
 }
 
-fn render_citation_summary(citations: &[LibraryAnswerCitation]) -> String {
-    citations
-        .iter()
-        .take(4)
-        .map(|citation| {
-            let target = citation.open_url.as_deref().unwrap_or("no open URL");
-            format!(
-                "[{}] {} at {} ({target})",
-                citation.evidence_id, citation.title, citation.timestamp
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("  ")
+#[cfg(all(feature = "semantic", not(feature = "local-llm")))]
+fn local_llm_answer_provider() -> Result<Option<AnswerProviderSelection>> {
+    Ok(None)
 }
-
 pub fn get_transcript(media_id: i64) -> Result<TranscriptResponse> {
     let database = open_database()?;
     let document = database.load_transcript(MediaId(media_id))?;
@@ -889,8 +1135,10 @@ fn clip_context_response_from_provider_result(
         }
         Ok(None) => evidence_only_clip_context_response(
             input,
-            "No configured embedded model",
-            Some("no configured local LLM model; used evidence-only context".to_string()),
+            "Evidence-only context",
+            Some(
+                "external local LLM endpoint unconfigured; used evidence-only context".to_string(),
+            ),
         ),
         Err(error) => evidence_only_clip_context_response(
             input,
@@ -1029,7 +1277,7 @@ pub fn synthesize_clip_context(request: ClipContextRequest) -> Result<ClipContex
             "The strongest retrieved evidence is in {} at {}. See segment {}.",
             request.title, request.timestamp, request.segment_id
         ),
-        model_key: "No configured embedded model".to_string(),
+        model_key: "Evidence-only context".to_string(),
         weak_evidence: false,
         diagnostic: None,
     })
@@ -1361,6 +1609,92 @@ mod tests {
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "Programming Interview");
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn library_followup_fetches_db_context_from_prior_citation() {
+        let env = TestBackendEnv::new();
+        insert_backend_fixture(
+            env.data_dir(),
+            "Programming Interview",
+            "for example bjarne",
+        );
+
+        let answer = ask_library(LibraryAskRequest {
+            question: "There was a video where Alex talks about Bjarne".to_string(),
+            profile: None,
+            offline: true,
+            media_id: None,
+            collection_id: None,
+            limit: 5,
+            allow_degraded: true,
+            use_local_llm: false,
+            context_before_ms: 30_000,
+            context_after_ms: 30_000,
+            evidence_limit: 2,
+        })
+        .unwrap();
+        let session_id = answer.session_id.clone().unwrap();
+
+        let followup = ask_library_followup(LibraryAskFollowupRequest {
+            session_id,
+            question: "what did they say right before that?".to_string(),
+            selected_segment_id: None,
+            profile: None,
+            offline: true,
+            allow_degraded: true,
+            use_local_llm: false,
+            context_before_ms: 30_000,
+            context_after_ms: 30_000,
+            evidence_limit: 2,
+        })
+        .unwrap();
+        let context = get_segment_context_for_followup(1, 30_000, 30_000).unwrap();
+
+        assert_eq!(followup.citations[0].segment_id, 1);
+        assert!(followup.evidence[0].snippet.contains("selected"));
+        assert!(context.contains("for example bjarne"));
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn library_followup_without_prior_citation_uses_grounded_retrieval() {
+        let env = TestBackendEnv::new();
+        insert_backend_fixture(
+            env.data_dir(),
+            "Programming Interview",
+            "for example bjarne",
+        );
+        let session_id = format!("test-no-anchor-{}", now_millis());
+        conversation_sessions().lock().unwrap().insert(
+            session_id.clone(),
+            ConversationSession {
+                session_id: session_id.clone(),
+                query: "initial question without citations".to_string(),
+                turns: Vec::new(),
+                cited_segment_ids: Vec::new(),
+                selected_segment_id: None,
+            },
+        );
+
+        let followup = ask_library_followup(LibraryAskFollowupRequest {
+            session_id: session_id.clone(),
+            question: "what did they say right before bjarne?".to_string(),
+            selected_segment_id: None,
+            profile: None,
+            offline: true,
+            allow_degraded: true,
+            use_local_llm: false,
+            context_before_ms: 30_000,
+            context_after_ms: 30_000,
+            evidence_limit: 2,
+        })
+        .unwrap();
+
+        assert_eq!(followup.session_id.as_deref(), Some(session_id.as_str()));
+        assert_eq!(followup.citations[0].segment_id, 1);
+        assert!(followup.evidence[0].snippet.contains("bjarne"));
     }
 
     #[cfg(feature = "local-llm")]

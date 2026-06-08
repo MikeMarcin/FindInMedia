@@ -9,7 +9,7 @@ repository.workspace = true
 default = []
 semantic = ["dep:fim-semantic", "fim-semantic/semantic"]
 semantic-qwen3 = ["semantic", "fim-semantic/semantic-qwen3"]
-local-llm = ["fim-semantic/local-llm"]
+local-llm = ["semantic", "fim-semantic/local-llm"]
 experimental-gllm = ["fim-semantic/experimental-gllm"]
 
 [dependencies]

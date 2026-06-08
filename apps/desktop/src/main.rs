@@ -59,6 +59,7 @@ struct AppState {
     clip_context_generation: AtomicU64,
     library_answer_generation: AtomicU64,
     scope_collection_ids: Mutex<Vec<Option<i64>>>,
+    library_answer_citations: Mutex<Vec<backend::LibraryAnswerCitation>>,
 }
 
 #[derive(Clone)]
@@ -305,6 +306,7 @@ fn sync_video_embed(app: &AppWindow, controller: &Rc<RefCell<VideoEmbedControlle
 
 fn sync_video_embed_deferred(app: &AppWindow, controller: Rc<RefCell<VideoEmbedController>>) {
     let weak = app.as_weak();
+    // Avoid mutating the native child WebView while winit is dispatching mouse events.
     slint::Timer::single_shot(Duration::from_millis(0), move || {
         if let Some(app) = weak.upgrade() {
             sync_video_embed(&app, &controller);
@@ -339,6 +341,7 @@ fn clear_library_answer(app: &AppWindow) {
     app.set_library_answer_busy(false);
     app.set_library_answer_weak_evidence(false);
     app.set_library_answer_citation_summary(SharedString::new());
+    app.set_library_answer_citations(model(Vec::<AnswerCitationRowData>::new()));
 }
 
 #[cfg(target_os = "macos")]
@@ -598,7 +601,6 @@ fn wire_callbacks(
     let controller_for_video_host = video_controller.clone();
     app.on_video_host_changed(move || {
         if let Some(app) = weak.upgrade() {
-            sync_video_embed(&app, &controller_for_video_host);
             sync_video_embed_deferred(&app, controller_for_video_host.clone());
         }
     });
@@ -608,7 +610,7 @@ fn wire_callbacks(
     app.on_collapse_result(move || {
         if let Some(app) = weak.upgrade() {
             clear_selected_result(&app);
-            sync_video_embed(&app, &controller_for_collapse);
+            sync_video_embed_deferred(&app, controller_for_collapse.clone());
         }
     });
 
@@ -823,7 +825,7 @@ fn wire_callbacks(
                         snippet: app.get_selected_snippet().to_string(),
                     },
                 );
-                sync_video_embed(&app, &controller_for_result);
+                sync_video_embed_deferred(&app, controller_for_result.clone());
             }
         },
     );
@@ -845,7 +847,7 @@ fn wire_callbacks(
             app.set_selected_snippet(SharedString::new());
             app.set_expanded_result_index(-1);
             app.set_active_embed_url(SharedString::new());
-            sync_video_embed(&app, &controller_for_media);
+            sync_video_embed_deferred(&app, controller_for_media.clone());
             load_transcript(weak.clone(), state_for_media.clone(), media_id as i64);
         }
     });
@@ -890,6 +892,48 @@ fn wire_callbacks(
     app.on_copy_selected_url(move || {
         if let Some(app) = weak.upgrade() {
             copy_selected_url(&app);
+        }
+    });
+
+    let weak = app.as_weak();
+    let state_for_citation = state.clone();
+    app.on_open_library_answer_citation(move |index| {
+        if index < 0 {
+            return;
+        }
+        let citation = {
+            let citations = state_for_citation.library_answer_citations.lock().unwrap();
+            citations.get(index as usize).cloned()
+        };
+        let Some(citation) = citation else {
+            return;
+        };
+        if let Some(app) = weak.upgrade() {
+            record_search_feedback_best_effort(
+                app.get_search_query().to_string(),
+                Some(citation.segment_id),
+                citation.media_id,
+                "opened_answer_citation",
+            );
+        }
+        run_open_media_at(weak.clone(), citation.media_id, citation.timestamp);
+    });
+
+    let weak = app.as_weak();
+    let state_for_citation = state.clone();
+    app.on_copy_library_answer_citation_url(move |index| {
+        if index < 0 {
+            return;
+        }
+        let citation = {
+            let citations = state_for_citation.library_answer_citations.lock().unwrap();
+            citations.get(index as usize).cloned()
+        };
+        let Some(citation) = citation else {
+            return;
+        };
+        if let Some(app) = weak.upgrade() {
+            copy_library_answer_citation_url(&app, citation);
         }
     });
 
@@ -1470,7 +1514,9 @@ fn load_library_answer(
         app.set_library_answer_model(SharedString::new());
         app.set_library_answer_weak_evidence(false);
         app.set_library_answer_citation_summary(SharedString::new());
+        app.set_library_answer_citations(model(Vec::<AnswerCitationRowData>::new()));
     }
+    state.library_answer_citations.lock().unwrap().clear();
 
     thread::spawn(move || {
         let response = backend::ask_library(backend::LibraryAskRequest {
@@ -1482,6 +1528,9 @@ fn load_library_answer(
             limit,
             allow_degraded: true,
             use_local_llm: true,
+            context_before_ms: 30_000,
+            context_after_ms: 30_000,
+            evidence_limit: limit,
         });
         if state.search_generation.load(Ordering::SeqCst) != search_generation
             || state.library_answer_generation.load(Ordering::SeqCst) != answer_generation
@@ -1491,7 +1540,10 @@ fn load_library_answer(
 
         match response {
             Ok(response) => {
-                let model = library_answer_model_label(&response);
+                let model_label = library_answer_model_label(&response);
+                let citations = response.citations.clone();
+                let citation_rows = answer_citation_rows(&citations);
+                *state.library_answer_citations.lock().unwrap() = citations;
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.search_generation.load(Ordering::SeqCst) != search_generation
                         || state.library_answer_generation.load(Ordering::SeqCst)
@@ -1500,9 +1552,10 @@ fn load_library_answer(
                         return;
                     }
                     app.set_library_answer(response.answer.into());
-                    app.set_library_answer_model(model.into());
+                    app.set_library_answer_model(model_label.into());
                     app.set_library_answer_weak_evidence(response.weak_evidence);
                     app.set_library_answer_citation_summary(response.citation_summary.into());
+                    app.set_library_answer_citations(model(citation_rows));
                     app.set_library_answer_busy(false);
                 });
             }
@@ -1519,6 +1572,7 @@ fn load_library_answer(
                     app.set_library_answer_model("Top evidence".into());
                     app.set_library_answer_weak_evidence(true);
                     app.set_library_answer_citation_summary(SharedString::new());
+                    app.set_library_answer_citations(model(Vec::<AnswerCitationRowData>::new()));
                     app.set_library_answer_busy(false);
                 });
             }
@@ -1691,7 +1745,7 @@ fn load_clip_context(
             )
             .into(),
         );
-        app.set_clip_context_model("No configured embedded model".into());
+        app.set_clip_context_model("Evidence-only context".into());
     }
 }
 
@@ -1741,6 +1795,32 @@ fn copy_selected_url(app: &AppWindow) {
         }
         Err(error) => {
             app.set_error_message(format!("Failed to copy URL: {error}").into());
+            app.set_status_message(SharedString::new());
+        }
+    }
+}
+
+fn copy_library_answer_citation_url(app: &AppWindow, citation: backend::LibraryAnswerCitation) {
+    let Some(url) = citation.open_url.clone() else {
+        return;
+    };
+    if url.is_empty() {
+        return;
+    }
+
+    match ClipboardContext::new().and_then(|mut clipboard| clipboard.set_contents(url)) {
+        Ok(()) => {
+            app.set_status_message("Copied citation URL".into());
+            app.set_error_message(SharedString::new());
+            record_search_feedback_best_effort(
+                app.get_search_query().to_string(),
+                Some(citation.segment_id),
+                citation.media_id,
+                "copied_answer_citation_url",
+            );
+        }
+        Err(error) => {
+            app.set_error_message(format!("Failed to copy citation URL: {error}").into());
             app.set_status_message(SharedString::new());
         }
     }
@@ -1976,6 +2056,24 @@ fn result_rows(results: &[SearchResult], open_context_seconds: i32) -> Vec<Resul
                 has_embed: !embed_url.is_empty(),
                 embed_url: embed_url.into(),
             }
+        })
+        .collect()
+}
+
+fn answer_citation_rows(
+    citations: &[backend::LibraryAnswerCitation],
+) -> Vec<AnswerCitationRowData> {
+    citations
+        .iter()
+        .map(|citation| AnswerCitationRowData {
+            evidence_id: citation.evidence_id.clone().into(),
+            segment_id: slint_int(citation.segment_id),
+            media_id: slint_int(citation.media_id),
+            title: citation.title.clone().into(),
+            timestamp: citation.timestamp.clone().into(),
+            start_ms: slint_int(citation.start_ms),
+            end_ms: slint_int(citation.end_ms),
+            open_url: citation.open_url.clone().unwrap_or_default().into(),
         })
         .collect()
 }
@@ -2239,11 +2337,24 @@ fn semantic_summary(status: &backend::SemanticStatusResponse) -> String {
         return "Not compiled".to_string();
     }
     if status.profile_count == 0 {
-        return "Compiled, no profiles".to_string();
+        return "Semantic search is not indexed yet; using lexical retrieval.".to_string();
+    }
+    if status.retrieval_doc_count == 0
+        || status.embedding_count == 0
+        || status.vector_index_count == 0
+    {
+        return "Semantic search is not indexed yet; using lexical retrieval.".to_string();
+    }
+    if status.index_stale == Some(true) {
+        return "Semantic index is stale; Auto can use lexical retrieval until reindexed."
+            .to_string();
     }
     format!(
-        "{} profiles, {} retrieval docs",
-        status.profile_count, status.retrieval_doc_count
+        "{} profiles, {} docs, {} embeddings, {} vectors",
+        status.profile_count,
+        status.retrieval_doc_count,
+        status.embedding_count,
+        status.vector_index_count
     )
 }
 

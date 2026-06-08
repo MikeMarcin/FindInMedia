@@ -2070,6 +2070,7 @@ dependencies = [
  "anyhow",
  "fastembed",
  "fim-core",
+ "fim-query",
  "rusqlite",
  "serde",
  "serde_json",
