@@ -889,6 +889,7 @@ export component AppWindow inherits Window {
     in-out property <string> import-language: "en";
     in-out property <bool> import-refresh: false;
     in-out property <bool> import-transcribe: false;
+    in-out property <bool> import-limit-enabled: false;
     in-out property <int> import-limit: 5;
     in-out property <string> whisper-model;
     in-out property <bool> import-busy: false;
@@ -998,15 +999,6 @@ export component AppWindow inherits Window {
                                 }
                                 accepted(text) => {
                                     root.search-submitted(text);
-                                }
-                            }
-
-                            Button {
-                                text: root.search-busy ? "Searching" : "Search";
-                                width: 86px;
-                                enabled: !root.search-busy;
-                                clicked => {
-                                    root.search-submitted(root.search-query);
                                 }
                             }
 
@@ -1474,8 +1466,8 @@ export component AppWindow inherits Window {
         background: #00000088;
 
         Rectangle {
-            width: 620px;
-            height: root.error-message != "" ? 500px : 378px;
+            width: parent.width > 820px ? 760px : parent.width - 48px;
+            height: root.error-message != "" ? 534px : 424px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 9px;
@@ -1504,15 +1496,15 @@ export component AppWindow inherits Window {
                 }
 
                 Rectangle {
-                    height: 64px;
+                    height: 104px;
                     border-width: 1px;
                     border-color: Palette.border.with-alpha(70%);
                     border-radius: 8px;
                     background: Palette.control-background;
 
-                    HorizontalLayout {
+                    VerticalLayout {
                         padding: 10px;
-                        spacing: 10px;
+                        spacing: 8px;
 
                         EditLineEdit {
                             edit-action: root.edit-command-action;
@@ -1522,15 +1514,21 @@ export component AppWindow inherits Window {
                             }
                             text <=> root.import-input;
                             placeholder-text: "URL or local file path";
-                            font-size: 13pt;
+                            font-size: 11pt;
                             horizontal-stretch: 1;
                         }
 
-                        Button {
-                            text: "Choose File";
-                            enabled: !root.import-busy;
-                            clicked => {
-                                root.choose-import-file();
+                        HorizontalLayout {
+                            Text {
+                                text: "";
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: "Choose File";
+                                enabled: !root.import-busy;
+                                clicked => {
+                                    root.choose-import-file();
+                                }
                             }
                         }
                     }
@@ -1583,16 +1581,16 @@ export component AppWindow inherits Window {
                                 text: "Transcribe local media";
                                 checked <=> root.import-transcribe;
                             }
-                            Text {
-                                text: "Limit";
-                                vertical-alignment: center;
-                                color: Palette.foreground.with-alpha(64%);
+                            CheckBox {
+                                text: "Limit playlist";
+                                checked <=> root.import-limit-enabled;
                             }
                             SpinBox {
                                 value <=> root.import-limit;
                                 minimum: 1;
                                 maximum: 500;
                                 width: 94px;
+                                enabled: root.import-limit-enabled;
                             }
                         }
 

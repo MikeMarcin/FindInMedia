@@ -1313,6 +1313,104 @@ mod tests {
     }
 
     #[test]
+    fn playlist_import_without_limit_imports_all_entries() {
+        let mut database = Database::open_in_memory().unwrap();
+        let data_dir = tempfile::tempdir().unwrap();
+        let playlist_metadata = serde_json::json!({
+            "id": "PL123",
+            "title": "Full Playlist",
+            "webpage_url": "https://www.youtube.com/playlist?list=PL123",
+            "entries": [
+                {"id": "video1", "title": "First"},
+                {"id": "video2", "title": "Second"},
+                {"id": "video3", "title": "Third"}
+            ]
+        });
+        let video1_metadata = serde_json::json!({
+            "id": "video1",
+            "title": "First",
+            "webpage_url": "https://www.youtube.com/watch?v=video1"
+        });
+        let video2_metadata = serde_json::json!({
+            "id": "video2",
+            "title": "Second",
+            "webpage_url": "https://www.youtube.com/watch?v=video2"
+        });
+        let video3_metadata = serde_json::json!({
+            "id": "video3",
+            "title": "Third",
+            "webpage_url": "https://www.youtube.com/watch?v=video3"
+        });
+        let runner = SequentialFakeRunner {
+            calls: RefCell::new(Vec::new()),
+            responses: RefCell::new(VecDeque::from(vec![
+                FakeResponse {
+                    stdout: playlist_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: video1_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: String::new(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: video2_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: String::new(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: video3_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: String::new(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+            ])),
+        };
+
+        let summary = import_youtube_playlist_with_runner(
+            &mut database,
+            data_dir.path(),
+            &runner,
+            YoutubePlaylistImportOptions {
+                url: "https://www.youtube.com/playlist?list=PL123".to_string(),
+                language: "en".to_string(),
+                refresh: false,
+                limit: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(summary.imported_count, 3);
+        assert_eq!(summary.failed_count, 0);
+        assert_eq!(summary.videos.len(), 3);
+        assert_eq!(database.list_media().unwrap().len(), 3);
+        assert_eq!(runner.calls.borrow().len(), 7);
+        assert_eq!(
+            summary
+                .videos
+                .iter()
+                .map(|video| video.position)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+    }
+
+    #[test]
     fn playlist_import_skips_existing_video_without_refresh() {
         let mut database = Database::open_in_memory().unwrap();
         let data_dir = tempfile::tempdir().unwrap();

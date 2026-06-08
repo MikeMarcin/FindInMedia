@@ -1489,10 +1489,28 @@ impl Database {
             return Ok(collapse_overlapping_results(phrase_results, 7_000, limit));
         }
 
+        if let Some(prefix_query) = build_prefix_phrase_query(&options.query) {
+            let mut prefix_results = self.search_once(&prefix_query, options, limit * 4)?;
+            self.refine_results_to_query_prefix_cues(&mut prefix_results, &options.query)?;
+            if !prefix_results.is_empty() {
+                return Ok(collapse_overlapping_results(prefix_results, 7_000, limit));
+            }
+        }
+
         let terms_query = build_terms_query(&options.query)?;
         let mut term_results = self.search_once(&terms_query, options, limit * 4)?;
         self.refine_results_to_query_cues(&mut term_results, &options.query)?;
-        Ok(collapse_overlapping_results(term_results, 7_000, limit))
+        if !term_results.is_empty() {
+            return Ok(collapse_overlapping_results(term_results, 7_000, limit));
+        }
+
+        if let Some(prefix_query) = build_prefix_terms_query(&options.query) {
+            let mut prefix_results = self.search_once(&prefix_query, options, limit * 4)?;
+            self.refine_results_to_query_prefix_cues(&mut prefix_results, &options.query)?;
+            return Ok(collapse_overlapping_results(prefix_results, 7_000, limit));
+        }
+
+        Ok(Vec::new())
     }
 
     fn auto_search(&self, options: &SearchOptions, limit: usize) -> Result<Vec<SearchResult>> {
@@ -1513,6 +1531,14 @@ impl Database {
             return Ok(collapse_overlapping_results(phrase_results, 7_000, limit));
         }
 
+        if let Some(prefix_query) = build_prefix_phrase_query(&options.query) {
+            let mut prefix_results = self.search_once(&prefix_query, options, limit * 4)?;
+            self.refine_results_to_query_prefix_cues(&mut prefix_results, &options.query)?;
+            if !prefix_results.is_empty() {
+                return Ok(collapse_overlapping_results(prefix_results, 7_000, limit));
+            }
+        }
+
         #[cfg(feature = "semantic")]
         if self.semantic_search_available(options.semantic_profile.as_deref())? {
             return self.hybrid_search(options, limit);
@@ -1521,7 +1547,17 @@ impl Database {
         let terms_query = build_terms_query(&options.query)?;
         let mut term_results = self.search_once(&terms_query, options, limit * 4)?;
         self.refine_results_to_query_cues(&mut term_results, &options.query)?;
-        Ok(collapse_overlapping_results(term_results, 7_000, limit))
+        if !term_results.is_empty() {
+            return Ok(collapse_overlapping_results(term_results, 7_000, limit));
+        }
+
+        if let Some(prefix_query) = build_prefix_terms_query(&options.query) {
+            let mut prefix_results = self.search_once(&prefix_query, options, limit * 4)?;
+            self.refine_results_to_query_prefix_cues(&mut prefix_results, &options.query)?;
+            return Ok(collapse_overlapping_results(prefix_results, 7_000, limit));
+        }
+
+        Ok(Vec::new())
     }
 
     fn fuzzy_single_term_query(&self, query: &str) -> Result<Option<(String, Vec<String>)>> {
@@ -1607,6 +1643,21 @@ impl Database {
         self.refine_results_to_matching_cues(results, &terms)
     }
 
+    fn refine_results_to_query_prefix_cues(
+        &self,
+        results: &mut [SearchResult],
+        query: &str,
+    ) -> Result<()> {
+        let prefixes = query_search_terms(query);
+        if prefixes.is_empty() {
+            return Ok(());
+        }
+        for result in results {
+            self.refine_result_to_matching_prefix_cue(result, &prefixes)?;
+        }
+        Ok(())
+    }
+
     fn refine_result_to_matching_cue(
         &self,
         result: &mut SearchResult,
@@ -1650,6 +1701,85 @@ impl Database {
 
             let candidate = (start_ms, end_ms, source_kind, source_id, source_url);
             if terms.len() > 1 && !text_contains_all_query_terms(&cue_text, terms) {
+                if fallback_match.is_none() {
+                    fallback_match = Some(candidate);
+                }
+                continue;
+            }
+
+            let (start_ms, end_ms, source_kind, source_id, source_url) = candidate;
+            result.start_ms = start_ms;
+            result.end_ms = end_ms;
+            result.timestamp = start_ms.format_display();
+            result.open_url = build_open_url(
+                &source_kind,
+                source_id.as_deref(),
+                source_url.as_deref(),
+                start_ms,
+            );
+            return Ok(());
+        }
+
+        if let Some((start_ms, end_ms, source_kind, source_id, source_url)) = fallback_match {
+            result.start_ms = start_ms;
+            result.end_ms = end_ms;
+            result.timestamp = start_ms.format_display();
+            result.open_url = build_open_url(
+                &source_kind,
+                source_id.as_deref(),
+                source_url.as_deref(),
+                start_ms,
+            );
+        }
+
+        Ok(())
+    }
+
+    fn refine_result_to_matching_prefix_cue(
+        &self,
+        result: &mut SearchResult,
+        prefixes: &[String],
+    ) -> Result<()> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               cue.start_ms,
+               cue.end_ms,
+               cue.text,
+               cue.raw_text,
+               media_item.source_kind,
+               media_item.source_id,
+               media_item.source_url
+             FROM segment
+             JOIN media_item ON media_item.id = segment.media_id
+             JOIN cue start_cue ON start_cue.id = segment.cue_start_id
+             JOIN cue end_cue ON end_cue.id = segment.cue_end_id
+             JOIN cue
+               ON cue.track_id = segment.track_id
+              AND cue.position BETWEEN start_cue.position AND end_cue.position
+             WHERE segment.id = ?1
+             ORDER BY cue.start_ms",
+        )?;
+        let mut rows = statement.query(params![result.segment_id.0])?;
+        let mut fallback_match = None;
+
+        while let Some(row) = rows.next()? {
+            let cue_text: String = row.get(2)?;
+            let matched_terms = matching_text_terms_for_prefixes(&cue_text, prefixes);
+            if matched_terms.is_empty() {
+                continue;
+            }
+
+            let raw_text: String = row.get(3)?;
+            let cue_start_ms = TimeMs(row.get(0)?);
+            let start_ms =
+                timed_caption_term_start(&raw_text, &matched_terms).unwrap_or(cue_start_ms);
+            let end_ms = TimeMs(row.get(1)?);
+            let source_kind: String = row.get(4)?;
+            let source_id: Option<String> = row.get(5)?;
+            let source_url: Option<String> = row.get(6)?;
+
+            let candidate = (start_ms, end_ms, source_kind, source_id, source_url);
+            if prefixes.len() > 1 && !text_contains_all_query_prefixes(&cue_text, prefixes) {
                 if fallback_match.is_none() {
                     fallback_match = Some(candidate);
                 }
@@ -2739,8 +2869,33 @@ fn query_search_terms(query: &str) -> Vec<String> {
         .collect()
 }
 
+fn build_prefix_phrase_query(query: &str) -> Option<String> {
+    let terms = query_search_terms(query);
+    should_use_prefix_query(&terms)
+        .then(|| format!("\"{}\"*", terms.join(" ").replace('"', "\"\"")))
+}
+
+fn build_prefix_terms_query(query: &str) -> Option<String> {
+    let terms = query_search_terms(query);
+    should_use_prefix_query(&terms).then(|| {
+        terms
+            .iter()
+            .map(|term| quote_fts_prefix_term(term))
+            .collect::<Vec<_>>()
+            .join(" AND ")
+    })
+}
+
+fn should_use_prefix_query(terms: &[String]) -> bool {
+    terms.last().is_some_and(|term| term.chars().count() >= 3)
+}
+
 fn quote_fts_term(term: &str) -> String {
     format!("\"{}\"", term.replace('"', "\"\""))
+}
+
+fn quote_fts_prefix_term(term: &str) -> String {
+    format!("{}*", quote_fts_term(term))
 }
 
 fn is_fuzzy_caption_query_term(term: &str) -> bool {
@@ -2800,6 +2955,25 @@ fn text_contains_all_query_terms(text: &str, terms: &[String]) -> bool {
     terms
         .iter()
         .all(|query_term| text_terms.iter().any(|term| term == query_term))
+}
+
+fn text_contains_all_query_prefixes(text: &str, prefixes: &[String]) -> bool {
+    let text_terms = query_search_terms(text);
+    prefixes
+        .iter()
+        .all(|prefix| text_terms.iter().any(|term| term.starts_with(prefix)))
+}
+
+fn matching_text_terms_for_prefixes(text: &str, prefixes: &[String]) -> Vec<String> {
+    let mut terms = Vec::new();
+    for text_term in query_search_terms(text) {
+        if prefixes.iter().any(|prefix| text_term.starts_with(prefix))
+            && !terms.contains(&text_term)
+        {
+            terms.push(text_term);
+        }
+    }
+    terms
 }
 
 fn timed_caption_term_start(raw_text: &str, terms: &[String]) -> Option<TimeMs> {
@@ -3431,7 +3605,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_search_refines_exact_match_to_word_time() {
+    fn auto_search_refines_exact_and_prefix_match_to_word_time() {
         let mut database = Database::open_in_memory().unwrap();
         let media_id = database
             .upsert_media(&NewMediaItem {
@@ -3517,6 +3691,29 @@ mod tests {
             Some("https://www.youtube.com/watch?v=abc123&t=725s")
         );
         assert!(results[0].snippet.contains("[[scott]]"));
+
+        let prefix_results = database
+            .search(&SearchOptions {
+                query: "scot".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(prefix_results.len(), 1);
+        assert_eq!(prefix_results[0].timestamp, "12:05");
+        assert_eq!(prefix_results[0].start_ms, TimeMs(725_839));
+        assert_eq!(prefix_results[0].context_start_ms, TimeMs(700_030));
+        assert_eq!(
+            prefix_results[0].open_url.as_deref(),
+            Some("https://www.youtube.com/watch?v=abc123&t=725s")
+        );
+        assert!(prefix_results[0].snippet.contains("[[scott]]"));
     }
 
     #[test]

@@ -463,7 +463,7 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
                 source_url: None,
                 language: non_empty(app.get_import_language().to_string()),
                 refresh: Some(app.get_import_refresh()),
-                limit: Some(app.get_import_limit().max(1) as usize),
+                limit: import_limit_from_ui(app.get_import_limit_enabled(), app.get_import_limit()),
                 transcribe: Some(app.get_import_transcribe()),
                 whisper_model: non_empty(app.get_whisper_model().to_string()),
                 whisper_command: Some("whisper-cli".to_string()),
@@ -1321,6 +1321,10 @@ fn non_empty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
+fn import_limit_from_ui(enabled: bool, value: i32) -> Option<usize> {
+    enabled.then_some(value.max(1) as usize)
+}
+
 fn slugify(value: &str) -> String {
     let slug = value
         .to_ascii_lowercase()
@@ -1347,6 +1351,18 @@ fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
 mod tests {
     use super::*;
     use fim_core::{MediaId, SegmentId, TrackId};
+
+    #[test]
+    fn disabled_import_limit_imports_full_playlist() {
+        assert_eq!(import_limit_from_ui(false, 5), None);
+    }
+
+    #[test]
+    fn enabled_import_limit_uses_clamped_limit() {
+        assert_eq!(import_limit_from_ui(true, 5), Some(5));
+        assert_eq!(import_limit_from_ui(true, 0), Some(1));
+        assert_eq!(import_limit_from_ui(true, -20), Some(1));
+    }
 
     #[test]
     fn result_open_timestamp_uses_configured_context_without_crossing_boundary() {
