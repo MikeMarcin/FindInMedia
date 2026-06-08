@@ -908,15 +908,22 @@ fn wire_callbacks(
         let Some(citation) = citation else {
             return;
         };
-        if let Some(app) = weak.upgrade() {
+        let open_context_seconds = if let Some(app) = weak.upgrade() {
             record_search_feedback_best_effort(
                 app.get_search_query().to_string(),
                 Some(citation.segment_id),
                 citation.media_id,
                 "opened_answer_citation",
             );
-        }
-        run_open_media_at(weak.clone(), citation.media_id, citation.timestamp);
+            app.get_open_context_seconds()
+        } else {
+            3
+        };
+        run_open_media_at(
+            weak.clone(),
+            citation.media_id,
+            citation_open_timestamp(&citation, open_context_seconds).format_display(),
+        );
     });
 
     let weak = app.as_weak();
@@ -1519,6 +1526,7 @@ fn load_library_answer(
     state.library_answer_citations.lock().unwrap().clear();
 
     thread::spawn(move || {
+        let open_context_seconds = snapshot.open_context_seconds;
         let response = backend::ask_library(backend::LibraryAskRequest {
             question: snapshot.query,
             profile: snapshot.profile,
@@ -1542,7 +1550,7 @@ fn load_library_answer(
             Ok(response) => {
                 let model_label = library_answer_model_label(&response);
                 let citations = response.citations.clone();
-                let citation_rows = answer_citation_rows(&citations);
+                let citation_rows = answer_citation_rows(&citations, open_context_seconds);
                 *state.library_answer_citations.lock().unwrap() = citations;
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.search_generation.load(Ordering::SeqCst) != search_generation
@@ -1801,9 +1809,7 @@ fn copy_selected_url(app: &AppWindow) {
 }
 
 fn copy_library_answer_citation_url(app: &AppWindow, citation: backend::LibraryAnswerCitation) {
-    let Some(url) = citation.open_url.clone() else {
-        return;
-    };
+    let url = citation_open_url(&citation, app.get_open_context_seconds());
     if url.is_empty() {
         return;
     }
@@ -2062,6 +2068,7 @@ fn result_rows(results: &[SearchResult], open_context_seconds: i32) -> Vec<Resul
 
 fn answer_citation_rows(
     citations: &[backend::LibraryAnswerCitation],
+    open_context_seconds: i32,
 ) -> Vec<AnswerCitationRowData> {
     citations
         .iter()
@@ -2073,9 +2080,28 @@ fn answer_citation_rows(
             timestamp: citation.timestamp.clone().into(),
             start_ms: slint_int(citation.start_ms),
             end_ms: slint_int(citation.end_ms),
-            open_url: citation.open_url.clone().unwrap_or_default().into(),
+            open_url: citation_open_url(citation, open_context_seconds).into(),
         })
         .collect()
+}
+
+fn citation_open_timestamp(
+    citation: &backend::LibraryAnswerCitation,
+    open_context_seconds: i32,
+) -> TimeMs {
+    let context_ms = i64::from(open_context_seconds.clamp(0, 30)) * 1_000;
+    let bounded_start = citation.start_ms.saturating_sub(context_ms);
+    TimeMs(bounded_start.max(citation.context_start_ms).max(0))
+}
+
+fn citation_open_url(
+    citation: &backend::LibraryAnswerCitation,
+    open_context_seconds: i32,
+) -> String {
+    let Some(url) = &citation.open_url else {
+        return String::new();
+    };
+    retime_url(url, citation_open_timestamp(citation, open_context_seconds))
 }
 
 fn result_open_timestamp(result: &SearchResult, open_context_seconds: i32) -> TimeMs {
@@ -2657,6 +2683,28 @@ mod tests {
             "https://www.youtube.com/watch?v=k-meLQaYP5Y&t=1908s"
         );
         assert_eq!(result_open_timestamp(&result, 30), TimeMs(1_894_230));
+    }
+
+    #[test]
+    fn citation_open_timestamp_uses_configured_context_without_crossing_boundary() {
+        let citation = backend::LibraryAnswerCitation {
+            evidence_id: "E1".to_string(),
+            segment_id: 52,
+            media_id: 1,
+            title: "Programming Conversations Lecture 1 Part 1".to_string(),
+            timestamp: "31:51".to_string(),
+            start_ms: 1_911_720,
+            end_ms: 1_913_870,
+            context_start_ms: 1_894_230,
+            open_url: Some("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=1911s".to_string()),
+        };
+
+        assert_eq!(citation_open_timestamp(&citation, 3), TimeMs(1_908_720));
+        assert_eq!(
+            citation_open_url(&citation, 3),
+            "https://www.youtube.com/watch?v=k-meLQaYP5Y&t=1908s"
+        );
+        assert_eq!(citation_open_timestamp(&citation, 30), TimeMs(1_894_230));
     }
 
     #[test]

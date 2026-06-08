@@ -10,6 +10,7 @@ pub struct AnswerEvidence {
     pub timestamp: String,
     pub start_ms: i64,
     pub end_ms: i64,
+    pub context_start_ms: i64,
     pub open_url: Option<String>,
     pub source_url: Option<String>,
     pub collection_titles: Vec<String>,
@@ -31,6 +32,7 @@ pub struct AnswerCitation {
     pub timestamp: String,
     pub start_ms: i64,
     pub end_ms: i64,
+    pub context_start_ms: i64,
     pub open_url: Option<String>,
 }
 
@@ -81,6 +83,7 @@ pub fn citations_from_evidence(evidence: &[AnswerEvidence]) -> Vec<AnswerCitatio
             timestamp: evidence.timestamp.clone(),
             start_ms: evidence.start_ms,
             end_ms: evidence.end_ms,
+            context_start_ms: evidence.context_start_ms,
             open_url: evidence.open_url.clone(),
         })
         .collect()
@@ -188,6 +191,7 @@ mod tests {
             timestamp: "13:42".to_string(),
             start_ms: 822_000,
             end_ms: 825_000,
+            context_start_ms: 820_000,
             open_url: Some("https://example.com/watch?t=822s".to_string()),
             source_url: Some("https://example.com/watch".to_string()),
             collection_titles: vec!["Conference".to_string()],
@@ -206,6 +210,7 @@ mod tests {
         assert_eq!(citations[0].timestamp, "13:42");
         assert_eq!(citations[0].start_ms, 822_000);
         assert_eq!(citations[0].end_ms, 825_000);
+        assert_eq!(citations[0].context_start_ms, 820_000);
         assert_eq!(
             citations[0].open_url.as_deref(),
             Some("https://example.com/watch?t=822s")

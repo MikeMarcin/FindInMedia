@@ -420,6 +420,7 @@ mod tests {
                 timestamp: "35:55".to_string(),
                 start_ms: 2_155_000,
                 end_ms: 2_158_000,
+                context_start_ms: 2_152_000,
                 open_url: Some("https://example.com/watch?t=2155s".to_string()),
                 source_url: Some("https://example.com/watch".to_string()),
                 collection_titles: vec!["Talks".to_string()],

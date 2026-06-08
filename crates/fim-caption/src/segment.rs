@@ -12,6 +12,7 @@ pub struct SegmentOptions {
     pub max_chars: usize,
     pub overlap_cues: usize,
     pub overlap_ms: i64,
+    pub deoverlap_rolling_captions: bool,
 }
 
 impl Default for SegmentOptions {
@@ -24,6 +25,7 @@ impl Default for SegmentOptions {
             max_chars: 1_200,
             overlap_cues: 2,
             overlap_ms: 5_000,
+            deoverlap_rolling_captions: false,
         }
     }
 }
@@ -38,12 +40,10 @@ pub fn build_segments(cues: &[PersistedCue], options: SegmentOptions) -> Vec<Seg
 
     while start_index < cues.len() {
         let mut end_index = start_index;
-        let mut text_parts = Vec::new();
 
         while end_index < cues.len() {
             let cue = &cues[end_index];
-            text_parts.push(cue.text.as_str());
-            let text = text_parts.join(" ");
+            let text = segment_text(&cues[start_index..=end_index], options);
             let duration = cue.end_ms.0 - cues[start_index].start_ms.0;
             let sentence_boundary = ends_with_sentence_punctuation(&cue.text);
             let should_stop = (duration >= options.min_duration_ms
@@ -60,11 +60,7 @@ pub fn build_segments(cues: &[PersistedCue], options: SegmentOptions) -> Vec<Seg
             end_index += 1;
         }
 
-        let text = cues[start_index..=end_index]
-            .iter()
-            .map(|cue| cue.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = segment_text(&cues[start_index..=end_index], options);
 
         segments.push(SegmentDraft {
             position: segments.len() as i64,
@@ -109,6 +105,49 @@ fn ends_with_sentence_punctuation(text: &str) -> bool {
         .is_some_and(|ch| matches!(ch, '.' | '!' | '?' | ':' | ';'))
 }
 
+fn segment_text(cues: &[PersistedCue], options: SegmentOptions) -> String {
+    if !options.deoverlap_rolling_captions {
+        return cues
+            .iter()
+            .map(|cue| cue.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+
+    let mut parts = Vec::new();
+    let mut previous = "";
+    for cue in cues {
+        let suffix = rolling_caption_suffix(previous, &cue.text);
+        if !suffix.is_empty() {
+            parts.push(suffix);
+        }
+        previous = &cue.text;
+    }
+    parts.join(" ")
+}
+
+fn rolling_caption_suffix(previous: &str, current: &str) -> String {
+    let previous_words = previous.split_whitespace().collect::<Vec<_>>();
+    let current_words = current.split_whitespace().collect::<Vec<_>>();
+    let max_overlap = previous_words.len().min(current_words.len());
+
+    for overlap in (1..=max_overlap).rev() {
+        let previous_suffix = &previous_words[previous_words.len() - overlap..];
+        let current_prefix = &current_words[..overlap];
+        if words_match(previous_suffix, current_prefix) {
+            return current_words[overlap..].join(" ");
+        }
+    }
+
+    current.to_string()
+}
+
+fn words_match(left: &[&str], right: &[&str]) -> bool {
+    left.iter()
+        .zip(right)
+        .all(|(left, right)| left.eq_ignore_ascii_case(right))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,6 +179,7 @@ mod tests {
             max_chars: 120,
             overlap_cues: 2,
             overlap_ms: 5_000,
+            deoverlap_rolling_captions: false,
         };
         let segments = build_segments(&cues, options);
 
@@ -147,5 +187,69 @@ mod tests {
             .iter()
             .any(|segment| segment.normalized_text.contains("rollback networking")));
         assert!(segments.len() > 1);
+    }
+
+    #[test]
+    fn deoverlaps_rolling_caption_cues_when_enabled() {
+        let cues = [
+            "faster red black tree people tried for example bjarne and",
+            "people tried for example bjarne and",
+            "people tried for example bjarne and bunch of his colleagues",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| PersistedCue {
+            id: CueId(index as i64 + 1),
+            track_id: TrackId(1),
+            position: index as i64,
+            start_ms: TimeMs(index as i64 * 1_000),
+            end_ms: TimeMs(index as i64 * 1_000 + 1_000),
+            text: text.to_string(),
+            raw_text: text.to_string(),
+        })
+        .collect::<Vec<_>>();
+
+        let options = SegmentOptions {
+            min_duration_ms: 1_000,
+            deoverlap_rolling_captions: true,
+            ..SegmentOptions::default()
+        };
+        let segments = build_segments(&cues, options);
+
+        assert_eq!(
+            segments[0].text,
+            "faster red black tree people tried for example bjarne and bunch of his colleagues"
+        );
+        assert_eq!(segments[0].text.matches("bjarne").count(), 1);
+    }
+
+    #[test]
+    fn preserves_rolling_caption_repeats_when_disabled() {
+        let cues = [
+            "people tried for example bjarne and",
+            "people tried for example bjarne and bunch",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| PersistedCue {
+            id: CueId(index as i64 + 1),
+            track_id: TrackId(1),
+            position: index as i64,
+            start_ms: TimeMs(index as i64 * 1_000),
+            end_ms: TimeMs(index as i64 * 1_000 + 1_000),
+            text: text.to_string(),
+            raw_text: text.to_string(),
+        })
+        .collect::<Vec<_>>();
+
+        let segments = build_segments(
+            &cues,
+            SegmentOptions {
+                min_duration_ms: 1_000,
+                ..SegmentOptions::default()
+            },
+        );
+
+        assert_eq!(segments[0].text.matches("bjarne").count(), 2);
     }
 }

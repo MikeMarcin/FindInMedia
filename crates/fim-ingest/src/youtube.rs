@@ -432,7 +432,7 @@ pub fn import_youtube_video_with_runner<R: ToolRunner>(
         },
         &cues,
     )?;
-    let segments = build_segments(&persisted_cues, SegmentOptions::default());
+    let segments = build_segments(&persisted_cues, youtube_segment_options(candidate.is_auto));
     database.replace_segments(media_id, track_id, &segments)?;
 
     Ok(YoutubeImportSummary {
@@ -457,7 +457,10 @@ fn existing_youtube_import_summary(
     let Ok(document) = database.load_transcript(media_id) else {
         return Ok(None);
     };
-    let segments = build_segments(&document.cues, SegmentOptions::default());
+    let segments = build_segments(
+        &document.cues,
+        youtube_segment_options(document.track.kind == "auto_captions"),
+    );
     Ok(Some(YoutubeImportSummary {
         media_id,
         track_id: Some(document.track.id),
@@ -473,6 +476,13 @@ fn existing_youtube_import_summary(
             .into_owned(),
         caption_artifact_path: document.track.source_path,
     }))
+}
+
+fn youtube_segment_options(is_auto_caption: bool) -> SegmentOptions {
+    SegmentOptions {
+        deoverlap_rolling_captions: is_auto_caption,
+        ..SegmentOptions::default()
+    }
 }
 
 pub fn yt_dlp_video_metadata_args(url: &str) -> Vec<String> {
@@ -1109,6 +1119,65 @@ mod tests {
             Some("https://www.youtube.com/watch?v=abc123&t=1s")
         );
         assert_eq!(runner.calls.borrow().len(), 2);
+    }
+
+    #[test]
+    fn imports_youtube_auto_caption_with_rolling_text_deoverlapped() {
+        let mut database = Database::open_in_memory().unwrap();
+        let data_dir = tempfile::tempdir().unwrap();
+        let metadata = serde_json::json!({
+            "id": "auto123",
+            "title": "Auto Caption Talk",
+            "uploader": "Example Channel",
+            "webpage_url": "https://www.youtube.com/watch?v=auto123",
+            "duration": 12.0,
+            "automatic_captions": {
+                "en": [{"ext": "vtt"}]
+            }
+        });
+        let runner = FakeRunner {
+            calls: RefCell::new(Vec::new()),
+            stdout: metadata.to_string(),
+            caption_name: Some("auto123.en.auto.vtt".to_string()),
+            caption_body: "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nfaster red black tree people tried for example bjarne and\n\n00:00:03.000 --> 00:00:04.000\npeople tried for example bjarne and\n\n00:00:04.000 --> 00:00:06.000\npeople tried for example bjarne and bunch of his colleagues\n".to_string(),
+        };
+
+        let summary = import_youtube_video_with_runner(
+            &mut database,
+            data_dir.path(),
+            &runner,
+            YoutubeImportOptions {
+                url: "https://www.youtube.com/watch?v=auto123".to_string(),
+                language: "en".to_string(),
+                refresh: false,
+            },
+        )
+        .unwrap();
+
+        assert!(summary.indexed);
+        assert!(summary
+            .caption_artifact_path
+            .unwrap()
+            .ends_with("en.auto.vtt"));
+        let results = database
+            .search(&SearchOptions {
+                query: "bjarne".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Auto Caption Talk");
+        assert_eq!(results[0].snippet.matches("bjarne").count(), 1);
+        assert!(!results[0]
+            .snippet
+            .contains("bjarne]] and people tried for example"));
     }
 
     #[test]

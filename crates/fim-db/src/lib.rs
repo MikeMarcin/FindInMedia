@@ -151,6 +151,7 @@ pub struct LibraryAskCitation {
     pub timestamp: String,
     pub start_ms: i64,
     pub end_ms: i64,
+    pub context_start_ms: i64,
     pub open_url: Option<String>,
 }
 
@@ -1668,6 +1669,7 @@ impl Database {
                     timestamp: result.timestamp,
                     start_ms: result.start_ms.0,
                     end_ms: result.end_ms.0,
+                    context_start_ms: result.context_start_ms.0,
                     open_url: result.open_url,
                     source_url: result.source_url,
                     collection_titles: result.collection_titles,
@@ -1792,6 +1794,7 @@ impl Database {
             timestamp: start_ms.format_display(),
             start_ms: start_ms.0,
             end_ms: end_ms.0,
+            context_start_ms: start_ms.0,
             open_url: build_open_url(
                 &source_kind,
                 source_id.as_deref(),
@@ -3488,6 +3491,7 @@ fn library_ask_citation_from_answer(citation: &AnswerCitation) -> LibraryAskCita
         timestamp: citation.timestamp.clone(),
         start_ms: citation.start_ms,
         end_ms: citation.end_ms,
+        context_start_ms: citation.context_start_ms,
         open_url: citation.open_url.clone(),
     }
 }
@@ -5388,6 +5392,11 @@ mod tests {
         assert_eq!(response.citations.len(), 1);
         assert_eq!(response.citations[0].media_id, media_id);
         assert_eq!(response.citations[0].segment_id, SegmentId(1));
+        assert!(response.citations[0].context_start_ms <= response.citations[0].start_ms);
+        assert_eq!(
+            response.citations[0].context_start_ms,
+            response.evidence[0].context_start_ms
+        );
         assert_eq!(
             response.citations[0].open_url.as_deref(),
             Some("https://www.youtube.com/watch?v=ask-bjarne&t=10s")

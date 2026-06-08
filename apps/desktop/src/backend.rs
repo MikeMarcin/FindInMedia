@@ -174,6 +174,7 @@ pub struct LibraryAnswerCitation {
     pub timestamp: String,
     pub start_ms: i64,
     pub end_ms: i64,
+    pub context_start_ms: i64,
     pub open_url: Option<String>,
 }
 
@@ -722,6 +723,7 @@ fn library_response_from_db(response: fim_db::LibraryAskResponse) -> LibraryAskR
             timestamp: citation.timestamp,
             start_ms: citation.start_ms,
             end_ms: citation.end_ms,
+            context_start_ms: citation.context_start_ms,
             open_url: citation.open_url,
         })
         .collect::<Vec<_>>();
@@ -803,6 +805,7 @@ pub fn ask_library_followup(request: LibraryAskFollowupRequest) -> Result<Librar
                         timestamp: citation.timestamp.clone(),
                         start_ms: citation.start_ms,
                         end_ms: citation.end_ms,
+                        context_start_ms: citation.context_start_ms,
                         open_url: citation.open_url.clone(),
                     })
                     .collect(),
@@ -1091,6 +1094,7 @@ pub fn synthesize_clip_context(request: ClipContextRequest) -> Result<ClipContex
             timestamp: request.timestamp,
             start_ms: request.start_ms,
             end_ms: request.end_ms,
+            context_start_ms: request.start_ms,
             open_url: None,
             source_url: None,
             collection_titles: Vec::new(),
@@ -1738,6 +1742,7 @@ mod tests {
                 timestamp: "00:01".to_string(),
                 start_ms: 1_000,
                 end_ms: 4_000,
+                context_start_ms: 1_000,
                 open_url: None,
                 source_url: None,
                 collection_titles: Vec::new(),
