@@ -205,23 +205,164 @@ component SettingsNavItem inherits Rectangle {
     in property <bool> active;
     callback clicked();
 
-    height: 38px;
-    border-radius: 8px;
-    background: root.active ? Palette.selection-background.with-alpha(22%) : #00000000;
+    height: 32px;
+    border-radius: 7px;
+    background: root.active ? Palette.selection-background.with-alpha(18%) : #00000000;
+    border-width: root.active ? 1px : 0px;
+    border-color: Palette.border.with-alpha(32%);
 
     Text {
         text: root.value;
-        color: root.active ? Palette.foreground : Palette.foreground.with-alpha(72%);
-        font-size: 12pt;
-        font-weight: root.active ? 700 : 600;
-        x: 14px;
-        width: parent.width - 28px;
+        color: root.active ? Palette.foreground : Palette.foreground.with-alpha(66%);
+        font-size: 10pt;
+        font-weight: root.active ? 720 : 620;
+        x: 12px;
+        width: parent.width - 24px;
         vertical-alignment: center;
     }
 
     TouchArea {
         clicked => {
             root.clicked();
+        }
+    }
+}
+
+component SettingsPageHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> detail;
+
+    spacing: 3px;
+
+    Text {
+        text: root.title;
+        font-size: 18pt;
+        font-weight: 800;
+    }
+    Text {
+        text: root.detail;
+        color: Palette.foreground.with-alpha(58%);
+        font-size: 10pt;
+        wrap: word-wrap;
+    }
+}
+
+component SettingsCard inherits Rectangle {
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Palette.border.with-alpha(38%);
+    background: Palette.control-background;
+}
+
+component StatusBadge inherits Rectangle {
+    in property <string> value;
+    in property <int> tone: 0;
+
+    height: 22px;
+    min-width: 74px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.tone == 1 ? #3a8f5a : root.tone == 2 ? #99743a : root.tone == 3 ? #9a4747 : Palette.border.with-alpha(44%);
+    background: root.tone == 1 ? #2e6f49 : root.tone == 2 ? #6f552e : root.tone == 3 ? #6f2e2e : Palette.selection-background.with-alpha(16%);
+
+    Text {
+        text: root.value;
+        color: root.tone == 0 ? Palette.foreground.with-alpha(76%) : #ffffff;
+        font-size: 8pt;
+        font-weight: 760;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component SettingsRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <string> badge: "";
+    in property <int> badge-tone: 0;
+
+    min-height: 56px;
+    background: #00000000;
+
+    HorizontalLayout {
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 12px;
+
+        VerticalLayout {
+            spacing: 3px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.label;
+                font-size: 10pt;
+                font-weight: 720;
+                color: Palette.foreground.with-alpha(88%);
+            }
+            Text {
+                text: root.detail;
+                color: Palette.foreground.with-alpha(60%);
+                font-size: 9pt;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.badge != "" : StatusBadge {
+            value: root.badge;
+            tone: root.badge-tone;
+        }
+    }
+}
+
+component PathRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    callback copy-requested(string);
+    callback reveal-requested(string);
+
+    min-height: 62px;
+    background: #00000000;
+
+    HorizontalLayout {
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 12px;
+
+        VerticalLayout {
+            spacing: 3px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.label;
+                font-size: 10pt;
+                font-weight: 720;
+                color: Palette.foreground.with-alpha(88%);
+            }
+            Text {
+                text: root.value;
+                color: Palette.foreground.with-alpha(60%);
+                font-size: 9pt;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                text: "Copy";
+                enabled: root.value != "" && root.value != "Loading";
+                clicked => {
+                    root.copy-requested(root.value);
+                }
+            }
+            Button {
+                text: "Reveal";
+                enabled: root.value != "" && root.value != "Loading";
+                clicked => {
+                    root.reveal-requested(root.value);
+                }
+            }
         }
     }
 }
@@ -249,14 +390,26 @@ export component SettingsWindow inherits Window {
     in-out property <string> database-path: "Loading";
     in-out property <string> data-dir: "Loading";
     in-out property <string> ytdlp-status: "Checking";
+    in-out property <bool> ytdlp-available: false;
     in-out property <string> ffmpeg-status: "Checking";
+    in-out property <bool> ffmpeg-available: false;
     in-out property <string> semantic-status: "Checking";
+    in-out property <string> semantic-status-badge: "Checking";
+    in-out property <int> semantic-status-tone: 0;
     in-out property <string> local-llm-status: "Checking";
+    in-out property <string> local-llm-status-badge: "Checking";
+    in-out property <int> local-llm-status-tone: 0;
     in-out property <bool> local-llm-busy: false;
+    in-out property <bool> app-status-busy: false;
+    in-out property <string> settings-message;
+    in-out property <bool> settings-message-is-error: false;
 
     callback apply-settings();
     callback theme-changed(int);
     callback close-requested();
+    callback copy-settings-value(string);
+    callback reveal-settings-path(string);
+    callback refresh-app-status();
     callback refresh-local-llm-status();
     callback export-local-llm-training();
 
@@ -276,12 +429,12 @@ export component SettingsWindow inherits Window {
             spacing: 0px;
 
             Rectangle {
-                width: 190px;
+                width: 176px;
                 background: Palette.background;
 
                 VerticalLayout {
-                    padding: 18px;
-                    spacing: 8px;
+                    padding: 16px;
+                    spacing: 7px;
 
                     SettingsNavItem {
                         value: "General";
@@ -333,72 +486,114 @@ export component SettingsWindow inherits Window {
                 horizontal-stretch: 1;
 
                 VerticalLayout {
-                    padding: 24px;
-                    spacing: 16px;
+                    padding-top: 22px;
+                    padding-bottom: 16px;
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    spacing: 12px;
 
                 if root.active-section == 0 : VerticalLayout {
-                    spacing: 14px;
+                    spacing: 12px;
 
-                    Text {
-                        text: "General";
-                        font-size: 18pt;
-                        font-weight: 800;
+                    SettingsPageHeader {
+                        title: "General";
+                        detail: "Storage and health for this local library.";
                     }
 
-                    Rectangle {
-                        height: 276px;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Palette.border.with-alpha(45%);
-                        background: Palette.control-background;
+                    SettingsCard {
+                        min-height: 162px;
 
                         VerticalLayout {
                             padding: 14px;
-                            spacing: 10px;
+                            spacing: 0px;
 
-                            SectionLabel { value: "APPLICATION"; }
-                            Text { text: "Database"; font-weight: 700; }
-                            Text { text: root.database-path; wrap: word-wrap; color: Palette.foreground.with-alpha(66%); }
-                            Text { text: "Data directory"; font-weight: 700; }
-                            Text { text: root.data-dir; wrap: word-wrap; color: Palette.foreground.with-alpha(66%); }
-                            Text { text: "yt-dlp: " + root.ytdlp-status; color: Palette.foreground.with-alpha(78%); }
-                            Text { text: "ffmpeg: " + root.ffmpeg-status; color: Palette.foreground.with-alpha(78%); }
-                            Text { text: "Semantic: " + root.semantic-status; wrap: word-wrap; color: Palette.foreground.with-alpha(78%); }
-                            Text { text: "Local LLM: " + root.local-llm-status; wrap: word-wrap; color: Palette.foreground.with-alpha(78%); }
+                            SectionLabel { value: "STORAGE"; }
+                            PathRow {
+                                label: "Database";
+                                value: root.database-path;
+                                copy-requested(value) => {
+                                    root.copy-settings-value(value);
+                                }
+                                reveal-requested(value) => {
+                                    root.reveal-settings-path(value);
+                                }
+                            }
+                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                            PathRow {
+                                label: "Data directory";
+                                value: root.data-dir;
+                                copy-requested(value) => {
+                                    root.copy-settings-value(value);
+                                }
+                                reveal-requested(value) => {
+                                    root.reveal-settings-path(value);
+                                }
+                            }
                         }
                     }
 
-                    Rectangle {
-                        height: 92px;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Palette.border.with-alpha(45%);
-                        background: Palette.control-background;
+                    SettingsCard {
+                        min-height: 250px;
 
                         VerticalLayout {
                             padding: 14px;
-                            spacing: 8px;
-                            SectionLabel { value: "ABOUT"; }
-                            AboutSlint {}
+                            spacing: 0px;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                SectionLabel {
+                                    value: "HEALTH";
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: root.app-status-busy ? "Refreshing" : "Refresh";
+                                    enabled: !root.app-status-busy;
+                                    clicked => {
+                                        root.refresh-app-status();
+                                    }
+                                }
+                            }
+                            SettingsRow {
+                                label: "yt-dlp";
+                                detail: root.ytdlp-status;
+                                badge: root.ytdlp-available ? "Ready" : "Missing";
+                                badge-tone: root.ytdlp-available ? 1 : 3;
+                            }
+                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                            SettingsRow {
+                                label: "ffmpeg";
+                                detail: root.ffmpeg-status;
+                                badge: root.ffmpeg-available ? "Ready" : "Missing";
+                                badge-tone: root.ffmpeg-available ? 1 : 3;
+                            }
+                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                            SettingsRow {
+                                label: "Semantic";
+                                detail: root.semantic-status;
+                                badge: root.semantic-status-badge;
+                                badge-tone: root.semantic-status-tone;
+                            }
+                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                            SettingsRow {
+                                label: "Local LLM";
+                                detail: root.local-llm-status;
+                                badge: root.local-llm-status-badge;
+                                badge-tone: root.local-llm-status-tone;
+                            }
                         }
                     }
                 }
 
                 if root.active-section == 1 : VerticalLayout {
-                    spacing: 14px;
+                    spacing: 12px;
 
-                    Text {
-                        text: "Appearance";
-                        font-size: 18pt;
-                        font-weight: 800;
+                    SettingsPageHeader {
+                        title: "Appearance";
+                        detail: "Choose how the desktop app follows system color settings.";
                     }
 
-                    Rectangle {
-                        height: 92px;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Palette.border.with-alpha(45%);
-                        background: Palette.control-background;
+                    SettingsCard {
+                        min-height: 92px;
 
                         HorizontalLayout {
                             padding: 14px;
@@ -423,20 +618,15 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.active-section == 2 : VerticalLayout {
-                    spacing: 14px;
+                    spacing: 12px;
 
-                    Text {
-                        text: "Search";
-                        font-size: 18pt;
-                        font-weight: 800;
+                    SettingsPageHeader {
+                        title: "Search";
+                        detail: "Defaults for retrieval mode, semantic profiles, and result opening.";
                     }
 
-                    Rectangle {
-                        height: 270px;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Palette.border.with-alpha(45%);
-                        background: Palette.control-background;
+                    SettingsCard {
+                        min-height: 270px;
 
                         VerticalLayout {
                             padding: 14px;
@@ -483,20 +673,15 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.active-section == 3 : VerticalLayout {
-                    spacing: 14px;
+                    spacing: 12px;
 
-                    Text {
-                        text: "Export";
-                        font-size: 18pt;
-                        font-weight: 800;
+                    SettingsPageHeader {
+                        title: "Export";
+                        detail: "Transcript export format and optional local cleanup command.";
                     }
 
-                    Rectangle {
-                        height: 260px;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Palette.border.with-alpha(45%);
-                        background: Palette.control-background;
+                    SettingsCard {
+                        min-height: 260px;
 
                         VerticalLayout {
                             padding: 14px;
@@ -531,20 +716,15 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.active-section == 4 : VerticalLayout {
-                    spacing: 14px;
+                    spacing: 12px;
 
-                    Text {
-                        text: "Local LLM";
-                        font-size: 18pt;
-                        font-weight: 800;
+                    SettingsPageHeader {
+                        title: "Local LLM";
+                        detail: "Status and export tools for the library-trained local model.";
                     }
 
-                    Rectangle {
-                        height: 156px;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: Palette.border.with-alpha(45%);
-                        background: Palette.control-background;
+                    SettingsCard {
+                        min-height: 156px;
 
                         VerticalLayout {
                             padding: 14px;
@@ -575,6 +755,14 @@ export component SettingsWindow inherits Window {
 
                 Rectangle { vertical-stretch: 1; }
 
+                if root.settings-message != "" : Text {
+                    text: root.settings-message;
+                    color: root.settings-message-is-error ? #d4483b : Palette.foreground.with-alpha(62%);
+                    font-size: 9pt;
+                    wrap: word-wrap;
+                    horizontal-alignment: right;
+                }
+
                 HorizontalLayout {
                     alignment: end;
                     spacing: 10px;
@@ -596,6 +784,84 @@ export component SettingsWindow inherits Window {
             }
         }
     }
+    }
+}
+
+export component AboutWindow inherits Window {
+    title: "About Find in Media";
+    icon: @image-url("../assets/FindInMedia.png");
+    preferred-width: 480px;
+    preferred-height: 520px;
+    min-width: 420px;
+    min-height: 460px;
+
+    in-out property <string> app-version: "0.1.0";
+    callback open-game-core-tech-website();
+    callback open-project-repository();
+
+    background: Palette.background;
+
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        background: Palette.background;
+
+        VerticalLayout {
+            padding: 28px;
+            spacing: 10px;
+            alignment: center;
+
+            Image {
+                source: @image-url("../assets/GameCoreTechLogo.png");
+                width: 160px;
+                height: 160px;
+                image-fit: contain;
+            }
+            Text {
+                text: "Find in Media";
+                font-size: 18pt;
+                font-weight: 800;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Version " + root.app-version;
+                color: Palette.foreground.with-alpha(62%);
+                font-size: 10pt;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "Local search for timestamped spoken media.";
+                color: Palette.foreground.with-alpha(70%);
+                font-size: 10pt;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: "Made by Game Core Tech";
+                color: Palette.foreground.with-alpha(86%);
+                font-size: 11pt;
+                font-weight: 650;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: center;
+
+                Button {
+                    text: "gamecoretech.com";
+                    clicked => {
+                        root.open-game-core-tech-website();
+                    }
+                }
+                Button {
+                    text: "Repository";
+                    clicked => {
+                        root.open-project-repository();
+                    }
+                }
+            }
+            AboutSlint {}
+        }
     }
 }
 
@@ -1508,9 +1774,15 @@ export component AppWindow inherits Window {
     in-out property <string> database-path: "Loading";
     in-out property <string> data-dir: "Loading";
     in-out property <string> ytdlp-status: "Checking";
+    in-out property <bool> ytdlp-available: false;
     in-out property <string> ffmpeg-status: "Checking";
+    in-out property <bool> ffmpeg-available: false;
     in-out property <string> semantic-status: "Checking";
+    in-out property <string> semantic-status-badge: "Checking";
+    in-out property <int> semantic-status-tone: 0;
     in-out property <string> local-llm-status: "Checking";
+    in-out property <string> local-llm-status-badge: "Checking";
+    in-out property <int> local-llm-status-tone: 0;
     in-out property <bool> local-llm-busy: false;
     in-out property <bool> show-import-dialog: false;
     in-out property <string> import-input;

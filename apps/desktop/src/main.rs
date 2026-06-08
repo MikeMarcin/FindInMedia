@@ -45,12 +45,15 @@ const NATIVE_MENU_PASTE_ID: &str = "findinmedia.edit.paste";
 #[cfg(target_os = "macos")]
 const NATIVE_MENU_SELECT_ALL_ID: &str = "findinmedia.edit.select_all";
 #[cfg(target_os = "macos")]
-static NATIVE_MENU_TARGETS: OnceLock<Mutex<Option<(Weak<AppWindow>, Weak<SettingsWindow>)>>> =
-    OnceLock::new();
+static NATIVE_MENU_TARGETS: OnceLock<
+    Mutex<Option<(Weak<AppWindow>, Weak<SettingsWindow>, Weak<AboutWindow>)>>,
+> = OnceLock::new();
 
 const YOUTUBE_EMBED_ORIGIN: &str = "https://com.findinmedia.findinmedia";
 const YOUTUBE_EMBED_ORIGIN_ENCODED: &str = "https%3A%2F%2Fcom.findinmedia.findinmedia";
 const YOUTUBE_EMBED_REFERER: &str = "https://com.findinmedia.findinmedia/";
+const GAME_CORE_TECH_URL: &str = "https://gamecoretech.com/";
+const FINDINMEDIA_REPOSITORY_URL: &str = "https://github.com/jaeger/FindInMedia";
 
 #[derive(Default)]
 struct AppState {
@@ -201,10 +204,25 @@ fn main() -> Result<()> {
 
     let app = AppWindow::new()?;
     let settings = SettingsWindow::new()?;
+    #[cfg(target_os = "macos")]
+    let about = {
+        let about = AboutWindow::new()?;
+        about.set_app_version(env!("CARGO_PKG_VERSION").into());
+        let about_weak = about.as_weak();
+        about.window().on_close_requested(move || {
+            if let Some(about) = about_weak.upgrade() {
+                normalize_about_window(&about);
+            }
+            CloseRequestResponse::HideWindow
+        });
+        about
+    };
     let state = Arc::new(AppState::default());
     let video_controller = Rc::new(RefCell::new(VideoEmbedController::default()));
 
     apply_theme_override(&app);
+    #[cfg(target_os = "macos")]
+    wire_about_callbacks(&app, &about);
     settings.set_theme_index(app.get_theme_index());
     sync_settings_from_app(&app, &settings);
     set_empty_models(&app);
@@ -213,7 +231,7 @@ fn main() -> Result<()> {
     #[cfg(debug_assertions)]
     schedule_debug_launch(app.as_weak(), state);
     #[cfg(target_os = "macos")]
-    set_native_menu_targets(app.as_weak(), settings.as_weak());
+    set_native_menu_targets(app.as_weak(), settings.as_weak(), about.as_weak());
     #[cfg(target_os = "macos")]
     let _native_menu = install_native_app_menu()?;
 
@@ -352,6 +370,7 @@ struct NativeAppMenu {
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy)]
 enum NativeMenuAction {
+    About,
     Settings(Option<i32>),
     Edit(NativeEditAction),
 }
@@ -375,7 +394,8 @@ fn select_winit_backend_without_default_menu() -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn native_menu_targets() -> &'static Mutex<Option<(Weak<AppWindow>, Weak<SettingsWindow>)>> {
+fn native_menu_targets(
+) -> &'static Mutex<Option<(Weak<AppWindow>, Weak<SettingsWindow>, Weak<AboutWindow>)>> {
     NATIVE_MENU_TARGETS.get_or_init(|| Mutex::new(None))
 }
 
@@ -384,7 +404,7 @@ fn prepare_native_menu_event_handler() {
     let _ = native_menu_targets();
     muda::MenuEvent::set_event_handler(Some(|event: muda::MenuEvent| {
         let action = match event.id().as_ref() {
-            NATIVE_MENU_ABOUT_ID => Some(NativeMenuAction::Settings(Some(0))),
+            NATIVE_MENU_ABOUT_ID => Some(NativeMenuAction::About),
             NATIVE_MENU_SETTINGS_ID => Some(NativeMenuAction::Settings(None)),
             NATIVE_MENU_CUT_ID => Some(NativeMenuAction::Edit(NativeEditAction::Cut)),
             NATIVE_MENU_COPY_ID => Some(NativeMenuAction::Edit(NativeEditAction::Copy)),
@@ -401,13 +421,21 @@ fn prepare_native_menu_event_handler() {
                 .lock()
                 .ok()
                 .and_then(|guard| guard.clone());
-            let Some((app_weak, settings_weak)) = targets else {
+            let Some((app_weak, settings_weak, about_weak)) = targets else {
                 return;
             };
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
             match action {
+                NativeMenuAction::About => {
+                    if let Some(settings) = settings_weak.upgrade() {
+                        normalize_settings_window(&settings);
+                    }
+                    if let Some(about) = about_weak.upgrade() {
+                        show_about_window(&app, &about);
+                    }
+                }
                 NativeMenuAction::Settings(section) => {
                     if let Some(settings) = settings_weak.upgrade() {
                         show_settings_window(&app, &settings, section);
@@ -439,9 +467,13 @@ fn handle_native_edit_action(app: &AppWindow, action: NativeEditAction) {
 }
 
 #[cfg(target_os = "macos")]
-fn set_native_menu_targets(app: Weak<AppWindow>, settings: Weak<SettingsWindow>) {
+fn set_native_menu_targets(
+    app: Weak<AppWindow>,
+    settings: Weak<SettingsWindow>,
+    about: Weak<AboutWindow>,
+) {
     if let Ok(mut targets) = native_menu_targets().lock() {
-        *targets = Some((app, settings));
+        *targets = Some((app, settings, about));
     }
 }
 
@@ -532,6 +564,8 @@ fn install_native_app_menu() -> Result<NativeAppMenu> {
 
 fn show_settings_window(app: &AppWindow, settings: &SettingsWindow, section: Option<i32>) {
     sync_settings_from_app(app, settings);
+    settings.set_settings_message(SharedString::new());
+    settings.set_settings_message_is_error(false);
     if let Some(section) = section {
         settings.set_active_section(section);
     }
@@ -540,6 +574,46 @@ fn show_settings_window(app: &AppWindow, settings: &SettingsWindow, section: Opt
     }
     #[cfg(target_os = "macos")]
     schedule_raise_settings_window(settings.as_weak());
+}
+
+#[cfg(target_os = "macos")]
+fn show_about_window(app: &AppWindow, about: &AboutWindow) {
+    if let Err(error) = about.show() {
+        app.set_error_message(format!("{error:#}").into());
+    }
+    schedule_raise_about_window(about.as_weak());
+}
+
+#[cfg(target_os = "macos")]
+fn schedule_raise_about_window(about_weak: Weak<AboutWindow>) {
+    focus_about_window(&about_weak);
+    for delay_ms in [50, 150, 300] {
+        let weak = about_weak.clone();
+        slint::Timer::single_shot(Duration::from_millis(delay_ms), move || {
+            focus_about_window(&weak);
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn focus_about_window(about_weak: &Weak<AboutWindow>) {
+    let Some(about) = about_weak.upgrade() else {
+        return;
+    };
+    let _ = about.window().with_winit_window(|window| {
+        window.set_visible(true);
+        window.set_minimized(false);
+        window.set_window_level(WindowLevel::AlwaysOnTop);
+        window.focus_window();
+    });
+    about.window().request_redraw();
+}
+
+#[cfg(target_os = "macos")]
+fn normalize_about_window(about: &AboutWindow) {
+    let _ = about.window().with_winit_window(|window| {
+        window.set_window_level(WindowLevel::Normal);
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -571,6 +645,42 @@ fn focus_settings_window(settings_weak: &Weak<SettingsWindow>) {
 fn normalize_settings_window(settings: &SettingsWindow) {
     let _ = settings.window().with_winit_window(|window| {
         window.set_window_level(WindowLevel::Normal);
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn wire_about_callbacks(app: &AppWindow, about: &AboutWindow) {
+    let weak = app.as_weak();
+    about.on_open_game_core_tech_website(move || {
+        open_about_url(weak.clone(), GAME_CORE_TECH_URL, "Game Core Tech");
+    });
+
+    let weak = app.as_weak();
+    about.on_open_project_repository(move || {
+        open_about_url(
+            weak.clone(),
+            FINDINMEDIA_REPOSITORY_URL,
+            "FindInMedia repository",
+        );
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn open_about_url(weak: Weak<AppWindow>, url: &'static str, label: &'static str) {
+    thread::spawn(move || match backend::open_external_url(url) {
+        Ok(()) => {
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                app.set_status_message(format!("Opened {label}").into());
+                app.set_error_message(SharedString::new());
+            });
+        }
+        Err(error) => {
+            let message = format!("Failed to open {label}: {error:#}");
+            let _ = weak.upgrade_in_event_loop(move |app| {
+                app.set_error_message(message.into());
+                app.set_status_message(SharedString::new());
+            });
+        }
     });
 }
 
@@ -661,6 +771,24 @@ fn wire_callbacks(
         if let Some(app) = app_weak.upgrade() {
             app.set_theme_index(theme_index);
         }
+    });
+
+    let settings_weak = settings.as_weak();
+    settings.on_copy_settings_value(move |value| {
+        if let Some(settings) = settings_weak.upgrade() {
+            copy_settings_value(&settings, value.to_string());
+        }
+    });
+
+    let settings_weak = settings.as_weak();
+    settings.on_reveal_settings_path(move |path| {
+        reveal_settings_path(settings_weak.clone(), path.to_string());
+    });
+
+    let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
+    settings.on_refresh_app_status(move || {
+        refresh_app_status(app_weak.clone(), settings_weak.clone());
     });
 
     let app_weak = app.as_weak();
@@ -992,6 +1120,122 @@ fn wire_callbacks(
     });
 }
 
+fn apply_status_to_app(
+    app: &AppWindow,
+    status: &backend::AppStatus,
+    semantic: &backend::SemanticStatusResponse,
+    local_llm: &backend::LocalLlmStatusResponse,
+) {
+    app.set_data_dir(status.data_dir.clone().into());
+    app.set_database_path(status.db_path.clone().into());
+    app.set_ytdlp_available(status.ytdlp_available);
+    app.set_ytdlp_status(
+        tool_summary(status.ytdlp_available, status.ytdlp_version.as_deref()).into(),
+    );
+    app.set_ffmpeg_available(status.ffmpeg_available);
+    app.set_ffmpeg_status(
+        tool_summary(status.ffmpeg_available, status.ffmpeg_version.as_deref()).into(),
+    );
+    app.set_semantic_status(semantic_summary(semantic).into());
+    let (semantic_badge, semantic_tone) = semantic_status_badge(semantic);
+    app.set_semantic_status_badge(semantic_badge.into());
+    app.set_semantic_status_tone(semantic_tone);
+    apply_local_llm_status_to_app(app, local_llm);
+}
+
+fn apply_local_llm_status_to_app(app: &AppWindow, status: &backend::LocalLlmStatusResponse) {
+    app.set_local_llm_status(local_llm_summary(status).into());
+    let (badge, tone) = local_llm_status_badge(status);
+    app.set_local_llm_status_badge(badge.into());
+    app.set_local_llm_status_tone(tone);
+}
+
+fn copy_settings_value(settings: &SettingsWindow, value: String) {
+    if value.trim().is_empty() {
+        return;
+    }
+    match ClipboardContext::new().and_then(|mut clipboard| clipboard.set_contents(value)) {
+        Ok(()) => {
+            settings.set_settings_message("Copied to clipboard".into());
+            settings.set_settings_message_is_error(false);
+        }
+        Err(error) => {
+            settings.set_settings_message(format!("Copy failed: {error}").into());
+            settings.set_settings_message_is_error(true);
+        }
+    }
+}
+
+fn reveal_settings_path(settings_weak: Weak<SettingsWindow>, path: String) {
+    if let Some(settings) = settings_weak.upgrade() {
+        settings.set_settings_message("Opening in file browser".into());
+        settings.set_settings_message_is_error(false);
+    }
+
+    thread::spawn(move || {
+        let result = backend::reveal_path(&path);
+        let _ = settings_weak.upgrade_in_event_loop(move |settings| match result {
+            Ok(()) => {
+                settings.set_settings_message("Opened in file browser".into());
+                settings.set_settings_message_is_error(false);
+            }
+            Err(error) => {
+                settings.set_settings_message(format!("Reveal failed: {error:#}").into());
+                settings.set_settings_message_is_error(true);
+            }
+        });
+    });
+}
+
+fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
+    if let Some(app) = weak.upgrade() {
+        app.set_status_message("Refreshing app status".into());
+    }
+    if let Some(settings) = settings_weak.upgrade() {
+        settings.set_app_status_busy(true);
+        settings.set_settings_message("Refreshing status".into());
+        settings.set_settings_message_is_error(false);
+    }
+
+    thread::spawn(move || {
+        let status = backend::app_status();
+        let semantic = backend::semantic_status();
+        let local_llm = backend::local_llm_status();
+
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            if let Some(settings) = settings_weak.upgrade() {
+                settings.set_app_status_busy(false);
+            }
+            match (status, semantic, local_llm) {
+                (Ok(status), Ok(semantic), Ok(local_llm)) => {
+                    apply_status_to_app(&app, &status, &semantic, &local_llm);
+                    app.set_error_message(SharedString::new());
+                    app.set_status_message(SharedString::new());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        sync_settings_from_app(&app, &settings);
+                        settings.set_settings_message("Status refreshed".into());
+                        settings.set_settings_message_is_error(false);
+                    }
+                }
+                (status, semantic, local_llm) => {
+                    let message = status
+                        .err()
+                        .or_else(|| semantic.err())
+                        .or_else(|| local_llm.err())
+                        .map(|error| format!("{error:#}"))
+                        .unwrap_or_else(|| "failed to refresh app status".to_string());
+                    app.set_error_message(message.clone().into());
+                    app.set_status_message(SharedString::new());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_settings_message(message.into());
+                        settings.set_settings_message_is_error(true);
+                    }
+                }
+            }
+        });
+    });
+}
+
 fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, state: Arc<AppState>) {
     if let Some(app) = weak.upgrade() {
         app.set_library_busy(true);
@@ -1014,27 +1258,13 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
                     .or_else(|| semantic.profiles.first())
                     .map(|profile| profile.profile_key.clone())
                     .unwrap_or_default();
-                let semantic_summary = semantic_summary(&semantic);
-                let local_llm_summary = local_llm_summary(&local_llm);
-
                 {
                     let mut scopes = state.scope_collection_ids.lock().expect("scope lock");
                     *scopes = update.scope_ids.clone();
                 }
 
                 let _ = weak.upgrade_in_event_loop(move |app| {
-                    app.set_data_dir(status.data_dir.into());
-                    app.set_database_path(status.db_path.into());
-                    app.set_ytdlp_status(
-                        tool_summary(status.ytdlp_available, status.ytdlp_version.as_deref())
-                            .into(),
-                    );
-                    app.set_ffmpeg_status(
-                        tool_summary(status.ffmpeg_available, status.ffmpeg_version.as_deref())
-                            .into(),
-                    );
-                    app.set_semantic_status(semantic_summary.into());
-                    app.set_local_llm_status(local_llm_summary.into());
+                    apply_status_to_app(&app, &status, &semantic, &local_llm);
                     app.set_semantic_profile(default_profile.into());
                     apply_library_update(&app, update);
                     app.set_error_message(SharedString::new());
@@ -1081,17 +1311,22 @@ fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsW
             }
             match response {
                 Ok(status) => {
-                    let summary = local_llm_summary(&status);
-                    app.set_local_llm_status(summary.clone().into());
+                    apply_local_llm_status_to_app(&app, &status);
                     app.set_status_message(SharedString::new());
                     if let Some(settings) = settings_weak.upgrade() {
-                        settings.set_local_llm_status(summary.into());
+                        sync_settings_from_app(&app, &settings);
+                        settings.set_settings_message("Local LLM status refreshed".into());
+                        settings.set_settings_message_is_error(false);
                     }
                 }
                 Err(error) => {
                     let message = format!("Local LLM status failed: {error:#}");
                     app.set_status_message(message.clone().into());
                     app.set_error_message(message.into());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_settings_message("Local LLM status failed".into());
+                        settings.set_settings_message_is_error(true);
+                    }
                 }
             }
         });
@@ -1117,8 +1352,7 @@ fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<Set
             }
             match response {
                 Ok((export, status)) => {
-                    let summary = local_llm_summary(&status);
-                    app.set_local_llm_status(summary.clone().into());
+                    apply_local_llm_status_to_app(&app, &status);
                     app.set_status_message(
                         format!(
                             "Exported {} local LLM examples from {} media to {} (fingerprint {})",
@@ -1130,13 +1364,19 @@ fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<Set
                         .into(),
                     );
                     if let Some(settings) = settings_weak.upgrade() {
-                        settings.set_local_llm_status(summary.into());
+                        sync_settings_from_app(&app, &settings);
+                        settings.set_settings_message("Training data exported".into());
+                        settings.set_settings_message_is_error(false);
                     }
                 }
                 Err(error) => {
                     let message = format!("Local LLM training export failed: {error:#}");
                     app.set_status_message(message.clone().into());
                     app.set_error_message(message.into());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_settings_message("Training export failed".into());
+                        settings.set_settings_message_is_error(true);
+                    }
                 }
             }
         });
@@ -1964,9 +2204,15 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_database_path(app.get_database_path());
     settings.set_data_dir(app.get_data_dir());
     settings.set_ytdlp_status(app.get_ytdlp_status());
+    settings.set_ytdlp_available(app.get_ytdlp_available());
     settings.set_ffmpeg_status(app.get_ffmpeg_status());
+    settings.set_ffmpeg_available(app.get_ffmpeg_available());
     settings.set_semantic_status(app.get_semantic_status());
+    settings.set_semantic_status_badge(app.get_semantic_status_badge());
+    settings.set_semantic_status_tone(app.get_semantic_status_tone());
     settings.set_local_llm_status(app.get_local_llm_status());
+    settings.set_local_llm_status_badge(app.get_local_llm_status_badge());
+    settings.set_local_llm_status_tone(app.get_local_llm_status_tone());
     settings.set_local_llm_busy(app.get_local_llm_busy());
 }
 
@@ -2363,13 +2609,26 @@ fn semantic_summary(status: &backend::SemanticStatusResponse) -> String {
         return "Not compiled".to_string();
     }
     if status.profile_count == 0 {
-        return "Semantic search is not indexed yet; using lexical retrieval.".to_string();
+        return "No semantic profile configured for this database; using lexical retrieval."
+            .to_string();
     }
-    if status.retrieval_doc_count == 0
-        || status.embedding_count == 0
-        || status.vector_index_count == 0
-    {
-        return "Semantic search is not indexed yet; using lexical retrieval.".to_string();
+    if status.retrieval_doc_count == 0 {
+        return format!(
+            "{} profiles, no retrieval docs built; using lexical retrieval.",
+            status.profile_count
+        );
+    }
+    if status.embedding_count == 0 {
+        return format!(
+            "{} profiles, {} docs, no embeddings built; using lexical retrieval.",
+            status.profile_count, status.retrieval_doc_count
+        );
+    }
+    if status.vector_index_count == 0 {
+        return format!(
+            "{} profiles, {} docs, {} embeddings, no vector index built; using lexical retrieval.",
+            status.profile_count, status.retrieval_doc_count, status.embedding_count
+        );
     }
     if status.index_stale == Some(true) {
         return "Semantic index is stale; Auto can use lexical retrieval until reindexed."
@@ -2382,6 +2641,23 @@ fn semantic_summary(status: &backend::SemanticStatusResponse) -> String {
         status.embedding_count,
         status.vector_index_count
     )
+}
+
+fn semantic_status_badge(status: &backend::SemanticStatusResponse) -> (&'static str, i32) {
+    if !status.compiled {
+        return ("Unavailable", 3);
+    }
+    if status.profile_count == 0
+        || status.retrieval_doc_count == 0
+        || status.embedding_count == 0
+        || status.vector_index_count == 0
+    {
+        return ("Lexical", 2);
+    }
+    if status.index_stale == Some(true) {
+        return ("Stale", 2);
+    }
+    ("Ready", 1)
 }
 
 fn local_llm_summary(status: &backend::LocalLlmStatusResponse) -> String {
@@ -2399,6 +2675,22 @@ fn local_llm_summary(status: &backend::LocalLlmStatusResponse) -> String {
         "not trained"
     };
     format!("{prefix}: {}", status.summary)
+}
+
+fn local_llm_status_badge(status: &backend::LocalLlmStatusResponse) -> (&'static str, i32) {
+    if !status.compiled {
+        return ("Unavailable", 3);
+    }
+    if !status.trained {
+        return ("Not trained", 2);
+    }
+    if status.current {
+        return ("Ready", 1);
+    }
+    if status.summary.contains("stale") {
+        return ("Stale", 2);
+    }
+    ("Unverified", 2)
 }
 
 fn short_hash(value: &str) -> String {

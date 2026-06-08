@@ -1339,6 +1339,29 @@ pub fn open_media(media_id: i64, time: &str) -> Result<OpenResponse> {
     })
 }
 
+pub fn reveal_path(target: &str) -> Result<()> {
+    let path = PathBuf::from(target);
+    if path.as_os_str().is_empty() {
+        bail!("path is empty");
+    }
+    let reveal_path = if path.exists() {
+        path
+    } else {
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .with_context(|| format!("could not resolve parent for {}", path.display()))?
+    };
+    reveal_platform_path(&reveal_path)
+}
+
+pub fn open_external_url(url: &str) -> Result<()> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        bail!("unsupported external URL {url}");
+    }
+    open_platform_target(url)
+}
+
 fn open_database() -> Result<Database> {
     let data_dir = resolve_data_dir()?;
     fs::create_dir_all(&data_dir)
@@ -1472,6 +1495,51 @@ fn open_platform_target(target: &str) -> Result<()> {
         .with_context(|| format!("opening target {target}"))?;
     if !status.success() {
         bail!("platform opener failed for {target} with status {status}");
+    }
+    Ok(())
+}
+
+fn reveal_platform_path(path: &Path) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        if path.is_file() {
+            command.arg("-R");
+        }
+        command.arg(path);
+        command
+    };
+
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("explorer");
+        if path.is_file() {
+            command.arg(format!("/select,{}", path.display()));
+        } else {
+            command.arg(path);
+        }
+        command
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        });
+        command
+    };
+
+    let status = command
+        .status()
+        .with_context(|| format!("revealing path {}", path.display()))?;
+    if !status.success() {
+        bail!(
+            "platform reveal failed for {} with status {status}",
+            path.display()
+        );
     }
     Ok(())
 }
