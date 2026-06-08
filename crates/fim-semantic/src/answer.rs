@@ -94,6 +94,50 @@ pub trait AnswerSynthesizerProvider {
 }
 
 #[derive(Debug, Clone)]
+pub struct EvidenceOnlyAnswerSynthesizerProvider {
+    model_key: String,
+}
+
+impl EvidenceOnlyAnswerSynthesizerProvider {
+    pub fn new(model_key: impl Into<String>) -> Self {
+        Self {
+            model_key: model_key.into(),
+        }
+    }
+}
+
+impl Default for EvidenceOnlyAnswerSynthesizerProvider {
+    fn default() -> Self {
+        Self::new("evidence-only")
+    }
+}
+
+impl AnswerSynthesizerProvider for EvidenceOnlyAnswerSynthesizerProvider {
+    fn model_key(&self) -> &str {
+        &self.model_key
+    }
+
+    fn synthesize(
+        &mut self,
+        input: &AnswerSynthesisInput,
+    ) -> anyhow::Result<AnswerSynthesisOutput> {
+        if input.evidence.is_empty() {
+            return Ok(AnswerSynthesisOutput::no_retrieved_evidence());
+        }
+
+        let strongest = &input.evidence[0];
+        Ok(AnswerSynthesisOutput::grounded(
+            format!(
+                "The strongest retrieved evidence is in {} at {}. See segment {}.",
+                strongest.title, strongest.timestamp, strongest.segment_id
+            ),
+            input,
+            false,
+        ))
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct FakeAnswerSynthesizerProvider {
     model_key: String,
 }
@@ -189,6 +233,43 @@ mod tests {
     #[test]
     fn fake_answer_returns_clear_no_evidence_response() {
         let mut provider = FakeAnswerSynthesizerProvider::new("fake-answer");
+        let output = provider
+            .synthesize(&AnswerSynthesisInput {
+                question: "what happened?".to_string(),
+                evidence: Vec::new(),
+            })
+            .unwrap();
+
+        assert!(output.answer.contains("No retrieved evidence"));
+        assert!(output.evidence.is_empty());
+        assert!(output.citations.is_empty());
+        assert!(output.weak_evidence);
+    }
+
+    #[test]
+    fn evidence_only_answer_summarizes_top_evidence_without_model_runtime() {
+        let mut provider = EvidenceOnlyAnswerSynthesizerProvider::default();
+        let input = AnswerSynthesisInput {
+            question: "where was bjarne mentioned?".to_string(),
+            evidence: vec![evidence("E1"), evidence("E2")],
+        };
+
+        let output = provider.synthesize(&input).unwrap();
+
+        assert_eq!(
+            output.answer,
+            "The strongest retrieved evidence is in Netcode Talk at 13:42. See segment 42."
+        );
+        assert_eq!(output.evidence, input.evidence);
+        assert_eq!(output.citations.len(), 2);
+        assert_eq!(output.citations[0].evidence_id, "E1");
+        assert!(!output.weak_evidence);
+    }
+
+    #[test]
+    fn evidence_only_answer_returns_clear_no_evidence_response() {
+        let mut provider = EvidenceOnlyAnswerSynthesizerProvider::default();
+
         let output = provider
             .synthesize(&AnswerSynthesisInput {
                 question: "what happened?".to_string(),

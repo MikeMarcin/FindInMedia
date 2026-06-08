@@ -14,7 +14,8 @@ pub mod vector_index;
 
 pub use answer::{
     citations_from_evidence, AnswerCitation, AnswerEvidence, AnswerSynthesisInput,
-    AnswerSynthesisOutput, AnswerSynthesizerProvider, FakeAnswerSynthesizerProvider,
+    AnswerSynthesisOutput, AnswerSynthesizerProvider, EvidenceOnlyAnswerSynthesizerProvider,
+    FakeAnswerSynthesizerProvider,
 };
 pub use config::DistanceMetric;
 pub use derived::{
@@ -22,12 +23,14 @@ pub use derived::{
     KeywordGeneratorProvider,
 };
 pub use embedding::{cosine_similarity, decode_vector, encode_vector, EmbeddingProvider};
+pub use providers::embedded::EmbeddedAnswerSynthesizerProvider;
 pub use providers::fake::{FakeEmbeddingProvider, FakeRerankerProvider};
 #[cfg(feature = "semantic")]
 pub use providers::fastembed::{FastEmbedEmbeddingProvider, FastEmbedRerankerProvider};
 #[cfg(feature = "local-llm")]
 pub use providers::local_llm_http::{
-    LocalHttpAnswerSynthesizerProvider, DEFAULT_OLLAMA_GENERATE_ENDPOINT,
+    LocalHttpAnswerSynthesizerError, LocalHttpAnswerSynthesizerProvider,
+    DEFAULT_OLLAMA_GENERATE_ENDPOINT,
 };
 #[cfg(feature = "semantic")]
 pub use providers::sqlite_vec::SqliteVecVectorIndex;

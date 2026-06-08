@@ -1543,6 +1543,11 @@ impl Database {
             return Ok(collapse_overlapping_results(term_results, 7_000, limit));
         }
 
+        let generated_results = self.search_generated_lexical_probes(options, limit)?;
+        if !generated_results.is_empty() {
+            return Ok(generated_results);
+        }
+
         if let Some(prefix_query) = build_prefix_terms_query(&options.query) {
             let mut prefix_results = self.search_once(&prefix_query, options, limit * 4)?;
             self.refine_results_to_query_prefix_cues(&mut prefix_results, &options.query)?;
@@ -1590,10 +1595,31 @@ impl Database {
             return Ok(collapse_overlapping_results(term_results, 7_000, limit));
         }
 
+        let generated_results = self.search_generated_lexical_probes(options, limit)?;
+        if !generated_results.is_empty() {
+            return Ok(generated_results);
+        }
+
         if let Some(prefix_query) = build_prefix_terms_query(&options.query) {
             let mut prefix_results = self.search_once(&prefix_query, options, limit * 4)?;
             self.refine_results_to_query_prefix_cues(&mut prefix_results, &options.query)?;
             return Ok(collapse_overlapping_results(prefix_results, 7_000, limit));
+        }
+
+        Ok(Vec::new())
+    }
+
+    fn search_generated_lexical_probes(
+        &self,
+        options: &SearchOptions,
+        limit: usize,
+    ) -> Result<Vec<SearchResult>> {
+        for probe in generated_lexical_probes(&options.query) {
+            let mut results = self.search_once(&probe.fts_query, options, limit * 4)?;
+            self.refine_results_to_matching_cues(&mut results, &probe.terms)?;
+            if !results.is_empty() {
+                return Ok(collapse_overlapping_results(results, 7_000, limit));
+            }
         }
 
         Ok(Vec::new())
@@ -2945,6 +2971,139 @@ fn query_search_terms(query: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GeneratedLexicalProbe {
+    text: String,
+    terms: Vec<String>,
+    fts_query: String,
+}
+
+fn generated_lexical_probes(query: &str) -> Vec<GeneratedLexicalProbe> {
+    generated_lexical_probe_texts(query)
+        .into_iter()
+        .map(|text| {
+            let terms = query_search_terms(&text);
+            let fts_query = terms
+                .iter()
+                .map(|term| quote_fts_term(term))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            GeneratedLexicalProbe {
+                text,
+                terms,
+                fts_query,
+            }
+        })
+        .filter(|probe| !probe.terms.is_empty() && !probe.fts_query.is_empty())
+        .collect()
+}
+
+fn generated_lexical_probe_texts(query: &str) -> Vec<String> {
+    let mut meaningful_terms = Vec::new();
+    for term in query_search_terms(query) {
+        if is_meaningful_query_term(&term) && !meaningful_terms.contains(&term) {
+            meaningful_terms.push(term);
+        }
+    }
+
+    let mut probes = Vec::new();
+    if meaningful_terms.len() >= 2 {
+        push_unique_probe(&mut probes, meaningful_terms.join(" "));
+        for pair in meaningful_terms.windows(2) {
+            push_unique_probe(&mut probes, pair.join(" "));
+        }
+    }
+
+    for term in meaningful_terms.iter().rev() {
+        push_unique_probe(&mut probes, term.clone());
+    }
+
+    probes
+}
+
+fn push_unique_probe(probes: &mut Vec<String>, probe: String) {
+    if !probes.contains(&probe) {
+        probes.push(probe);
+    }
+}
+
+fn is_meaningful_query_term(term: &str) -> bool {
+    term.chars().count() >= 3
+        && term.chars().any(|ch| ch.is_ascii_alphabetic())
+        && !NATURAL_LANGUAGE_STOP_WORDS.contains(&term)
+}
+
+const NATURAL_LANGUAGE_STOP_WORDS: &[&str] = &[
+    "about",
+    "after",
+    "again",
+    "also",
+    "and",
+    "any",
+    "are",
+    "around",
+    "ask",
+    "asked",
+    "bit",
+    "but",
+    "can",
+    "clip",
+    "could",
+    "did",
+    "does",
+    "find",
+    "for",
+    "from",
+    "had",
+    "has",
+    "have",
+    "how",
+    "into",
+    "just",
+    "like",
+    "look",
+    "looking",
+    "maybe",
+    "media",
+    "mention",
+    "mentioned",
+    "mentions",
+    "part",
+    "please",
+    "said",
+    "says",
+    "search",
+    "segment",
+    "show",
+    "that",
+    "the",
+    "their",
+    "there",
+    "these",
+    "they",
+    "thing",
+    "this",
+    "those",
+    "through",
+    "talk",
+    "talked",
+    "talking",
+    "talks",
+    "video",
+    "was",
+    "were",
+    "what",
+    "when",
+    "where",
+    "which",
+    "while",
+    "who",
+    "why",
+    "with",
+    "would",
+    "you",
+];
+
 fn build_prefix_phrase_query(query: &str) -> Option<String> {
     let terms = query_search_terms(query);
     should_use_prefix_query(&terms)
@@ -3572,6 +3731,88 @@ mod tests {
         assert_eq!(results[0].title, "Demo Video");
         assert_eq!(results[0].timestamp, "00:01");
         assert!(results[0].snippet.contains("[[rollback networking]]"));
+    }
+
+    #[test]
+    fn generated_lexical_probes_keep_meaningful_terms_from_long_query() {
+        let probes =
+            generated_lexical_probe_texts("There was a video where Alex talks about Bjarne");
+
+        assert!(probes.contains(&"alex bjarne".to_string()));
+        assert!(probes.contains(&"bjarne".to_string()));
+        assert!(!probes.iter().any(|probe| probe.contains("there")));
+        assert!(!probes.iter().any(|probe| probe.contains("video")));
+    }
+
+    #[test]
+    fn auto_search_long_natural_language_query_finds_rare_term() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "manual_caption".to_string(),
+                source_id: Some("bjarne-fixture".to_string()),
+                source_url: None,
+                canonical_url: None,
+                local_path: None,
+                content_hash: None,
+                title: "Programming Interview".to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(6_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let cues = vec![CueDraft {
+            start_ms: TimeMs(1_000),
+            end_ms: TimeMs(4_000),
+            text: "for example bjarne explains the tradeoff".to_string(),
+            raw_text: "for example bjarne explains the tradeoff".to_string(),
+        }];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "manual_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segment_text = "for example bjarne explains the tradeoff";
+        let segments = vec![SegmentDraft {
+            position: 0,
+            start_ms: TimeMs(1_000),
+            end_ms: TimeMs(4_000),
+            text: segment_text.to_string(),
+            normalized_text: normalize_search_text(segment_text),
+            cue_start_id: persisted[0].id,
+            cue_end_id: persisted[0].id,
+            segmenter_version: "test".to_string(),
+        }];
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+
+        let results = database
+            .search(&SearchOptions {
+                query: "There was a video where Alex talks about Bjarne".to_string(),
+                mode: QueryMode::Auto,
+                semantic_profile: None,
+                explain: false,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 10,
+            })
+            .unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Programming Interview");
+        assert!(results[0].snippet.contains("[[bjarne]]"));
     }
 
     #[test]

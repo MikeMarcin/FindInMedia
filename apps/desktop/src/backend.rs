@@ -226,6 +226,7 @@ pub struct ClipContextResponse {
     pub answer: String,
     pub model_key: String,
     pub weak_evidence: bool,
+    pub diagnostic: Option<String>,
 }
 
 pub fn app_status() -> Result<AppStatus> {
@@ -571,7 +572,7 @@ pub fn search(request: SearchRequest) -> Result<Vec<SearchResult>> {
 #[cfg(feature = "local-llm")]
 pub fn ask_library(request: LibraryAskRequest) -> Result<LibraryAskResponse> {
     use fim_semantic::{
-        AnswerSynthesisInput, AnswerSynthesizerProvider, FakeAnswerSynthesizerProvider,
+        AnswerSynthesisInput, AnswerSynthesizerProvider, EvidenceOnlyAnswerSynthesizerProvider,
     };
 
     let database = open_database()?;
@@ -615,10 +616,10 @@ pub fn ask_library(request: LibraryAskRequest) -> Result<LibraryAskResponse> {
         Ok(output) => output,
         Err(error) => {
             search_warnings.push(format!(
-                "answer model {model_key} unavailable ({error}); used top evidence summary"
+                "answer model {model_key} unavailable ({error}); used evidence-only context"
             ));
-            let mut provider = FakeAnswerSynthesizerProvider::new("fake-answer");
-            model_key = "fake-answer".to_string();
+            let mut provider = EvidenceOnlyAnswerSynthesizerProvider::default();
+            model_key = "Evidence-only context".to_string();
             provider.synthesize(&input)?
         }
     };
@@ -681,39 +682,36 @@ fn collect_search_warnings(results: &[SearchResult], warnings: &mut Vec<String>)
 
 #[cfg(feature = "local-llm")]
 fn answer_provider_for_library(use_local_llm: bool) -> AnswerProviderSelection {
-    if use_local_llm {
-        match local_llm_answer_provider() {
-            Ok(Some(provider)) => return provider,
-            Ok(None) => {
-                return (
-                    Box::new(fim_semantic::FakeAnswerSynthesizerProvider::new(
-                        "fake-answer",
-                    )),
-                    "fake-answer".to_string(),
-                    vec!["no local LLM model configured; used top evidence summary".to_string()],
-                )
-            }
-            Err(error) => {
-                return (
-                    Box::new(fim_semantic::FakeAnswerSynthesizerProvider::new(
-                        "fake-answer",
-                    )),
-                    "fake-answer".to_string(),
-                    vec![format!(
-                        "local LLM configuration unavailable ({error}); used top evidence summary"
-                    )],
-                )
-            }
-        }
+    if !use_local_llm || !http_local_llm_enabled() {
+        return (
+            Box::new(fim_semantic::EvidenceOnlyAnswerSynthesizerProvider::default()),
+            "Evidence-only context".to_string(),
+            Vec::new(),
+        );
     }
 
-    (
-        Box::new(fim_semantic::FakeAnswerSynthesizerProvider::new(
-            "fake-answer",
-        )),
-        "fake-answer".to_string(),
-        Vec::new(),
-    )
+    match local_llm_answer_provider() {
+        Ok(Some(provider)) => provider,
+        Ok(None) => (
+            Box::new(fim_semantic::EvidenceOnlyAnswerSynthesizerProvider::default()),
+            "No configured embedded model".to_string(),
+            vec!["no local LLM model configured; used evidence-only context".to_string()],
+        ),
+        Err(error) => (
+            Box::new(fim_semantic::EvidenceOnlyAnswerSynthesizerProvider::default()),
+            "External local LLM endpoint unavailable".to_string(),
+            vec![format!(
+                "external local LLM endpoint unavailable ({error}); used evidence-only context"
+            )],
+        ),
+    }
+}
+
+#[cfg(feature = "local-llm")]
+fn http_local_llm_enabled() -> bool {
+    std::env::var("FINDINMEDIA_ENABLE_HTTP_LOCAL_LLM")
+        .map(|value| value.trim() == "1")
+        .unwrap_or(false)
 }
 
 #[cfg(feature = "local-llm")]
@@ -776,10 +774,10 @@ fn local_llm_answer_provider() -> Result<Option<AnswerProviderSelection>> {
         endpoint_kind,
     )
     .with_adapter_path(adapter_path);
+    provider.health_check()?;
 
     Ok(Some((Box::new(provider), model_label, Vec::new())))
 }
-
 #[cfg(feature = "local-llm")]
 fn library_citation_from_answer(citation: &fim_semantic::AnswerCitation) -> LibraryAnswerCitation {
     LibraryAnswerCitation {
@@ -832,65 +830,12 @@ pub fn get_transcript(media_id: i64) -> Result<TranscriptResponse> {
 
 #[cfg(feature = "local-llm")]
 pub fn synthesize_clip_context(request: ClipContextRequest) -> Result<ClipContextResponse> {
-    use fim_semantic::{
-        AnswerEvidence, AnswerSynthesisInput, AnswerSynthesizerProvider,
-        LocalHttpAnswerSynthesizerProvider, LocalLlmEndpointKind, LocalLlmTrainingManifest,
-        DEFAULT_OLLAMA_GENERATE_ENDPOINT,
-    };
+    use fim_semantic::{AnswerEvidence, AnswerSynthesisInput};
 
-    let manifest = load_local_llm_training_manifest::<LocalLlmTrainingManifest>()?;
-    let model_key = std::env::var("FINDINMEDIA_LOCAL_LLM_MODEL")
-        .ok()
-        .or_else(|| manifest.as_ref().map(|manifest| manifest.model_key.clone()))
-        .context("set FINDINMEDIA_LOCAL_LLM_MODEL or train a local model manifest with `fim semantic local-llm train`")?;
-    let endpoint = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT")
-        .ok()
-        .or_else(|| {
-            manifest
-                .as_ref()
-                .and_then(|manifest| manifest.endpoint.clone())
-        })
-        .unwrap_or_else(|| {
-            manifest
-                .as_ref()
-                .filter(|manifest| manifest.endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
-                .map(|_| "http://127.0.0.1:8080/v1/chat/completions".to_string())
-                .unwrap_or_else(|| DEFAULT_OLLAMA_GENERATE_ENDPOINT.to_string())
-        });
-    let endpoint_kind = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT_KIND")
-        .ok()
-        .and_then(|value| parse_endpoint_kind(&value))
-        .or_else(|| manifest.as_ref().map(|manifest| manifest.endpoint_kind))
-        .unwrap_or(LocalLlmEndpointKind::OllamaGenerate);
-    let request_model_key = manifest
-        .as_ref()
-        .filter(|manifest| manifest.endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
-        .and_then(|manifest| manifest.base_model.clone())
-        .unwrap_or_else(|| model_key.clone());
-    let adapter_path = manifest
-        .as_ref()
-        .filter(|manifest| manifest.endpoint_kind == LocalLlmEndpointKind::OpenAiChat)
-        .and_then(|manifest| manifest.adapter_path.clone());
-    let model_label = manifest
-        .as_ref()
-        .map(|manifest| {
-            format!(
-                "{} · library-trained · dataset {}",
-                model_key,
-                short_sha256(&manifest.dataset_sha256)
-            )
-        })
-        .unwrap_or_else(|| model_key.clone());
-    let mut provider = LocalHttpAnswerSynthesizerProvider::with_endpoint_kind(
-        request_model_key,
-        endpoint,
-        endpoint_kind,
-    )
-    .with_adapter_path(adapter_path);
     let database = open_database()?;
     let snippet = clip_context_evidence_snippet(&database, &request)
         .unwrap_or_else(|_| request.snippet.clone());
-    let output = provider.synthesize(&AnswerSynthesisInput {
+    let input = AnswerSynthesisInput {
         question: request.query,
         evidence: vec![AnswerEvidence {
             evidence_id: "E1".to_string(),
@@ -905,13 +850,78 @@ pub fn synthesize_clip_context(request: ClipContextRequest) -> Result<ClipContex
             collection_titles: Vec::new(),
             snippet,
         }],
-    })?;
+    };
+
+    if !http_local_llm_enabled() {
+        return evidence_only_clip_context_response(&input, "Evidence-only context", None);
+    }
+
+    clip_context_response_from_provider_result(&input, local_llm_answer_provider())
+}
+
+#[cfg(feature = "local-llm")]
+fn clip_context_response_from_provider_result(
+    input: &fim_semantic::AnswerSynthesisInput,
+    provider_result: Result<Option<AnswerProviderSelection>>,
+) -> Result<ClipContextResponse> {
+    match provider_result {
+        Ok(Some((mut provider, model_key, provider_warnings))) => {
+            let output = match provider.synthesize(input) {
+                Ok(output) => output,
+                Err(error) => {
+                    let diagnostic = Some(format!(
+                        "external local LLM endpoint unavailable ({error}); used evidence-only context"
+                    ));
+                    return evidence_only_clip_context_response(
+                        input,
+                        "External local LLM endpoint unavailable",
+                        diagnostic,
+                    );
+                }
+            };
+
+            Ok(ClipContextResponse {
+                answer: output.answer,
+                model_key,
+                weak_evidence: output.weak_evidence,
+                diagnostic: diagnostic_from_warnings(provider_warnings),
+            })
+        }
+        Ok(None) => evidence_only_clip_context_response(
+            input,
+            "No configured embedded model",
+            Some("no configured local LLM model; used evidence-only context".to_string()),
+        ),
+        Err(error) => evidence_only_clip_context_response(
+            input,
+            "External local LLM endpoint unavailable",
+            Some(format!(
+                "external local LLM endpoint unavailable ({error}); used evidence-only context"
+            )),
+        ),
+    }
+}
+
+#[cfg(feature = "local-llm")]
+fn evidence_only_clip_context_response(
+    input: &fim_semantic::AnswerSynthesisInput,
+    model_key: &str,
+    diagnostic: Option<String>,
+) -> Result<ClipContextResponse> {
+    let mut provider = fim_semantic::EvidenceOnlyAnswerSynthesizerProvider::default();
+    let output = fim_semantic::AnswerSynthesizerProvider::synthesize(&mut provider, input)?;
 
     Ok(ClipContextResponse {
         answer: output.answer,
-        model_key: model_label,
+        model_key: model_key.to_string(),
         weak_evidence: output.weak_evidence,
+        diagnostic,
     })
+}
+
+#[cfg(feature = "local-llm")]
+fn diagnostic_from_warnings(warnings: Vec<String>) -> Option<String> {
+    (!warnings.is_empty()).then(|| warnings.join("; "))
 }
 
 #[cfg(feature = "local-llm")]
@@ -1013,8 +1023,16 @@ where
 
 #[cfg(not(feature = "local-llm"))]
 #[allow(dead_code)]
-pub fn synthesize_clip_context(_request: ClipContextRequest) -> Result<ClipContextResponse> {
-    bail!("local LLM clip context not compiled; rebuild with `--features local-llm`")
+pub fn synthesize_clip_context(request: ClipContextRequest) -> Result<ClipContextResponse> {
+    Ok(ClipContextResponse {
+        answer: format!(
+            "The strongest retrieved evidence is in {} at {}. See segment {}.",
+            request.title, request.timestamp, request.segment_id
+        ),
+        model_key: "No configured embedded model".to_string(),
+        weak_evidence: false,
+        diagnostic: None,
+    })
 }
 
 pub fn render_transcript_format(
@@ -1077,6 +1095,11 @@ fn open_database() -> Result<Database> {
 }
 
 fn resolve_data_dir() -> Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = std::env::var_os("FINDINMEDIA_TEST_DATA_DIR") {
+        return Ok(PathBuf::from(path));
+    }
+
     let project_dirs = ProjectDirs::from("com", "findinmedia", "FindInMedia")
         .context("could not resolve platform data directory")?;
     Ok(project_dirs.data_dir().to_path_buf())
@@ -1204,7 +1227,208 @@ fn open_platform_target(target: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fim_core::{CueId, TrackId};
+    use fim_core::{CueDraft, CueId, SegmentDraft, TrackId};
+    use fim_db::{NewMediaItem, NewTextTrack};
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEST_BACKEND_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct TestBackendEnv {
+        data_dir: PathBuf,
+        _guard: MutexGuard<'static, ()>,
+    }
+
+    impl TestBackendEnv {
+        fn new() -> Self {
+            let guard = TEST_BACKEND_ENV_LOCK.lock().unwrap();
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let data_dir = std::env::temp_dir().join(format!(
+                "findinmedia-backend-test-{}-{nanos}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&data_dir).unwrap();
+            std::env::set_var("FINDINMEDIA_TEST_DATA_DIR", &data_dir);
+            clear_local_llm_env();
+            Self {
+                data_dir,
+                _guard: guard,
+            }
+        }
+
+        fn data_dir(&self) -> &Path {
+            &self.data_dir
+        }
+    }
+
+    impl Drop for TestBackendEnv {
+        fn drop(&mut self) {
+            clear_local_llm_env();
+            std::env::remove_var("FINDINMEDIA_TEST_DATA_DIR");
+            let _ = fs::remove_dir_all(&self.data_dir);
+        }
+    }
+
+    fn clear_local_llm_env() {
+        std::env::remove_var("FINDINMEDIA_ENABLE_HTTP_LOCAL_LLM");
+        std::env::remove_var("FINDINMEDIA_LOCAL_LLM_MODEL");
+        std::env::remove_var("FINDINMEDIA_LOCAL_LLM_ENDPOINT");
+        std::env::remove_var("FINDINMEDIA_LOCAL_LLM_ENDPOINT_KIND");
+    }
+
+    fn insert_backend_fixture(data_dir: &Path, title: &str, text: &str) -> (i64, i64) {
+        let mut database = Database::open(&db_path(data_dir)).unwrap();
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "manual_caption".to_string(),
+                source_id: Some("fixture".to_string()),
+                source_url: None,
+                canonical_url: None,
+                local_path: None,
+                content_hash: None,
+                title: title.to_string(),
+                author: None,
+                duration_ms: Some(TimeMs(6_000)),
+                thumbnail_url: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let cues = vec![CueDraft {
+            start_ms: TimeMs(1_000),
+            end_ms: TimeMs(4_000),
+            text: text.to_string(),
+            raw_text: text.to_string(),
+        }];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "manual_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segments = vec![SegmentDraft {
+            position: 0,
+            start_ms: TimeMs(1_000),
+            end_ms: TimeMs(4_000),
+            text: text.to_string(),
+            normalized_text: text.to_ascii_lowercase(),
+            cue_start_id: persisted[0].id,
+            cue_end_id: persisted[0].id,
+            segmenter_version: "test".to_string(),
+        }];
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+        (media_id.0, 1)
+    }
+
+    #[test]
+    fn backend_search_works_independently_of_local_llm_env() {
+        let env = TestBackendEnv::new();
+        insert_backend_fixture(
+            env.data_dir(),
+            "Programming Interview",
+            "for example bjarne",
+        );
+        std::env::set_var("FINDINMEDIA_ENABLE_HTTP_LOCAL_LLM", "1");
+        std::env::set_var("FINDINMEDIA_LOCAL_LLM_MODEL", "missing-model");
+        std::env::set_var(
+            "FINDINMEDIA_LOCAL_LLM_ENDPOINT",
+            "http://127.0.0.1:1/api/generate",
+        );
+
+        let results = search(SearchRequest {
+            query: "bjarne".to_string(),
+            mode: "auto".to_string(),
+            profile: None,
+            explain: false,
+            offline: true,
+            media_id: None,
+            collection_id: None,
+            limit: 10,
+        })
+        .unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Programming Interview");
+    }
+
+    #[cfg(feature = "local-llm")]
+    #[test]
+    fn synthesize_clip_context_without_http_enabled_returns_evidence_only() {
+        let env = TestBackendEnv::new();
+        let (media_id, segment_id) = insert_backend_fixture(
+            env.data_dir(),
+            "Programming Interview",
+            "for example bjarne",
+        );
+
+        let response = synthesize_clip_context(ClipContextRequest {
+            query: "where was bjarne mentioned?".to_string(),
+            segment_id,
+            media_id,
+            start_ms: 1_000,
+            end_ms: 4_000,
+            title: "Programming Interview".to_string(),
+            timestamp: "00:01".to_string(),
+            snippet: "for example [[bjarne]]".to_string(),
+        })
+        .unwrap();
+
+        assert_eq!(response.model_key, "Evidence-only context");
+        assert!(response.answer.contains("Programming Interview at 00:01"));
+        assert!(response.diagnostic.is_none());
+        assert!(!response.answer.contains("Connection refused"));
+    }
+
+    #[cfg(feature = "local-llm")]
+    #[test]
+    fn clip_context_provider_error_falls_back_to_evidence_only() {
+        let input = fim_semantic::AnswerSynthesisInput {
+            question: "where was bjarne mentioned?".to_string(),
+            evidence: vec![fim_semantic::AnswerEvidence {
+                evidence_id: "E1".to_string(),
+                segment_id: SegmentId(1),
+                media_id: MediaId(1),
+                title: "Programming Interview".to_string(),
+                timestamp: "00:01".to_string(),
+                start_ms: 1_000,
+                end_ms: 4_000,
+                open_url: None,
+                source_url: None,
+                collection_titles: Vec::new(),
+                snippet: "for example bjarne".to_string(),
+            }],
+        };
+
+        let response = clip_context_response_from_provider_result(
+            &input,
+            Err(anyhow::anyhow!("connection refused")),
+        )
+        .unwrap();
+
+        assert_eq!(
+            response.model_key,
+            "External local LLM endpoint unavailable"
+        );
+        assert!(response.answer.contains("Programming Interview at 00:01"));
+        assert!(!response.answer.contains("connection refused"));
+        assert!(response
+            .diagnostic
+            .as_deref()
+            .unwrap()
+            .contains("connection refused"));
+    }
 
     #[test]
     fn clip_context_evidence_includes_timestamped_surrounding_transcript() {

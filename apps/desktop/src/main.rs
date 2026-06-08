@@ -1531,9 +1531,6 @@ fn library_answer_model_label(response: &backend::LibraryAskResponse) -> String 
     if response.degraded {
         parts.push("lexical fallback".to_string());
     }
-    if response.weak_evidence {
-        parts.push("weak evidence".to_string());
-    }
     parts.join(" · ")
 }
 
@@ -1636,30 +1633,40 @@ fn load_clip_context(
         }
         match response {
             Ok(response) => {
-                let model = if response.weak_evidence {
-                    format!("{} · weak evidence", response.model_key)
+                let backend::ClipContextResponse {
+                    answer,
+                    model_key,
+                    weak_evidence,
+                    diagnostic,
+                } = response;
+                let model = if weak_evidence {
+                    format!("{model_key} · weak evidence")
                 } else {
-                    response.model_key
+                    model_key
                 };
-                let _ = weak.upgrade_in_event_loop(move |app| {
-                    if state.clip_context_generation.load(Ordering::SeqCst) != generation {
-                        return;
-                    }
-                    app.set_clip_context_answer(response.answer.into());
-                    app.set_clip_context_model(model.into());
-                    app.set_clip_context_busy(false);
-                });
-            }
-            Err(error) => {
-                let detail = format!("{error:#}");
-                let answer = format!("Local LLM context unavailable: {detail}");
-                let status = answer.clone();
+                let diagnostic = diagnostic.unwrap_or_default();
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.clip_context_generation.load(Ordering::SeqCst) != generation {
                         return;
                     }
                     app.set_clip_context_answer(answer.into());
-                    app.set_clip_context_model("Local LLM unavailable".into());
+                    app.set_clip_context_model(model.into());
+                    app.set_clip_context_busy(false);
+                    app.set_status_message(diagnostic.into());
+                });
+            }
+            Err(error) => {
+                let detail = format!("{error:#}");
+                let status = format!("Clip context diagnostic: {detail}");
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if state.clip_context_generation.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    app.set_clip_context_answer(
+                        "No retrieved evidence was available to answer from the local index."
+                            .into(),
+                    );
+                    app.set_clip_context_model("Evidence-only context".into());
                     app.set_clip_context_busy(false);
                     app.set_status_message(status.into());
                 });
@@ -1672,15 +1679,19 @@ fn load_clip_context(
 fn load_clip_context(
     weak: Weak<AppWindow>,
     state: Arc<AppState>,
-    _request: backend::ClipContextRequest,
+    request: backend::ClipContextRequest,
 ) {
     state.clip_context_generation.fetch_add(1, Ordering::SeqCst);
     if let Some(app) = weak.upgrade() {
         app.set_clip_context_busy(false);
         app.set_clip_context_answer(
-            "Local LLM context is not compiled into this build. Rebuild desktop with --features local-llm.".into(),
+            format!(
+                "The strongest retrieved evidence is in {} at {}. See segment {}.",
+                request.title, request.timestamp, request.segment_id
+            )
+            .into(),
         );
-        app.set_clip_context_model("Local LLM unavailable".into());
+        app.set_clip_context_model("No configured embedded model".into());
     }
 }
 

@@ -836,7 +836,7 @@ component LibraryAnswerCard inherits Rectangle {
                 vertical-alignment: center;
             }
             Text {
-                text: root.weak-evidence ? "weak evidence" : root.model;
+                text: root.model == "" ? (root.weak-evidence ? "weak evidence" : "") : (root.weak-evidence ? root.model + " · weak evidence" : root.model);
                 color: Palette.foreground.with-alpha(46%);
                 font-size: 8pt;
                 overflow: elide;

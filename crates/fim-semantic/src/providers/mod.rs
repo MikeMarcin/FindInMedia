@@ -1,3 +1,4 @@
+pub mod embedded;
 pub mod fake;
 #[cfg(feature = "semantic")]
 pub mod fastembed;
