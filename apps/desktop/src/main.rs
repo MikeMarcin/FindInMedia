@@ -5,7 +5,13 @@ mod backend;
 use anyhow::Result;
 use copypasta::{ClipboardContext, ClipboardProvider};
 use fim_core::{CollectionSummary, MediaSummary, SearchResult, TimeMs};
-use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+use slint::winit_030::{
+    winit::{
+        event::{ElementState, WindowEvent},
+        keyboard::NamedKey,
+    },
+    EventResult, WinitWindowAccessor,
+};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -194,6 +200,15 @@ fn youtube_embed_headers() -> HeaderMap {
     headers.insert(REFERER, HeaderValue::from_static(YOUTUBE_EMBED_REFERER));
     headers.insert(ORIGIN, HeaderValue::from_static(YOUTUBE_EMBED_ORIGIN));
     headers
+}
+
+fn is_escape_key_press(event: &WindowEvent) -> bool {
+    match event {
+        WindowEvent::KeyboardInput { event, .. } => {
+            event.state == ElementState::Pressed && event.logical_key == NamedKey::Escape
+        }
+        _ => false,
+    }
 }
 
 fn main() -> Result<()> {
@@ -640,6 +655,17 @@ fn focus_settings_window(settings_weak: &Weak<SettingsWindow>) {
 
 #[cfg(target_os = "macos")]
 fn wire_about_callbacks(app: &AppWindow, about: &AboutWindow) {
+    let about_weak = about.as_weak();
+    about.window().on_winit_window_event(move |_, event| {
+        if is_escape_key_press(event) {
+            if let Some(about) = about_weak.upgrade() {
+                let _ = about.hide();
+            }
+            return EventResult::PreventDefault;
+        }
+        EventResult::Propagate
+    });
+
     let weak = app.as_weak();
     about.on_open_game_core_tech_website(move || {
         open_about_url(weak.clone(), GAME_CORE_TECH_URL, "Game Core Tech");
@@ -717,6 +743,15 @@ fn wire_callbacks(
     let weak = app.as_weak();
     let controller_for_window = video_controller.clone();
     app.window().on_winit_window_event(move |_, event| {
+        if is_escape_key_press(event) {
+            if let Some(app) = weak.upgrade() {
+                if app.get_show_import_dialog() && !app.get_import_busy() {
+                    app.set_show_import_dialog(false);
+                    return EventResult::PreventDefault;
+                }
+            }
+        }
+
         if matches!(
             event,
             WindowEvent::Resized(_)
@@ -735,6 +770,17 @@ fn wire_callbacks(
         if let Some(settings) = settings_weak.upgrade() {
             let _ = settings.hide();
         }
+    });
+
+    let settings_weak = settings.as_weak();
+    settings.window().on_winit_window_event(move |_, event| {
+        if is_escape_key_press(event) {
+            if let Some(settings) = settings_weak.upgrade() {
+                let _ = settings.hide();
+            }
+            return EventResult::PreventDefault;
+        }
+        EventResult::Propagate
     });
 
     settings
