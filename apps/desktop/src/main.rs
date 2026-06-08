@@ -6,8 +6,10 @@ use anyhow::Result;
 use copypasta::{ClipboardContext, ClipboardProvider};
 use fim_core::{CollectionSummary, MediaSummary, SearchResult, TimeMs};
 #[cfg(target_os = "macos")]
-use slint::winit_030::{winit::window::WindowLevel, WinitWindowAccessor};
+use slint::winit_030::winit::window::WindowLevel;
+use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
+use std::cell::RefCell;
 use std::rc::Rc;
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
@@ -17,6 +19,10 @@ use std::sync::{
 };
 use std::thread;
 use std::time::Duration;
+use wry::{
+    dpi::{LogicalPosition, LogicalSize},
+    Rect, WebView, WebViewBuilder,
+};
 
 slint::include_modules!();
 
@@ -40,6 +46,7 @@ static NATIVE_MENU_TARGETS: OnceLock<Mutex<Option<(Weak<AppWindow>, Weak<Setting
 struct AppState {
     search_generation: AtomicU64,
     transcript_generation: AtomicU64,
+    clip_context_generation: AtomicU64,
     scope_collection_ids: Mutex<Vec<Option<i64>>>,
 }
 
@@ -63,6 +70,53 @@ struct LibraryUpdate {
     media_count: String,
 }
 
+#[derive(Default)]
+struct VideoEmbedController {
+    current_url: Option<String>,
+    webview: Option<WebView>,
+}
+
+impl VideoEmbedController {
+    fn clear(&mut self) {
+        self.webview = None;
+        self.current_url = None;
+    }
+
+    fn sync(&mut self, app: &AppWindow) -> Result<()> {
+        let url = app.get_active_embed_url().to_string();
+        let Some(bounds) = video_host_bounds(app) else {
+            self.clear();
+            return Ok(());
+        };
+        if !app.get_video_host_active() || url.trim().is_empty() {
+            self.clear();
+            return Ok(());
+        }
+
+        if self.current_url.as_deref() != Some(url.as_str()) || self.webview.is_none() {
+            self.clear();
+            let created = app.window().with_winit_window(|window| {
+                WebViewBuilder::new()
+                    .with_url(&url)
+                    .with_bounds(bounds)
+                    .build_as_child(window)
+            });
+            match created {
+                Some(Ok(webview)) => {
+                    self.current_url = Some(url);
+                    self.webview = Some(webview);
+                }
+                Some(Err(error)) => return Err(error.into()),
+                None => return Ok(()),
+            }
+        } else if let Some(webview) = &self.webview {
+            webview.set_bounds(bounds)?;
+        }
+
+        Ok(())
+    }
+}
+
 fn main() -> Result<()> {
     #[cfg(target_os = "macos")]
     prepare_native_menu_event_handler();
@@ -72,12 +126,13 @@ fn main() -> Result<()> {
     let app = AppWindow::new()?;
     let settings = SettingsWindow::new()?;
     let state = Arc::new(AppState::default());
+    let video_controller = Rc::new(RefCell::new(VideoEmbedController::default()));
 
     apply_theme_override(&app);
     settings.set_theme_index(app.get_theme_index());
     sync_settings_from_app(&app, &settings);
     set_empty_models(&app);
-    wire_callbacks(&app, &settings, state.clone());
+    wire_callbacks(&app, &settings, state.clone(), video_controller);
     load_initial(app.as_weak(), settings.as_weak(), state);
     #[cfg(target_os = "macos")]
     set_native_menu_targets(app.as_weak(), settings.as_weak());
@@ -98,6 +153,53 @@ fn apply_theme_override(app: &AppWindow) {
         "light" => app.set_theme_index(2),
         _ => {}
     }
+}
+
+fn video_host_bounds(app: &AppWindow) -> Option<Rect> {
+    let x = f64::from(app.get_video_host_x());
+    let y = f64::from(app.get_video_host_y());
+    let width = f64::from(app.get_video_host_width());
+    let height = f64::from(app.get_video_host_height());
+    if [x, y, width, height]
+        .into_iter()
+        .any(|value| !value.is_finite())
+        || width <= 1.0
+        || height <= 1.0
+    {
+        return None;
+    }
+
+    Some(Rect {
+        position: LogicalPosition::new(x.max(0.0), y.max(0.0)).into(),
+        size: LogicalSize::new(width.max(1.0), height.max(1.0)).into(),
+    })
+}
+
+fn sync_video_embed(app: &AppWindow, controller: &Rc<RefCell<VideoEmbedController>>) {
+    if let Err(error) = controller.borrow_mut().sync(app) {
+        app.set_error_message(format!("Video embed failed: {error:#}").into());
+    }
+}
+
+fn clear_selected_result(app: &AppWindow) {
+    app.set_selected_segment_id(0);
+    app.set_selected_media_id(0);
+    app.set_selected_title(SharedString::new());
+    app.set_selected_timestamp(SharedString::new());
+    app.set_selected_open_timestamp(SharedString::new());
+    app.set_selected_url(SharedString::new());
+    app.set_selected_chapter_title(SharedString::new());
+    app.set_selected_chapter_timestamp(SharedString::new());
+    app.set_selected_chapter_url(SharedString::new());
+    app.set_selected_snippet(SharedString::new());
+    app.set_expanded_result_index(-1);
+    app.set_active_embed_url(SharedString::new());
+    app.set_transcript_busy(false);
+    app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
+    app.set_transcript_title(SharedString::new());
+    app.set_clip_context_busy(false);
+    app.set_clip_context_answer(SharedString::new());
+    app.set_clip_context_model(SharedString::new());
 }
 
 #[cfg(target_os = "macos")]
@@ -330,7 +432,12 @@ fn normalize_settings_window(settings: &SettingsWindow) {
     });
 }
 
-fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppState>) {
+fn wire_callbacks(
+    app: &AppWindow,
+    settings: &SettingsWindow,
+    state: Arc<AppState>,
+    video_controller: Rc<RefCell<VideoEmbedController>>,
+) {
     let app_weak = app.as_weak();
     let settings_weak = settings.as_weak();
     app.on_open_settings(move || {
@@ -346,6 +453,39 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
                 app.set_error_message(format!("{error:#}").into());
             }
         }
+    });
+
+    let weak = app.as_weak();
+    let controller_for_video_host = video_controller.clone();
+    app.on_video_host_changed(move || {
+        if let Some(app) = weak.upgrade() {
+            sync_video_embed(&app, &controller_for_video_host);
+        }
+    });
+
+    let weak = app.as_weak();
+    let controller_for_collapse = video_controller.clone();
+    app.on_collapse_result(move || {
+        if let Some(app) = weak.upgrade() {
+            clear_selected_result(&app);
+            sync_video_embed(&app, &controller_for_collapse);
+        }
+    });
+
+    let weak = app.as_weak();
+    let controller_for_window = video_controller.clone();
+    app.window().on_winit_window_event(move |_, event| {
+        if matches!(
+            event,
+            WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Moved(_)
+        ) {
+            if let Some(app) = weak.upgrade() {
+                sync_video_embed(&app, &controller_for_window);
+            }
+        }
+        EventResult::Propagate
     });
 
     let settings_weak = settings.as_weak();
@@ -481,9 +621,13 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
 
     let weak = app.as_weak();
     let state_for_result = state.clone();
+    let controller_for_result = video_controller.clone();
     app.on_select_result(
-        move |segment_id,
+        move |index,
+              segment_id,
               media_id,
+              start_ms,
+              end_ms,
               title,
               timestamp,
               open_timestamp,
@@ -491,7 +635,8 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
               chapter_title,
               chapter_timestamp,
               chapter_url,
-              snippet| {
+              snippet,
+              embed_url| {
             if let Some(app) = weak.upgrade() {
                 app.set_selected_segment_id(segment_id);
                 app.set_selected_media_id(media_id);
@@ -503,13 +648,35 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
                 app.set_selected_chapter_timestamp(chapter_timestamp);
                 app.set_selected_chapter_url(chapter_url);
                 app.set_selected_snippet(snippet);
-                load_transcript(weak.clone(), state_for_result.clone(), media_id as i64);
+                app.set_expanded_result_index(index);
+                app.set_active_embed_url(embed_url);
+                load_transcript_context(
+                    weak.clone(),
+                    state_for_result.clone(),
+                    media_id as i64,
+                    TimeMs(i64::from(start_ms)),
+                    TimeMs(i64::from(end_ms)),
+                );
+                load_clip_context(
+                    weak.clone(),
+                    state_for_result.clone(),
+                    backend::ClipContextRequest {
+                        query: app.get_search_query().to_string(),
+                        segment_id: i64::from(segment_id),
+                        media_id: i64::from(media_id),
+                        title: app.get_selected_title().to_string(),
+                        timestamp: app.get_selected_timestamp().to_string(),
+                        snippet: app.get_selected_snippet().to_string(),
+                    },
+                );
+                sync_video_embed(&app, &controller_for_result);
             }
         },
     );
 
     let weak = app.as_weak();
     let state_for_media = state.clone();
+    let controller_for_media = video_controller.clone();
     app.on_select_media(move |media_id, title| {
         if let Some(app) = weak.upgrade() {
             app.set_selected_segment_id(0);
@@ -522,6 +689,9 @@ fn wire_callbacks(app: &AppWindow, settings: &SettingsWindow, state: Arc<AppStat
             app.set_selected_chapter_timestamp(SharedString::new());
             app.set_selected_chapter_url(SharedString::new());
             app.set_selected_snippet(SharedString::new());
+            app.set_expanded_result_index(-1);
+            app.set_active_embed_url(SharedString::new());
+            sync_video_embed(&app, &controller_for_media);
             load_transcript(weak.clone(), state_for_media.clone(), media_id as i64);
         }
     });
@@ -750,7 +920,7 @@ fn schedule_search(
     state: Arc<AppState>,
     snapshot: SearchSnapshot,
     delay: Duration,
-    auto_select_first: bool,
+    _auto_select_first: bool,
 ) {
     let generation = state.search_generation.fetch_add(1, Ordering::SeqCst) + 1;
 
@@ -760,18 +930,7 @@ fn schedule_search(
             app.set_search_busy(false);
             app.set_status_message(SharedString::new());
             app.set_error_message(SharedString::new());
-            app.set_selected_segment_id(0);
-            app.set_selected_media_id(0);
-            app.set_selected_title(SharedString::new());
-            app.set_selected_timestamp(SharedString::new());
-            app.set_selected_open_timestamp(SharedString::new());
-            app.set_selected_url(SharedString::new());
-            app.set_selected_chapter_title(SharedString::new());
-            app.set_selected_chapter_timestamp(SharedString::new());
-            app.set_selected_chapter_url(SharedString::new());
-            app.set_selected_snippet(SharedString::new());
-            app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
-            app.set_transcript_title(SharedString::new());
+            clear_selected_result(&app);
         }
         return;
     }
@@ -808,12 +967,8 @@ fn schedule_search(
 
         match response {
             Ok(results) => {
-                let first = auto_select_first
-                    .then(|| results.first().cloned())
-                    .flatten();
                 let rows = result_rows(&results, open_context_seconds);
                 let state_for_transcript = state.clone();
-                let weak_for_transcript = weak.clone();
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state_for_transcript
                         .search_generation
@@ -826,50 +981,7 @@ fn schedule_search(
                     app.set_search_busy(false);
                     app.set_status_message(SharedString::new());
                     app.set_error_message(SharedString::new());
-                    if let Some(result) = first {
-                        app.set_selected_segment_id(result.segment_id.0 as i32);
-                        app.set_selected_media_id(result.media_id.0 as i32);
-                        app.set_selected_title(result.title.clone().into());
-                        app.set_selected_timestamp(result.timestamp.clone().into());
-                        app.set_selected_open_timestamp(
-                            result_open_timestamp(&result, open_context_seconds)
-                                .format_display()
-                                .into(),
-                        );
-                        app.set_selected_url(result_open_url(&result, open_context_seconds).into());
-                        app.set_selected_chapter_title(
-                            result.chapter_title.clone().unwrap_or_default().into(),
-                        );
-                        app.set_selected_chapter_timestamp(
-                            result
-                                .chapter_start_ms
-                                .map(|time| time.format_display())
-                                .unwrap_or_default()
-                                .into(),
-                        );
-                        app.set_selected_chapter_url(
-                            result.chapter_open_url.clone().unwrap_or_default().into(),
-                        );
-                        app.set_selected_snippet(clean_snippet(&result.snippet).into());
-                        load_transcript(
-                            weak_for_transcript,
-                            state_for_transcript,
-                            result.media_id.0,
-                        );
-                    } else {
-                        app.set_selected_segment_id(0);
-                        app.set_selected_media_id(0);
-                        app.set_selected_title(SharedString::new());
-                        app.set_selected_timestamp(SharedString::new());
-                        app.set_selected_open_timestamp(SharedString::new());
-                        app.set_selected_url(SharedString::new());
-                        app.set_selected_chapter_title(SharedString::new());
-                        app.set_selected_chapter_timestamp(SharedString::new());
-                        app.set_selected_chapter_url(SharedString::new());
-                        app.set_selected_snippet(SharedString::new());
-                        app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
-                        app.set_transcript_title(SharedString::new());
-                    }
+                    clear_selected_result(&app);
                 });
             }
             Err(error) => {
@@ -918,6 +1030,113 @@ fn load_transcript(weak: Weak<AppWindow>, state: Arc<AppState>, media_id: i64) {
             }
         }
     });
+}
+
+fn load_transcript_context(
+    weak: Weak<AppWindow>,
+    state: Arc<AppState>,
+    media_id: i64,
+    hit_start: TimeMs,
+    hit_end: TimeMs,
+) {
+    let generation = state.transcript_generation.fetch_add(1, Ordering::SeqCst) + 1;
+
+    if let Some(app) = weak.upgrade() {
+        app.set_transcript_busy(true);
+        app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
+    }
+
+    thread::spawn(move || {
+        let response = backend::get_transcript(media_id);
+        if state.transcript_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        match response {
+            Ok(transcript) => {
+                let rows = transcript_context_rows(&transcript.cues, hit_start, hit_end, 30_000);
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if state.transcript_generation.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    app.set_transcript_title(transcript.title.into());
+                    app.set_transcript_rows(model(rows));
+                    app.set_transcript_busy(false);
+                });
+            }
+            Err(error) => {
+                let message = format!("{error:#}");
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    app.set_error_message(message.into());
+                    app.set_transcript_busy(false);
+                });
+            }
+        }
+    });
+}
+
+#[cfg(feature = "local-llm")]
+fn load_clip_context(
+    weak: Weak<AppWindow>,
+    state: Arc<AppState>,
+    request: backend::ClipContextRequest,
+) {
+    let generation = state.clip_context_generation.fetch_add(1, Ordering::SeqCst) + 1;
+
+    if let Some(app) = weak.upgrade() {
+        app.set_clip_context_busy(true);
+        app.set_clip_context_answer(SharedString::new());
+        app.set_clip_context_model(SharedString::new());
+    }
+
+    thread::spawn(move || {
+        let response = backend::synthesize_clip_context(request);
+        if state.clip_context_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        match response {
+            Ok(response) => {
+                let model = if response.weak_evidence {
+                    format!("{} · weak evidence", response.model_key)
+                } else {
+                    response.model_key
+                };
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if state.clip_context_generation.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    app.set_clip_context_answer(response.answer.into());
+                    app.set_clip_context_model(model.into());
+                    app.set_clip_context_busy(false);
+                });
+            }
+            Err(error) => {
+                let message = format!("Local LLM context unavailable: {error:#}");
+                let _ = weak.upgrade_in_event_loop(move |app| {
+                    if state.clip_context_generation.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    app.set_clip_context_answer(SharedString::new());
+                    app.set_clip_context_model(SharedString::new());
+                    app.set_clip_context_busy(false);
+                    app.set_status_message(message.into());
+                });
+            }
+        }
+    });
+}
+
+#[cfg(not(feature = "local-llm"))]
+fn load_clip_context(
+    weak: Weak<AppWindow>,
+    state: Arc<AppState>,
+    _request: backend::ClipContextRequest,
+) {
+    state.clip_context_generation.fetch_add(1, Ordering::SeqCst);
+    if let Some(app) = weak.upgrade() {
+        app.set_clip_context_busy(false);
+        app.set_clip_context_answer(SharedString::new());
+        app.set_clip_context_model(SharedString::new());
+    }
 }
 
 fn run_open_media(weak: Weak<AppWindow>, media_id: i64) {
@@ -1137,15 +1356,27 @@ fn library_update(media: &[MediaSummary], collections: &[CollectionSummary]) -> 
 fn result_rows(results: &[SearchResult], open_context_seconds: i32) -> Vec<ResultRowData> {
     results
         .iter()
-        .map(|result| {
+        .enumerate()
+        .map(|(index, result)| {
             let open_timestamp = result_open_timestamp(result, open_context_seconds);
+            let open_url = result_open_url(result, open_context_seconds);
+            let snippet = parse_snippet_match(&result.snippet);
+            let embed_candidate = if open_url.is_empty() {
+                result.source_url.as_deref().unwrap_or_default()
+            } else {
+                open_url.as_str()
+            };
+            let embed_url = youtube_embed_url(embed_candidate, open_timestamp).unwrap_or_default();
             ResultRowData {
+                index: slint_int(index as i64),
                 segment_id: result.segment_id.0 as i32,
                 media_id: result.media_id.0 as i32,
+                start_ms: slint_int(result.start_ms.0),
+                end_ms: slint_int(result.end_ms.0),
                 title: result.title.clone().into(),
                 timestamp: result.timestamp.clone().into(),
                 open_timestamp: open_timestamp.format_display().into(),
-                url: result_open_url(result, open_context_seconds).into(),
+                url: open_url.into(),
                 chapter_title: result.chapter_title.clone().unwrap_or_default().into(),
                 chapter_timestamp: result
                     .chapter_start_ms
@@ -1153,9 +1384,15 @@ fn result_rows(results: &[SearchResult], open_context_seconds: i32) -> Vec<Resul
                     .unwrap_or_default()
                     .into(),
                 chapter_url: result.chapter_open_url.clone().unwrap_or_default().into(),
-                snippet: clean_snippet(&result.snippet).into(),
+                snippet: snippet.plain.clone().into(),
+                snippet_plain: snippet.plain.into(),
+                snippet_before: snippet.before.into(),
+                snippet_match: snippet.match_text.into(),
+                snippet_after: snippet.after.into(),
                 meta: result_meta(result).into(),
                 score: format!("{:.2}", result.score).into(),
+                has_embed: !embed_url.is_empty(),
+                embed_url: embed_url.into(),
             }
         })
         .collect()
@@ -1200,8 +1437,38 @@ fn transcript_rows(cues: &[backend::TranscriptCueDto]) -> Vec<TranscriptRowData>
         .map(|cue| TranscriptRowData {
             timestamp: cue.timestamp.clone().into(),
             text: cue.text.clone().into(),
+            is_hit: false,
         })
         .collect()
+}
+
+fn transcript_context_rows(
+    cues: &[backend::TranscriptCueDto],
+    hit_start: TimeMs,
+    hit_end: TimeMs,
+    context_ms: i64,
+) -> Vec<TranscriptRowData> {
+    let window_start = hit_start.0.saturating_sub(context_ms).max(0);
+    let window_end = hit_end.0.saturating_add(context_ms).max(window_start);
+    let mut rows = cues
+        .iter()
+        .filter(|cue| cue.end_ms >= window_start && cue.start_ms <= window_end)
+        .map(|cue| {
+            let is_hit = cue.start_ms <= hit_end.0 && cue.end_ms >= hit_start.0;
+            TranscriptRowData {
+                timestamp: cue.timestamp.clone().into(),
+                text: cue.text.clone().into(),
+                is_hit,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    if rows.is_empty() {
+        rows = transcript_rows(cues);
+        rows.truncate(8);
+    }
+
+    rows
 }
 
 fn result_meta(result: &SearchResult) -> String {
@@ -1231,6 +1498,134 @@ fn media_meta(item: &MediaSummary) -> String {
 
 fn clean_snippet(snippet: &str) -> String {
     snippet.replace("[[", "").replace("]]", "")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SnippetMatchParts {
+    plain: String,
+    before: String,
+    match_text: String,
+    after: String,
+}
+
+fn parse_snippet_match(snippet: &str) -> SnippetMatchParts {
+    let mut plain = String::new();
+    let mut matches = Vec::new();
+    let mut before = None;
+    let mut trailing_after = "";
+    let mut remaining = snippet;
+
+    while let Some(start) = remaining.find("[[") {
+        plain.push_str(&remaining[..start]);
+        if before.is_none() {
+            before = Some(plain.clone());
+        }
+
+        let marked_start = start + 2;
+        let Some(end) = remaining[marked_start..].find("]]") else {
+            plain.push_str(&remaining[start..]);
+            remaining = "";
+            break;
+        };
+        let marked_end = marked_start + end;
+        let matched = &remaining[marked_start..marked_end];
+        matches.push(clean_snippet(matched));
+        plain.push_str(matched);
+        remaining = &remaining[marked_end + 2..];
+        trailing_after = remaining;
+    }
+
+    plain.push_str(remaining);
+    let plain = normalize_snippet_fragment(&clean_snippet(snippet));
+    if matches.is_empty() {
+        return SnippetMatchParts {
+            plain,
+            before: String::new(),
+            match_text: String::new(),
+            after: String::new(),
+        };
+    }
+
+    SnippetMatchParts {
+        plain,
+        before: normalize_snippet_fragment(&before.unwrap_or_default()),
+        match_text: normalize_snippet_fragment(&matches.join(" · ")),
+        after: normalize_snippet_fragment(&clean_snippet(trailing_after)),
+    }
+}
+
+fn normalize_snippet_fragment(value: &str) -> String {
+    value
+        .split_whitespace()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn youtube_embed_url(url: &str, timestamp: TimeMs) -> Option<String> {
+    let video_id = youtube_video_id(url)?;
+    Some(format!(
+        "https://www.youtube-nocookie.com/embed/{video_id}?start={}&rel=0&playsinline=1",
+        timestamp.seconds_floor().max(0)
+    ))
+}
+
+fn youtube_video_id(url: &str) -> Option<String> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.contains("youtube.com")
+        || lower.contains("youtube-nocookie.com")
+        || lower.contains("youtu.be"))
+    {
+        return None;
+    }
+
+    if let Some(value) = query_param(url, "v").and_then(trim_youtube_id) {
+        return Some(value.to_string());
+    }
+
+    for marker in ["youtu.be/", "/shorts/", "/embed/"] {
+        if let Some(index) = lower.find(marker) {
+            let start = index + marker.len();
+            if let Some(value) = trim_youtube_id(&url[start..]) {
+                return Some(value.to_string());
+            }
+        }
+    }
+
+    None
+}
+
+fn query_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+    let query_start = url.find('?')? + 1;
+    let query_end = url[query_start..]
+        .find('#')
+        .map(|offset| query_start + offset)
+        .unwrap_or(url.len());
+    let query = &url[query_start..query_end];
+    for part in query.split('&') {
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        if name == key {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn trim_youtube_id(value: &str) -> Option<&str> {
+    let end = value
+        .find(|ch: char| matches!(ch, '?' | '&' | '#' | '/' | '='))
+        .unwrap_or(value.len());
+    let id = &value[..end];
+    let valid = (6..=128).contains(&id.len())
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_');
+    valid.then_some(id)
+}
+
+fn slint_int(value: i64) -> i32 {
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 fn format_import_message(response: &backend::ImportResponse) -> String {
@@ -1365,6 +1760,92 @@ mod tests {
     }
 
     #[test]
+    fn youtube_embed_url_extracts_supported_url_shapes() {
+        assert_eq!(
+            youtube_embed_url(
+                "https://www.youtube.com/watch?v=k-meLQaYP5Y",
+                TimeMs(12_345)
+            )
+            .as_deref(),
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=12&rel=0&playsinline=1")
+        );
+        assert_eq!(
+            youtube_embed_url("https://youtu.be/k-meLQaYP5Y?si=abc", TimeMs(42_000)).as_deref(),
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=42&rel=0&playsinline=1")
+        );
+        assert_eq!(
+            youtube_embed_url(
+                "https://www.youtube.com/shorts/k-meLQaYP5Y?feature=share",
+                TimeMs(0)
+            )
+            .as_deref(),
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=0&rel=0&playsinline=1")
+        );
+        assert_eq!(
+            youtube_embed_url(
+                "https://www.youtube-nocookie.com/embed/k-meLQaYP5Y",
+                TimeMs(1_000)
+            )
+            .as_deref(),
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=1&rel=0&playsinline=1")
+        );
+    }
+
+    #[test]
+    fn youtube_embed_url_rejects_invalid_urls() {
+        assert!(youtube_embed_url("https://example.com/watch?v=k-meLQaYP5Y", TimeMs(0)).is_none());
+        assert!(youtube_embed_url("https://www.youtube.com/watch?v=bad!", TimeMs(0)).is_none());
+        assert!(youtube_embed_url("https://www.youtube.com/watch", TimeMs(0)).is_none());
+    }
+
+    #[test]
+    fn youtube_embed_url_uses_result_timestamp_for_timestamped_urls() {
+        assert_eq!(
+            youtube_embed_url("https://youtu.be/k-meLQaYP5Y?t=99", TimeMs(42_500)).as_deref(),
+            Some("https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=42&rel=0&playsinline=1")
+        );
+    }
+
+    #[test]
+    fn parse_snippet_match_handles_no_match() {
+        assert_eq!(
+            parse_snippet_match("hello there"),
+            SnippetMatchParts {
+                plain: "hello there".to_string(),
+                before: String::new(),
+                match_text: String::new(),
+                after: String::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn parse_snippet_match_handles_one_match() {
+        assert_eq!(
+            parse_snippet_match("it was [[scott]] meyers"),
+            SnippetMatchParts {
+                plain: "it was scott meyers".to_string(),
+                before: "it was".to_string(),
+                match_text: "scott".to_string(),
+                after: "meyers".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn parse_snippet_match_handles_multiple_matches() {
+        assert_eq!(
+            parse_snippet_match("[[scott]] said [[meyers]] again"),
+            SnippetMatchParts {
+                plain: "scott said meyers again".to_string(),
+                before: String::new(),
+                match_text: "scott · meyers".to_string(),
+                after: "again".to_string(),
+            }
+        );
+    }
+
+    #[test]
     fn result_open_timestamp_uses_configured_context_without_crossing_boundary() {
         let result = SearchResult {
             segment_id: SegmentId(52),
@@ -1433,6 +1914,21 @@ mod tests {
             rows[0].url,
             SharedString::from("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=722s")
         );
+        assert_eq!(rows[0].index, 0);
+        assert_eq!(rows[0].start_ms, 725_839);
+        assert_eq!(rows[0].end_ms, 727_750);
+        assert_eq!(
+            rows[0].snippet_plain,
+            SharedString::from("you mean scott m no")
+        );
+        assert_eq!(rows[0].snippet_match, SharedString::from("scott"));
+        assert!(rows[0].has_embed);
+        assert_eq!(
+            rows[0].embed_url,
+            SharedString::from(
+                "https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=722&rel=0&playsinline=1"
+            )
+        );
         assert_eq!(
             rows[0].chapter_title,
             SharedString::from("Who is a programmer")
@@ -1442,5 +1938,43 @@ mod tests {
             rows[0].chapter_url,
             SharedString::from("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=470s")
         );
+    }
+
+    #[test]
+    fn result_rows_leave_local_and_manual_rows_without_embed() {
+        let result = SearchResult {
+            segment_id: SegmentId(22),
+            media_id: MediaId(2),
+            track_id: TrackId(2),
+            title: "Local talk".to_string(),
+            author: None,
+            start_ms: TimeMs(5_000),
+            end_ms: TimeMs(7_000),
+            context_start_ms: TimeMs(0),
+            timestamp: "00:05".to_string(),
+            snippet: "local [[caption]] hit".to_string(),
+            score: -1.0,
+            source_url: Some("file:///tmp/local.mp4".to_string()),
+            open_url: None,
+            chapter_title: None,
+            chapter_start_ms: None,
+            chapter_open_url: None,
+            collection_titles: Vec::new(),
+            scores: None,
+            matched_terms: Vec::new(),
+            semantic_profile: None,
+            collapsed_segment_ids: Vec::new(),
+        };
+
+        let rows = result_rows(&[result], 3);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].snippet_plain,
+            SharedString::from("local caption hit")
+        );
+        assert_eq!(rows[0].snippet_match, SharedString::from("caption"));
+        assert!(!rows[0].has_embed);
+        assert_eq!(rows[0].embed_url, SharedString::new());
     }
 }

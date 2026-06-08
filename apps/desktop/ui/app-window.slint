@@ -5,14 +5,18 @@ import {
     ComboBox,
     LineEdit,
     ListView,
+    ScrollView,
     SpinBox,
     TextEdit
 } from "std-widgets.slint";
 import { Palette } from "std-widgets.slint";
 
 export struct ResultRowData {
+    index: int,
     segment-id: int,
     media-id: int,
+    start-ms: int,
+    end-ms: int,
     title: string,
     timestamp: string,
     open-timestamp: string,
@@ -21,8 +25,14 @@ export struct ResultRowData {
     chapter-timestamp: string,
     chapter-url: string,
     snippet: string,
+    snippet-plain: string,
+    snippet-before: string,
+    snippet-match: string,
+    snippet-after: string,
     meta: string,
     score: string,
+    embed-url: string,
+    has-embed: bool,
 }
 
 export struct MediaRowData {
@@ -40,6 +50,7 @@ export struct CollectionRowData {
 export struct TranscriptRowData {
     timestamp: string,
     text: string,
+    is-hit: bool,
 }
 
 component SectionLabel inherits Text {
@@ -544,22 +555,24 @@ component TimePill inherits Rectangle {
 component TranscriptRow inherits Rectangle {
     in property <TranscriptRowData> data;
 
-    height: 56px;
-    background: #00000000;
+    height: root.data.is-hit ? 64px : 52px;
+    background: root.data.is-hit ? Palette.selection-background.with-alpha(20%) : #00000000;
+    border-radius: 6px;
 
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
-        padding-top: 8px;
-        padding-bottom: 8px;
+        padding-top: root.data.is-hit ? 10px : 7px;
+        padding-bottom: root.data.is-hit ? 10px : 7px;
         spacing: 10px;
 
         TimePill { value: root.data.timestamp; }
 
         Text {
             text: root.data.text;
-            color: Palette.foreground.with-alpha(82%);
+            color: root.data.is-hit ? Palette.foreground : Palette.foreground.with-alpha(82%);
             font-size: 10pt;
+            font-weight: root.data.is-hit ? 680 : 400;
             wrap: word-wrap;
             height: 38px;
             vertical-alignment: center;
@@ -600,47 +613,326 @@ component TranscriptPreview inherits Rectangle {
     }
 }
 
-component ResultRow inherits Rectangle {
-    in property <ResultRowData> data;
-    in property <int> active-segment-id;
-    callback chosen(int, int, string, string, string, string, string, string, string, string);
-    callback open-time();
-    callback open-chapter();
-    callback copy-url();
+component ConversationBubble inherits Rectangle {
+    in property <TranscriptRowData> data;
 
-    height: 74px;
+    height: root.data.is-hit ? 58px : 48px;
+    background: root.data.is-hit ? Palette.selection-background.with-alpha(34%) : Palette.control-background;
     border-width: 1px;
-    border-color: root.data.segment-id == root.active-segment-id ? Palette.accent-background : Palette.border.with-alpha(72%);
+    border-color: root.data.is-hit ? Palette.accent-background.with-alpha(78%) : Palette.border.with-alpha(38%);
     border-radius: 8px;
-    background: root.data.segment-id == root.active-segment-id ? Palette.selection-background.with-alpha(26%) : Palette.control-background;
 
     HorizontalLayout {
-        padding: 10px;
+        padding-left: 10px;
+        padding-right: 12px;
+        padding-top: 7px;
+        padding-bottom: 7px;
         spacing: 10px;
 
         TimePill { value: root.data.timestamp; }
 
-        VerticalLayout {
-            spacing: 5px;
+        Text {
+            text: root.data.text;
+            color: root.data.is-hit ? Palette.foreground : Palette.foreground.with-alpha(78%);
+            font-size: 10pt;
+            font-weight: root.data.is-hit ? 720 : 430;
+            wrap: word-wrap;
+            height: root.data.is-hit ? 42px : 34px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+component ConversationPreview inherits Rectangle {
+    in property <bool> busy;
+    in property <[TranscriptRowData]> rows;
+    in property <bool> llm-busy;
+    in property <string> llm-answer;
+    in property <string> llm-model;
+
+    background: #00000000;
+
+    if root.llm-busy || root.llm-answer != "" : VerticalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            height: root.llm-busy ? 46px : 74px;
+            background: Palette.control-background;
+            border-width: 1px;
+            border-color: Palette.accent-background.with-alpha(48%);
+            border-radius: 8px;
+
+            if root.llm-busy : Text {
+                text: "Thinking locally...";
+                color: Palette.foreground.with-alpha(58%);
+                font-size: 10pt;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if !root.llm-busy : VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 5px;
+
+                Text {
+                    text: root.llm-answer;
+                    color: Palette.foreground;
+                    font-size: 10pt;
+                    font-weight: 560;
+                    wrap: word-wrap;
+                    height: 42px;
+                }
+                Text {
+                    text: root.llm-model;
+                    color: Palette.foreground.with-alpha(46%);
+                    font-size: 8pt;
+                    overflow: elide;
+                }
+            }
+        }
+
+        if !root.busy && root.rows.length > 0 : ListView {
+            vertical-stretch: 1;
+            for cue in root.rows : ConversationBubble {
+                data: cue;
+            }
+        }
+    }
+
+    if !root.llm-busy && root.llm-answer == "" && root.busy : Rectangle {
+        background: Palette.control-background;
+        border-width: 1px;
+        border-color: Palette.border.with-alpha(38%);
+        border-radius: 8px;
+
+        Text {
+            text: "Loading context...";
+            color: Palette.foreground.with-alpha(58%);
+            font-size: 10pt;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if !root.llm-busy && root.llm-answer == "" && !root.busy && root.rows.length == 0 : Rectangle {
+        background: Palette.control-background;
+        border-width: 1px;
+        border-color: Palette.border.with-alpha(38%);
+        border-radius: 8px;
+
+        Text {
+            text: "No transcript context";
+            color: Palette.foreground.with-alpha(54%);
+            font-size: 10pt;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if !root.llm-busy && root.llm-answer == "" && !root.busy && root.rows.length > 0 : ListView {
+        for cue in root.rows : ConversationBubble {
+            data: cue;
+        }
+    }
+}
+
+component ClipSnippet inherits Rectangle {
+    in property <ResultRowData> data;
+    in property <bool> expanded;
+
+    height: root.expanded ? 62px : 48px;
+    background: #00000000;
+
+    if root.data.snippet-match == "" : Text {
+        text: root.data.snippet-plain;
+        color: Palette.foreground.with-alpha(82%);
+        font-size: 10.5pt;
+        wrap: word-wrap;
+        height: parent.height;
+        width: parent.width;
+        vertical-alignment: center;
+    }
+
+    if root.data.snippet-match != "" : VerticalLayout {
+        spacing: 5px;
+
+        Text {
+            text: root.data.snippet-plain;
+            color: Palette.foreground.with-alpha(76%);
+            font-size: 10.5pt;
+            wrap: word-wrap;
+            height: root.expanded ? 30px : 24px;
+        }
+
+        Rectangle {
+            height: 24px;
+            width: min(parent.width, 220px);
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Palette.accent-background.with-alpha(74%);
+            background: Palette.selection-background.with-alpha(32%);
+
+            Text {
+                text: root.data.snippet-match;
+                color: Palette.foreground;
+                font-size: 10pt;
+                font-weight: 760;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                width: parent.width - 12px;
+                x: 6px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component VideoHost inherits Rectangle {
+    in property <bool> has-embed;
+    in property <string> title;
+
+    background: root.has-embed ? #050505 : Palette.control-background;
+    border-width: 1px;
+    border-color: root.has-embed ? Palette.border.with-alpha(68%) : Palette.border.with-alpha(42%);
+    border-radius: 4px;
+
+    if root.has-embed : Text {
+        text: root.title;
+        color: Palette.foreground.with-alpha(34%);
+        font-size: 10pt;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        width: parent.width - 36px;
+        x: 18px;
+    }
+
+    if !root.has-embed : Text {
+        text: "External playback";
+        color: Palette.foreground.with-alpha(54%);
+        font-size: 10pt;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component ConversationResult inherits Rectangle {
+    in property <ResultRowData> data;
+    in property <int> active-segment-id;
+    in property <float> video-width;
+    in property <float> video-height;
+    in property <[TranscriptRowData]> transcript-rows;
+    in property <bool> transcript-busy;
+    in property <bool> clip-context-busy;
+    in property <string> clip-context-answer;
+    in property <string> clip-context-model;
+    callback chosen(int, int, int, int, int, string, string, string, string, string, string, string, string, string);
+    callback collapse();
+    callback open-time();
+    callback open-chapter();
+    callback copy-url();
+
+    property <bool> expanded: root.data.segment-id == root.active-segment-id;
+
+    height: root.expanded ? 326px : 124px;
+    border-width: 0px;
+    border-radius: 0px;
+    background: root.expanded ? Palette.selection-background.with-alpha(8%) : #00000000;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 12px;
+
+            TimePill { value: root.data.timestamp; }
+
             Text {
                 text: root.data.title;
                 color: Palette.foreground;
-                font-size: 11pt;
-                font-weight: 700;
+                font-size: root.expanded ? 15pt : 13pt;
+                font-weight: 780;
                 overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
             }
+
             Text {
-                text: root.data.snippet;
-                color: Palette.foreground.with-alpha(84%);
-                font-size: 10pt;
-                wrap: word-wrap;
-                height: 28px;
-            }
-            Text {
-                text: root.data.meta;
-                color: Palette.foreground.with-alpha(52%);
+                text: root.data.score;
+                color: Palette.foreground.with-alpha(48%);
                 font-size: 9pt;
-                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
+        ClipSnippet {
+            data: root.data;
+            expanded: root.expanded;
+        }
+
+        Text {
+            text: root.data.meta;
+            color: Palette.foreground.with-alpha(50%);
+            font-size: 9pt;
+            overflow: elide;
+        }
+
+        if root.expanded : HorizontalLayout {
+            spacing: 14px;
+            height: 164px;
+
+            VerticalLayout {
+                width: root.video-width * 1px;
+                spacing: 8px;
+
+                VideoHost {
+                    has-embed: root.data.has-embed;
+                    title: root.data.title;
+                    width: root.video-width * 1px;
+                    height: root.video-height * 1px;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    Button {
+                        text: "Open";
+                        enabled: root.data.url != "";
+                        clicked => {
+                            root.open-time();
+                        }
+                    }
+                    Button {
+                        text: "Chapter";
+                        enabled: root.data.chapter-url != "";
+                        clicked => {
+                            root.open-chapter();
+                        }
+                    }
+                    Button {
+                        text: "Copy";
+                        enabled: root.data.url != "";
+                        clicked => {
+                            root.copy-url();
+                        }
+                    }
+                }
+            }
+
+            ConversationPreview {
+                busy: root.transcript-busy;
+                rows: root.transcript-rows;
+                llm-busy: root.clip-context-busy;
+                llm-answer: root.clip-context-answer;
+                llm-model: root.clip-context-model;
+                horizontal-stretch: 1;
+                height: 164px;
             }
         }
     }
@@ -650,17 +942,34 @@ component ResultRow inherits Rectangle {
         height: root.height;
 
         TouchArea {
+            width: root.width;
+            height: root.expanded ? 130px : root.height;
             clicked => {
-                root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet);
+                if root.expanded {
+                    root.collapse();
+                } else {
+                    root.chosen(root.data.index, root.data.segment-id, root.data.media-id, root.data.start-ms, root.data.end-ms, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet-plain, root.data.embed-url);
+                }
             }
         }
 
         Menu {
             MenuItem {
+                title: root.expanded ? "Collapse Result" : "Expand Result";
+                activated => {
+                    if root.expanded {
+                        root.collapse();
+                    } else {
+                        root.chosen(root.data.index, root.data.segment-id, root.data.media-id, root.data.start-ms, root.data.end-ms, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet-plain, root.data.embed-url);
+                    }
+                }
+            }
+            MenuSeparator {}
+            MenuItem {
                 title: "Open Video to Time";
                 enabled: root.data.url != "";
                 activated => {
-                    root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet);
+                    root.chosen(root.data.index, root.data.segment-id, root.data.media-id, root.data.start-ms, root.data.end-ms, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet-plain, root.data.embed-url);
                     root.open-time();
                 }
             }
@@ -668,7 +977,7 @@ component ResultRow inherits Rectangle {
                 title: "Open Video to Chapter";
                 enabled: root.data.chapter-url != "";
                 activated => {
-                    root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet);
+                    root.chosen(root.data.index, root.data.segment-id, root.data.media-id, root.data.start-ms, root.data.end-ms, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet-plain, root.data.embed-url);
                     root.open-chapter();
                 }
             }
@@ -677,11 +986,18 @@ component ResultRow inherits Rectangle {
                 title: "Copy URL";
                 enabled: root.data.url != "";
                 activated => {
-                    root.chosen(root.data.segment-id, root.data.media-id, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet);
+                    root.chosen(root.data.index, root.data.segment-id, root.data.media-id, root.data.start-ms, root.data.end-ms, root.data.title, root.data.timestamp, root.data.open-timestamp, root.data.url, root.data.chapter-title, root.data.chapter-timestamp, root.data.chapter-url, root.data.snippet-plain, root.data.embed-url);
                     root.copy-url();
                 }
             }
         }
+    }
+
+    Rectangle {
+        y: root.height - 1px;
+        width: root.width;
+        height: 1px;
+        background: Palette.border.with-alpha(22%);
     }
 }
 
@@ -874,6 +1190,27 @@ export component AppWindow inherits Window {
     in-out property <string> transcript-title;
     in-out property <[TranscriptRowData]> transcript-rows;
     in-out property <bool> transcript-busy: false;
+    in-out property <string> clip-context-answer;
+    in-out property <string> clip-context-model;
+    in-out property <bool> clip-context-busy: false;
+    in-out property <int> expanded-result-index: -1;
+    in-out property <string> active-embed-url;
+    in-out property <length> results-viewport-y: 0px;
+    private property <length> result-turn-height: 124px;
+    private property <length> result-turn-expanded-height: 326px;
+    private property <length> result-turn-spacing: 0px;
+    private property <length> search-results-base-y: 104px + (root.error-message != "" ? 34px : 0px);
+    private property <length> results-scroll-top: root.search-results-base-y + 56px;
+    private property <length> result-video-offset-y: 128px;
+    private property <length> result-expanded-extra: root.selected-segment-id > 0 ? root.result-turn-expanded-height - root.result-turn-height : 0px;
+    private property <length> results-feed-height: root.results.length * (root.result-turn-height + root.result-turn-spacing) + root.result-expanded-extra + 8px;
+    out property <float> video-well-width: 220;
+    out property <float> video-well-height: 124;
+    out property <float> video-host-x: 26;
+    out property <float> video-host-y: (root.results-scroll-top + root.expanded-result-index * (root.result-turn-height + root.result-turn-spacing) + root.result-video-offset-y - root.results-viewport-y) / 1px;
+    out property <float> video-host-width: root.video-well-width;
+    out property <float> video-host-height: root.video-well-height;
+    out property <bool> video-host-active: root.active-view == 0 && root.selected-segment-id > 0 && root.active-embed-url != "" && root.expanded-result-index >= 0 && root.video-host-y > ((root.search-results-base-y + 6px) / 1px) && root.video-host-y + root.video-host-height < ((root.height - 34px) / 1px);
     in-out property <[MediaRowData]> media;
     in-out property <[CollectionRowData]> collections;
     in-out property <bool> library-busy: false;
@@ -910,7 +1247,9 @@ export component AppWindow inherits Window {
     callback choose-import-file();
     callback run-import();
     callback refresh-library();
-    callback select-result(int, int, string, string, string, string, string, string, string, string);
+    callback select-result(int, int, int, int, int, string, string, string, string, string, string, string, string, string);
+    callback collapse-result();
+    callback video-host-changed();
     callback select-media(int, string);
     callback open-selected();
     callback open-selected-chapter();
@@ -922,6 +1261,34 @@ export component AppWindow inherits Window {
 
     changed theme-index => {
         Palette.color-scheme = root.theme-index == 1 ? ColorScheme.dark : root.theme-index == 2 ? ColorScheme.light : ColorScheme.unknown;
+    }
+
+    changed active-view => {
+        root.video-host-changed();
+    }
+
+    changed active-embed-url => {
+        root.video-host-changed();
+    }
+
+    changed expanded-result-index => {
+        root.video-host-changed();
+    }
+
+    changed video-host-y => {
+        root.video-host-changed();
+    }
+
+    changed video-host-width => {
+        root.video-host-changed();
+    }
+
+    changed video-host-height => {
+        root.video-host-changed();
+    }
+
+    changed video-host-active => {
+        root.video-host-changed();
     }
 
     background: Palette.background;
@@ -1063,41 +1430,61 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if root.results.length > 0 : HorizontalLayout {
-                        padding: 14px;
-                        spacing: 14px;
+                    if root.results.length > 0 : Rectangle {
+                        vertical-stretch: 1;
+                        background: Palette.alternate-background;
 
-                        Rectangle {
-                            horizontal-stretch: 2;
-                            border-width: 1px;
-                            border-color: Palette.border.with-alpha(62%);
-                            border-radius: 7px;
-                            background: Palette.alternate-background;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
 
-                            VerticalLayout {
-                                padding: 10px;
+                            HorizontalLayout {
+                                height: 32px;
                                 spacing: 8px;
 
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text {
-                                        text: "Results";
-                                        font-size: 12pt;
-                                        font-weight: 800;
-                                        horizontal-stretch: 1;
-                                    }
-                                    Text {
-                                        text: "\{root.results.length}";
-                                        color: Palette.foreground.with-alpha(52%);
-                                    }
+                                Text {
+                                    text: "Results";
+                                    font-size: 15pt;
+                                    font-weight: 820;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "\{root.results.length}";
+                                    color: Palette.foreground.with-alpha(52%);
+                                    font-size: 11pt;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            results_scroll := ScrollView {
+                                viewport-width: self.visible-width;
+                                viewport-height: root.results-feed-height;
+                                viewport-y <=> root.results-viewport-y;
+                                vertical-stretch: 1;
+                                scrolled => {
+                                    root.video-host-changed();
                                 }
 
-                                ListView {
-                                    for result in root.results : ResultRow {
+                                VerticalLayout {
+                                    width: results_scroll.visible-width - 4px;
+                                    spacing: root.result-turn-spacing;
+
+                                    for result in root.results : ConversationResult {
                                         data: result;
                                         active-segment-id: root.selected-segment-id;
-                                        chosen(segment-id, media-id, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet) => {
-                                            root.select-result(segment-id, media-id, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet);
+                                        video-width: root.video-well-width;
+                                        video-height: root.video-well-height;
+                                        transcript-rows: root.transcript-rows;
+                                        transcript-busy: root.transcript-busy;
+                                        clip-context-busy: root.clip-context-busy;
+                                        clip-context-answer: root.clip-context-answer;
+                                        clip-context-model: root.clip-context-model;
+                                        chosen(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url) => {
+                                            root.select-result(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url);
+                                        }
+                                        collapse => {
+                                            root.collapse-result();
                                         }
                                         open-time => {
                                             root.open-selected();
@@ -1109,73 +1496,6 @@ export component AppWindow inherits Window {
                                             root.copy-selected-url();
                                         }
                                     }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-width: 1px;
-                            border-color: Palette.border.with-alpha(62%);
-                            border-radius: 7px;
-                            background: Palette.alternate-background;
-
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 8px;
-
-                                HorizontalLayout {
-                                    Text {
-                                        text: "Context";
-                                        font-size: 12pt;
-                                        font-weight: 800;
-                                        horizontal-stretch: 1;
-                                    }
-                                    Button {
-                                        text: "Open";
-                                        enabled: root.selected-segment-id > 0;
-                                        clicked => {
-                                            root.open-selected();
-                                        }
-                                    }
-                                    Button {
-                                        text: "Chapter";
-                                        enabled: root.selected-chapter-url != "";
-                                        clicked => {
-                                            root.open-selected-chapter();
-                                        }
-                                    }
-                                }
-
-                                if root.selected-segment-id > 0 : Rectangle {
-                                    height: 92px;
-                                    border-width: 1px;
-                                    border-color: Palette.border.with-alpha(70%);
-                                    border-radius: 7px;
-                                    background: Palette.control-background;
-
-                                    VerticalLayout {
-                                        padding: 9px;
-                                        spacing: 5px;
-                                        TimePill { value: root.selected-timestamp; }
-                                        Text {
-                                            text: root.selected-title;
-                                            font-size: 11pt;
-                                            font-weight: 700;
-                                            overflow: elide;
-                                        }
-                                        Text {
-                                            text: root.selected-snippet;
-                                            wrap: word-wrap;
-                                            color: Palette.foreground.with-alpha(74%);
-                                        }
-                                    }
-                                }
-
-                                TranscriptPreview {
-                                    busy: root.transcript-busy;
-                                    rows: root.transcript-rows;
-                                    vertical-stretch: 1;
                                 }
                             }
                         }

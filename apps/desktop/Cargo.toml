@@ -11,7 +11,7 @@ default-run = "FindInMedia"
 default = []
 semantic = ["fim-db/semantic", "fim-query/semantic"]
 semantic-qwen3 = ["semantic", "fim-db/semantic-qwen3"]
-local-llm = ["fim-db/local-llm"]
+local-llm = ["fim-db/local-llm", "dep:fim-semantic", "fim-semantic/local-llm"]
 experimental-gllm = ["fim-db/experimental-gllm"]
 
 [[bin]]
@@ -27,8 +27,12 @@ fim-db = { path = "../../crates/fim-db" }
 fim-export = { path = "../../crates/fim-export" }
 fim-ingest = { path = "../../crates/fim-ingest" }
 fim-query = { path = "../../crates/fim-query" }
+fim-semantic = { path = "../../crates/fim-semantic", optional = true }
 rfd = "0.15"
+serde.workspace = true
+serde_json.workspace = true
 slint = { version = "1.16.1", features = ["unstable-winit-030"] }
+wry = "0.55.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 i-slint-backend-winit = "1.16.1"

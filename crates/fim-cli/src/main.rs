@@ -16,8 +16,11 @@ use fim_ingest::{
 use fim_query::{QueryMode, SearchOptions};
 #[cfg(feature = "semantic")]
 use fim_semantic::{
-    AnswerEvidence, AnswerSynthesisInput, AnswerSynthesizerProvider, DistanceMetric,
-    FakeAnswerSynthesizerProvider, FakeEmbeddingProvider, FastEmbedEmbeddingProvider,
+    chat_training_examples_from_transcript, render_chat_training_jsonl,
+    render_transcript_training_corpus, AnswerEvidence, AnswerSynthesisInput,
+    AnswerSynthesizerProvider, DistanceMetric, FakeAnswerSynthesizerProvider,
+    FakeEmbeddingProvider, FastEmbedEmbeddingProvider, LibraryChatTrainingExample,
+    LibraryTrainingOptions, LocalLlmTrainingManifest, LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH,
 };
 #[cfg(feature = "semantic")]
 use sha2::{Digest, Sha256};
@@ -322,6 +325,7 @@ enum SemanticCommand {
     Profiles(SemanticProfilesArgs),
     Models(SemanticModelsArgs),
     Index(SemanticIndexArgs),
+    LocalLlm(SemanticLocalLlmArgs),
     Reindex(SemanticReindexArgs),
     Clear(SemanticClearArgs),
 }
@@ -459,6 +463,63 @@ struct SemanticReindexArgs {
 #[derive(Debug, Subcommand)]
 enum SemanticIndexScope {
     Media { media_id: i64 },
+}
+
+#[derive(Debug, Args)]
+struct SemanticLocalLlmArgs {
+    #[command(subcommand)]
+    command: SemanticLocalLlmCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SemanticLocalLlmCommand {
+    ExportTraining(SemanticLocalLlmExportTrainingArgs),
+    Train(SemanticLocalLlmTrainArgs),
+}
+
+#[derive(Debug, Args)]
+struct SemanticLocalLlmExportTrainingArgs {
+    #[arg(long)]
+    out: PathBuf,
+
+    #[arg(long)]
+    media: Option<i64>,
+
+    #[arg(long, value_enum, default_value_t = LocalLlmTrainingFormat::ChatJsonl)]
+    format: LocalLlmTrainingFormat,
+
+    #[arg(long, default_value_t = 8)]
+    max_cues_per_example: usize,
+
+    #[arg(long, default_value_t = 1_200)]
+    max_chars_per_example: usize,
+}
+
+#[derive(Debug, Args)]
+struct SemanticLocalLlmTrainArgs {
+    #[arg(long)]
+    dataset: PathBuf,
+
+    #[arg(long)]
+    model_key: String,
+
+    #[arg(long)]
+    endpoint: Option<String>,
+
+    #[arg(long)]
+    manifest_out: Option<PathBuf>,
+
+    #[arg(long, value_name = "PROGRAM")]
+    command: String,
+
+    #[arg(long = "trainer-arg", value_name = "ARG")]
+    trainer_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum LocalLlmTrainingFormat {
+    ChatJsonl,
+    Corpus,
 }
 
 fn main() -> Result<()> {
@@ -1081,6 +1142,7 @@ fn semantic(cli: &Cli, args: &SemanticArgs) -> Result<()> {
         SemanticCommand::Profiles(profiles) => semantic_profiles(cli, profiles),
         SemanticCommand::Models(models) => semantic_models(cli, models),
         SemanticCommand::Index(index) => semantic_index(cli, index),
+        SemanticCommand::LocalLlm(local_llm) => semantic_local_llm(cli, local_llm),
         SemanticCommand::Reindex(reindex) => semantic_reindex(cli, reindex),
         SemanticCommand::Clear(clear) => semantic_clear(cli, clear),
     }
@@ -1354,6 +1416,126 @@ fn semantic_index(cli: &Cli, args: &SemanticIndexArgs) -> Result<()> {
         vector_summary.vector_rows_indexed
     );
     Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_local_llm(cli: &Cli, args: &SemanticLocalLlmArgs) -> Result<()> {
+    match &args.command {
+        SemanticLocalLlmCommand::ExportTraining(export) => {
+            semantic_local_llm_export_training(cli, export)
+        }
+        SemanticLocalLlmCommand::Train(train) => semantic_local_llm_train(cli, train),
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_local_llm_export_training(
+    cli: &Cli,
+    args: &SemanticLocalLlmExportTrainingArgs,
+) -> Result<()> {
+    let data_dir = resolve_data_dir(cli)?;
+    fs::create_dir_all(&data_dir)
+        .with_context(|| format!("creating data directory {}", data_dir.display()))?;
+    let database = Database::open(&resolve_db_path(cli, &data_dir))?;
+    let documents = load_training_documents(&database, args.media)?;
+    if documents.is_empty() {
+        bail!("no transcripts available for local LLM training export");
+    }
+
+    let content = match args.format {
+        LocalLlmTrainingFormat::ChatJsonl => {
+            let options = LibraryTrainingOptions {
+                max_cues_per_example: args.max_cues_per_example,
+                max_chars_per_example: args.max_chars_per_example,
+            };
+            let examples = documents
+                .iter()
+                .flat_map(|document| chat_training_examples_from_transcript(document, &options))
+                .collect::<Vec<LibraryChatTrainingExample>>();
+            let rendered = render_chat_training_jsonl(&examples)?;
+            println!("Training examples: {}", examples.len());
+            rendered
+        }
+        LocalLlmTrainingFormat::Corpus => render_transcript_training_corpus(&documents),
+    };
+
+    if let Some(parent) = args.out.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("creating output directory {}", parent.display()))?;
+        }
+    }
+    fs::write(&args.out, content)
+        .with_context(|| format!("writing local LLM training export {}", args.out.display()))?;
+    println!("Training media: {}", documents.len());
+    println!("Wrote: {}", args.out.display());
+    Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_local_llm_train(cli: &Cli, args: &SemanticLocalLlmTrainArgs) -> Result<()> {
+    if !args.dataset.is_file() {
+        bail!(
+            "training dataset does not exist: {}",
+            args.dataset.display()
+        );
+    }
+    let status = Command::new(&args.command)
+        .args(&args.trainer_args)
+        .env("FIM_LLM_TRAINING_DATASET", &args.dataset)
+        .status()
+        .with_context(|| format!("running local LLM trainer {}", args.command))?;
+    if !status.success() {
+        bail!("local LLM trainer exited with status {status}");
+    }
+    let data_dir = resolve_data_dir(cli)?;
+    let manifest_path = args
+        .manifest_out
+        .clone()
+        .unwrap_or_else(|| data_dir.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH));
+    if let Some(parent) = manifest_path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("creating manifest directory {}", parent.display()))?;
+    }
+    let dataset_path = args
+        .dataset
+        .canonicalize()
+        .unwrap_or_else(|_| args.dataset.clone());
+    let manifest = LocalLlmTrainingManifest {
+        model_key: args.model_key.clone(),
+        dataset_path: dataset_path.to_string_lossy().into_owned(),
+        trainer_command: args.command.clone(),
+        endpoint: args.endpoint.clone(),
+    };
+    fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?).with_context(|| {
+        format!(
+            "writing local LLM training manifest {}",
+            manifest_path.display()
+        )
+    })?;
+    println!("Trainer completed successfully");
+    println!("Dataset: {}", args.dataset.display());
+    println!("Model key: {}", args.model_key);
+    println!("Manifest: {}", manifest_path.display());
+    Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn load_training_documents(
+    database: &Database,
+    media_id: Option<i64>,
+) -> Result<Vec<fim_core::TranscriptDocument>> {
+    if let Some(media_id) = media_id {
+        return Ok(vec![database.load_transcript(MediaId(media_id))?]);
+    }
+
+    let mut documents = Vec::new();
+    for media in database.list_media()? {
+        if let Ok(document) = database.load_transcript(media.id) {
+            documents.push(document);
+        }
+    }
+    Ok(documents)
 }
 
 #[cfg(feature = "semantic")]

@@ -124,6 +124,8 @@ pub struct TranscriptResponse {
 
 #[derive(Debug, Clone)]
 pub struct TranscriptCueDto {
+    pub start_ms: i64,
+    pub end_ms: i64,
     pub timestamp: String,
     pub text: String,
 }
@@ -132,6 +134,25 @@ pub struct TranscriptCueDto {
 pub struct OpenResponse {
     pub target: String,
     pub timestamp: String,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(not(feature = "local-llm"), allow(dead_code))]
+pub struct ClipContextRequest {
+    pub query: String,
+    pub segment_id: i64,
+    pub media_id: i64,
+    pub title: String,
+    pub timestamp: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(not(feature = "local-llm"), allow(dead_code))]
+pub struct ClipContextResponse {
+    pub answer: String,
+    pub model_key: String,
+    pub weak_evidence: bool,
 }
 
 pub fn app_status() -> Result<AppStatus> {
@@ -323,6 +344,8 @@ pub fn get_transcript(media_id: i64) -> Result<TranscriptResponse> {
         .cues
         .iter()
         .map(|cue| TranscriptCueDto {
+            start_ms: cue.start_ms.0,
+            end_ms: cue.end_ms.0,
             timestamp: cue.start_ms.format_display(),
             text: cue.text.clone(),
         })
@@ -333,6 +356,66 @@ pub fn get_transcript(media_id: i64) -> Result<TranscriptResponse> {
         title: document.media.title,
         cues,
     })
+}
+
+#[cfg(feature = "local-llm")]
+pub fn synthesize_clip_context(request: ClipContextRequest) -> Result<ClipContextResponse> {
+    use fim_semantic::{
+        AnswerEvidence, AnswerSynthesisInput, AnswerSynthesizerProvider,
+        LocalHttpAnswerSynthesizerProvider, LocalLlmTrainingManifest,
+        DEFAULT_OLLAMA_GENERATE_ENDPOINT,
+    };
+
+    let manifest = load_local_llm_training_manifest::<LocalLlmTrainingManifest>()?;
+    let model_key = std::env::var("FINDINMEDIA_LOCAL_LLM_MODEL")
+        .ok()
+        .or_else(|| manifest.as_ref().map(|manifest| manifest.model_key.clone()))
+        .context("set FINDINMEDIA_LOCAL_LLM_MODEL or train a local model manifest with `fim semantic local-llm train`")?;
+    let endpoint = std::env::var("FINDINMEDIA_LOCAL_LLM_ENDPOINT")
+        .ok()
+        .or_else(|| manifest.and_then(|manifest| manifest.endpoint))
+        .unwrap_or_else(|| DEFAULT_OLLAMA_GENERATE_ENDPOINT.to_string());
+    let mut provider = LocalHttpAnswerSynthesizerProvider::new(model_key.clone(), endpoint);
+    let output = provider.synthesize(&AnswerSynthesisInput {
+        question: request.query,
+        evidence: vec![AnswerEvidence {
+            segment_id: fim_core::SegmentId(request.segment_id),
+            media_id: MediaId(request.media_id),
+            title: request.title,
+            timestamp: request.timestamp,
+            snippet: request.snippet,
+        }],
+    })?;
+
+    Ok(ClipContextResponse {
+        answer: output.answer,
+        model_key,
+        weak_evidence: output.weak_evidence,
+    })
+}
+
+#[cfg(feature = "local-llm")]
+fn load_local_llm_training_manifest<T>() -> Result<Option<T>>
+where
+    T: serde::de::DeserializeOwned,
+{
+    use fim_semantic::LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH;
+
+    let path = resolve_data_dir()?.join(LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("reading local LLM training manifest {}", path.display()))?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("parsing local LLM training manifest {}", path.display()))
+        .map(Some)
+}
+
+#[cfg(not(feature = "local-llm"))]
+#[allow(dead_code)]
+pub fn synthesize_clip_context(_request: ClipContextRequest) -> Result<ClipContextResponse> {
+    bail!("local LLM clip context not compiled; rebuild with `--features local-llm`")
 }
 
 pub fn render_transcript_format(
