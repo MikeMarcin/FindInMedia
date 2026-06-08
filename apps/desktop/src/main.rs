@@ -5,8 +5,6 @@ mod backend;
 use anyhow::Result;
 use copypasta::{ClipboardContext, ClipboardProvider};
 use fim_core::{CollectionSummary, MediaSummary, SearchResult, TimeMs};
-#[cfg(target_os = "macos")]
-use slint::winit_030::winit::window::WindowLevel;
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
@@ -210,13 +208,9 @@ fn main() -> Result<()> {
     let about = {
         let about = AboutWindow::new()?;
         about.set_app_version(env!("CARGO_PKG_VERSION").into());
-        let about_weak = about.as_weak();
-        about.window().on_close_requested(move || {
-            if let Some(about) = about_weak.upgrade() {
-                normalize_about_window(&about);
-            }
-            CloseRequestResponse::HideWindow
-        });
+        about
+            .window()
+            .on_close_requested(|| CloseRequestResponse::HideWindow);
         about
     };
     let state = Arc::new(AppState::default());
@@ -444,9 +438,6 @@ fn prepare_native_menu_event_handler() {
             };
             match action {
                 NativeMenuAction::About => {
-                    if let Some(settings) = settings_weak.upgrade() {
-                        normalize_settings_window(&settings);
-                    }
                     if let Some(about) = about_weak.upgrade() {
                         show_about_window(&app, &about);
                     }
@@ -618,17 +609,9 @@ fn focus_about_window(about_weak: &Weak<AboutWindow>) {
     let _ = about.window().with_winit_window(|window| {
         window.set_visible(true);
         window.set_minimized(false);
-        window.set_window_level(WindowLevel::AlwaysOnTop);
         window.focus_window();
     });
     about.window().request_redraw();
-}
-
-#[cfg(target_os = "macos")]
-fn normalize_about_window(about: &AboutWindow) {
-    let _ = about.window().with_winit_window(|window| {
-        window.set_window_level(WindowLevel::Normal);
-    });
 }
 
 #[cfg(target_os = "macos")]
@@ -650,17 +633,9 @@ fn focus_settings_window(settings_weak: &Weak<SettingsWindow>) {
     let _ = settings.window().with_winit_window(|window| {
         window.set_visible(true);
         window.set_minimized(false);
-        window.set_window_level(WindowLevel::AlwaysOnTop);
         window.focus_window();
     });
     settings.window().request_redraw();
-}
-
-#[cfg(target_os = "macos")]
-fn normalize_settings_window(settings: &SettingsWindow) {
-    let _ = settings.window().with_winit_window(|window| {
-        window.set_window_level(WindowLevel::Normal);
-    });
 }
 
 #[cfg(target_os = "macos")]
@@ -758,20 +733,13 @@ fn wire_callbacks(
     let settings_weak = settings.as_weak();
     settings.on_close_requested(move || {
         if let Some(settings) = settings_weak.upgrade() {
-            #[cfg(target_os = "macos")]
-            normalize_settings_window(&settings);
             let _ = settings.hide();
         }
     });
 
-    let settings_weak = settings.as_weak();
-    settings.window().on_close_requested(move || {
-        if let Some(settings) = settings_weak.upgrade() {
-            #[cfg(target_os = "macos")]
-            normalize_settings_window(&settings);
-        }
-        CloseRequestResponse::HideWindow
-    });
+    settings
+        .window()
+        .on_close_requested(|| CloseRequestResponse::HideWindow);
 
     let app_weak = app.as_weak();
     let settings_weak = settings.as_weak();
