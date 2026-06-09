@@ -3875,26 +3875,41 @@ fn answer_detail_rows(
         .collect::<std::collections::HashMap<_, _>>();
     let mut inserted_evidence_ids = Vec::<String>::new();
 
-    for paragraph in answer_paragraphs(&response.answer) {
-        push_answer_paragraph_row(&mut rows, paragraph.clone());
-        for evidence_id in referenced_evidence_ids(&paragraph) {
-            if inserted_evidence_ids
+    if response.answer_sections.is_empty() {
+        for paragraph in answer_paragraphs(&response.answer) {
+            push_answer_paragraph_row(&mut rows, paragraph, "");
+        }
+    } else {
+        for section in &response.answer_sections {
+            let section_evidence_ids = section
+                .evidence_ids
                 .iter()
-                .any(|seen| seen == &evidence_id)
-            {
-                continue;
-            }
-            let Some(citation_index) = citation_index_by_id.get(&evidence_id).copied() else {
-                continue;
-            };
-            push_answer_evidence_row(
+                .filter(|evidence_id| citation_index_by_id.contains_key(*evidence_id))
+                .collect::<Vec<_>>();
+            push_answer_paragraph_row(
                 &mut rows,
-                citation_index,
-                &response.citations[citation_index],
-                evidence_text_by_id.get(&evidence_id).map(String::as_str),
-                open_context_seconds,
+                section.text.clone(),
+                section_evidence_ids
+                    .first()
+                    .map(|evidence_id| evidence_id.as_str())
+                    .unwrap_or_default(),
             );
-            inserted_evidence_ids.push(evidence_id);
+            for evidence_id in section_evidence_ids {
+                if inserted_evidence_ids.iter().any(|seen| seen == evidence_id) {
+                    continue;
+                }
+                let Some(citation_index) = citation_index_by_id.get(evidence_id).copied() else {
+                    continue;
+                };
+                push_answer_evidence_row(
+                    &mut rows,
+                    citation_index,
+                    &response.citations[citation_index],
+                    evidence_text_by_id.get(evidence_id).map(String::as_str),
+                    open_context_seconds,
+                );
+                inserted_evidence_ids.push(evidence_id.clone());
+            }
         }
     }
 
@@ -3922,12 +3937,12 @@ fn answer_detail_rows(
 fn answer_detail_rows_from_message(message: &str) -> Vec<AnswerDetailRowData> {
     let mut rows = Vec::new();
     for paragraph in answer_paragraphs(message) {
-        push_answer_paragraph_row(&mut rows, paragraph);
+        push_answer_paragraph_row(&mut rows, paragraph, "");
     }
     rows
 }
 
-fn push_answer_paragraph_row(rows: &mut Vec<AnswerDetailRowData>, text: String) {
+fn push_answer_paragraph_row(rows: &mut Vec<AnswerDetailRowData>, text: String, evidence_id: &str) {
     if text.trim().is_empty() {
         return;
     }
@@ -3935,7 +3950,7 @@ fn push_answer_paragraph_row(rows: &mut Vec<AnswerDetailRowData>, text: String) 
         row_index: slint_int(rows.len() as i64),
         kind: 0,
         citation_index: -1,
-        evidence_id: SharedString::new(),
+        evidence_id: evidence_id.to_string().into(),
         text: text.into(),
         title: SharedString::new(),
         timestamp: SharedString::new(),
@@ -4009,32 +4024,6 @@ fn split_answer_block(block: &str) -> Vec<String> {
         paragraphs.push(trimmed[start..].trim().to_string());
     }
     paragraphs
-}
-
-fn referenced_evidence_ids(text: &str) -> Vec<String> {
-    let bytes = text.as_bytes();
-    let mut ids = Vec::new();
-    let mut index = 0;
-    while index + 3 < bytes.len() {
-        if bytes[index] != b'[' || !matches!(bytes[index + 1], b'E' | b'e') {
-            index += 1;
-            continue;
-        }
-        let mut digit_end = index + 2;
-        while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
-            digit_end += 1;
-        }
-        if digit_end > index + 2 && digit_end < bytes.len() && bytes[digit_end] == b']' {
-            let id = format!("E{}", &text[index + 2..digit_end]);
-            if !ids.iter().any(|seen| seen == &id) {
-                ids.push(id);
-            }
-            index = digit_end + 1;
-        } else {
-            index += 1;
-        }
-    }
-    ids
 }
 
 fn plain_evidence_text(snippet: &str) -> String {
@@ -4900,8 +4889,16 @@ mod tests {
     }
 
     fn answer_response(answer: &str) -> backend::LibraryAskResponse {
+        answer_response_with_sections(answer, Vec::new())
+    }
+
+    fn answer_response_with_sections(
+        answer: &str,
+        answer_sections: Vec<backend::LibraryAnswerSection>,
+    ) -> backend::LibraryAskResponse {
         backend::LibraryAskResponse {
             answer: answer.to_string(),
+            answer_sections,
             model_key: "test-model".to_string(),
             weak_evidence: false,
             citations: vec![answer_citation("E1", 52), answer_citation("E2", 53)],
@@ -4913,6 +4910,13 @@ mod tests {
             search_warnings: Vec::new(),
             degraded: false,
             session_id: None,
+        }
+    }
+
+    fn answer_section(text: &str, evidence_ids: &[&str]) -> backend::LibraryAnswerSection {
+        backend::LibraryAnswerSection {
+            text: text.to_string(),
+            evidence_ids: evidence_ids.iter().map(|id| id.to_string()).collect(),
         }
     }
 
@@ -4951,19 +4955,59 @@ mod tests {
     #[test]
     fn answer_detail_rows_interleave_cited_evidence_after_paragraphs() {
         let rows = answer_detail_rows(
-            &answer_response("First cited paragraph [E1].\n\nSecond cited paragraph [E2]."),
+            &answer_response_with_sections(
+                "Flat compatibility answer should not drive detailed placement.",
+                vec![
+                    answer_section("First cited paragraph.", &["E1"]),
+                    answer_section("Second cited paragraph.", &["E2"]),
+                ],
+            ),
             3,
         );
 
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].kind, 0);
+        assert_eq!(rows[0].evidence_id, SharedString::from("E1"));
+        assert_eq!(rows[0].text, SharedString::from("First cited paragraph."));
         assert_eq!(rows[1].kind, 1);
         assert_eq!(rows[1].evidence_id, SharedString::from("E1"));
         assert_eq!(rows[1].citation_index, 0);
         assert_eq!(rows[2].kind, 0);
+        assert_eq!(rows[2].evidence_id, SharedString::from("E2"));
+        assert_eq!(rows[2].text, SharedString::from("Second cited paragraph."));
         assert_eq!(rows[3].kind, 1);
         assert_eq!(rows[3].evidence_id, SharedString::from("E2"));
         assert_eq!(rows[3].citation_index, 1);
+    }
+
+    #[test]
+    fn answer_detail_rows_do_not_split_flat_answer_when_sections_exist() {
+        let rows = answer_detail_rows(
+            &answer_response_with_sections(
+                "At 02:34, [E1] mentions Sean Parent. At 00:17, [E2] mentions Alex.",
+                vec![
+                    answer_section("At 02:34, this clip mentions Sean Parent.", &["E1"]),
+                    answer_section("At 00:17, this clip mentions Alex.", &["E2"]),
+                ],
+            ),
+            3,
+        );
+
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].kind, 0);
+        assert_eq!(
+            rows[0].text,
+            SharedString::from("At 02:34, this clip mentions Sean Parent.")
+        );
+        assert_eq!(rows[1].kind, 1);
+        assert_eq!(rows[1].evidence_id, SharedString::from("E1"));
+        assert_eq!(rows[2].kind, 0);
+        assert_eq!(
+            rows[2].text,
+            SharedString::from("At 00:17, this clip mentions Alex.")
+        );
+        assert_eq!(rows[3].kind, 1);
+        assert_eq!(rows[3].evidence_id, SharedString::from("E2"));
     }
 
     #[test]
@@ -4979,12 +5023,18 @@ mod tests {
     #[test]
     fn answer_detail_rows_do_not_duplicate_repeated_markers() {
         let rows = answer_detail_rows(
-            &answer_response("Repeated marker [E1], then [E1] again."),
+            &answer_response_with_sections(
+                "Repeated flat answer.",
+                vec![
+                    answer_section("First E1 section.", &["E1"]),
+                    answer_section("Second E1 section.", &["E1"]),
+                ],
+            ),
             3,
         );
         let e1_count = rows
             .iter()
-            .filter(|row| row.evidence_id == SharedString::from("E1"))
+            .filter(|row| row.kind == 1 && row.evidence_id == SharedString::from("E1"))
             .count();
 
         assert_eq!(e1_count, 1);
@@ -4994,21 +5044,28 @@ mod tests {
     #[test]
     fn answer_detail_rows_append_known_evidence_after_missing_marker() {
         let rows = answer_detail_rows(
-            &answer_response("The model cited a missing marker [E9]."),
+            &answer_response_with_sections(
+                "The model cited a missing marker.",
+                vec![answer_section("The model cited a missing marker.", &["E9"])],
+            ),
             3,
         );
 
         assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].evidence_id, SharedString::new());
         assert_eq!(rows[1].evidence_id, SharedString::from("E1"));
         assert_eq!(rows[2].evidence_id, SharedString::from("E2"));
     }
 
     #[test]
     fn answer_detail_rows_strip_hit_markup_and_build_embed_url() {
-        let rows = answer_detail_rows(&answer_response("Cited [E1]."), 3);
+        let rows = answer_detail_rows(
+            &answer_response_with_sections("Cited.", vec![answer_section("Cited.", &["E1"])]),
+            3,
+        );
         let evidence = rows
             .iter()
-            .find(|row| row.evidence_id == SharedString::from("E1"))
+            .find(|row| row.kind == 1 && row.evidence_id == SharedString::from("E1"))
             .unwrap();
 
         assert_eq!(evidence.text, SharedString::from("one selected parent"));

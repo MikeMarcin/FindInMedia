@@ -183,10 +183,15 @@ impl AnswerSynthesizerProvider for OllamaAnswerSynthesizerProvider {
             .body_mut()
             .read_to_string()
             .map_err(|error| malformed_response(&endpoint, format!("read failed: {error}")))?;
-        let answer = parse_generate_response(&endpoint, &body)?;
+        let raw_answer = parse_generate_response(&endpoint, &body)?;
+        let answer_sections = crate::providers::local_llm_http::parse_library_answer_sections(
+            &endpoint,
+            &raw_answer,
+            input,
+        )?;
 
-        Ok(AnswerSynthesisOutput::grounded(
-            answer,
+        Ok(AnswerSynthesisOutput::grounded_sections(
+            answer_sections,
             input,
             input.evidence.len() < 2,
         ))

@@ -12,7 +12,7 @@ use fim_query::{
 use fim_semantic::{
     cosine_similarity, decode_vector, encode_vector,
     hybrid::{merge_candidate_rank, reciprocal_rank, CandidateRanks},
-    AnswerCitation, AnswerEvidence, AnswerSynthesisInput, AnswerSynthesizerProvider,
+    AnswerCitation, AnswerEvidence, AnswerSection, AnswerSynthesisInput, AnswerSynthesizerProvider,
     DefaultRetrievalDocBuilder, DistanceMetric, EmbeddingProvider,
     EvidenceOnlyAnswerSynthesizerProvider, FakeEmbeddingProvider, FakeRerankerProvider,
     FastEmbedEmbeddingProvider, FastEmbedModelLayout, FastEmbedRerankerProvider, RerankCandidate,
@@ -130,6 +130,7 @@ pub struct LibraryAskRequest {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LibraryAskResponse {
     pub answer: String,
+    pub answer_sections: Vec<AnswerSection>,
     pub model_key: String,
     pub weak_evidence: bool,
     pub citations: Vec<LibraryAskCitation>,
@@ -1760,6 +1761,7 @@ impl Database {
 
         Ok(LibraryAskResponse {
             answer: output.answer,
+            answer_sections: output.answer_sections,
             model_key,
             weak_evidence: output.weak_evidence,
             citations,

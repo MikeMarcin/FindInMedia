@@ -358,6 +358,7 @@ pub struct LibraryAskRequest {
 #[allow(dead_code)]
 pub struct LibraryAskResponse {
     pub answer: String,
+    pub answer_sections: Vec<LibraryAnswerSection>,
     pub model_key: String,
     pub weak_evidence: bool,
     pub citations: Vec<LibraryAnswerCitation>,
@@ -366,6 +367,13 @@ pub struct LibraryAskResponse {
     pub search_warnings: Vec<String>,
     pub degraded: bool,
     pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct LibraryAnswerSection {
+    pub text: String,
+    pub evidence_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1400,6 +1408,14 @@ fn evidence_only_answer_provider(warnings: Vec<String>) -> AnswerProviderSelecti
 
 #[cfg(feature = "semantic")]
 fn library_response_from_db(response: fim_db::LibraryAskResponse) -> LibraryAskResponse {
+    let answer_sections = response
+        .answer_sections
+        .into_iter()
+        .map(|section| LibraryAnswerSection {
+            text: section.text,
+            evidence_ids: section.evidence_ids,
+        })
+        .collect::<Vec<_>>();
     let citations = response
         .citations
         .into_iter()
@@ -1433,6 +1449,7 @@ fn library_response_from_db(response: fim_db::LibraryAskResponse) -> LibraryAskR
 
     LibraryAskResponse {
         answer: response.answer,
+        answer_sections,
         model_key: response.model_key,
         weak_evidence: response.weak_evidence,
         citations,
@@ -1480,6 +1497,7 @@ pub fn ask_library_followup(request: LibraryAskFollowupRequest) -> Result<Librar
             let output = provider.synthesize(&input)?;
             let db_response = fim_db::LibraryAskResponse {
                 answer: output.answer,
+                answer_sections: output.answer_sections,
                 model_key: "Evidence-only context".to_string(),
                 weak_evidence: output.weak_evidence,
                 citations: output

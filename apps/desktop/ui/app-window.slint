@@ -1445,8 +1445,30 @@ component AnswerParagraphRow inherits Rectangle {
     in property <int> edit-sequence: 0;
     callback focus-changed(bool);
 
+    private property <length> chip-width: root.data.evidence-id == "" ? 0px : 36px;
+
     height: 48px;
     background: #00000000;
+
+    if root.data.evidence-id != "" : Rectangle {
+        x: 0px;
+        y: 4px;
+        width: root.chip-width;
+        height: 20px;
+        background: Palette.control-background;
+        border-width: 1px;
+        border-color: Palette.border.with-alpha(58%);
+        border-radius: 5px;
+
+        Text {
+            text: root.data.evidence-id;
+            color: Palette.foreground.with-alpha(86%);
+            font-size: 8pt;
+            font-weight: 760;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
 
     EditTextEdit {
         edit-action: root.edit-action;
@@ -1454,9 +1476,9 @@ component AnswerParagraphRow inherits Rectangle {
         focus-changed(focused) => {
             root.focus-changed(focused);
         }
-        x: 0px;
+        x: root.data.evidence-id == "" ? 0px : root.chip-width + 8px;
         y: 0px;
-        width: parent.width;
+        width: parent.width - self.x;
         height: parent.height;
         text: root.data.text;
         read-only: true;

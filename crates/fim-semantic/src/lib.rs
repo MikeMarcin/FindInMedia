@@ -14,9 +14,9 @@ pub mod training;
 pub mod vector_index;
 
 pub use answer::{
-    citations_from_evidence, AnswerCitation, AnswerEvidence, AnswerSynthesisInput,
-    AnswerSynthesisOutput, AnswerSynthesizerProvider, EvidenceOnlyAnswerSynthesizerProvider,
-    FakeAnswerSynthesizerProvider,
+    citations_from_evidence, render_answer_sections, AnswerCitation, AnswerEvidence, AnswerSection,
+    AnswerSynthesisInput, AnswerSynthesisOutput, AnswerSynthesizerProvider,
+    EvidenceOnlyAnswerSynthesizerProvider, FakeAnswerSynthesizerProvider,
 };
 pub use config::DistanceMetric;
 pub use derived::{

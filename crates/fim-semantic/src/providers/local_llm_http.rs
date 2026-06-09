@@ -1,6 +1,6 @@
 use crate::{
-    AnswerEvidence, AnswerSynthesisInput, AnswerSynthesisOutput, AnswerSynthesizerProvider,
-    LocalLlmEndpointKind, DEFAULT_OLLAMA_GENERATE_ENDPOINT,
+    AnswerEvidence, AnswerSection, AnswerSynthesisInput, AnswerSynthesisOutput,
+    AnswerSynthesizerProvider, LocalLlmEndpointKind, DEFAULT_OLLAMA_GENERATE_ENDPOINT,
 };
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -132,13 +132,14 @@ impl AnswerSynthesizerProvider for LocalHttpAnswerSynthesizerProvider {
             return Ok(AnswerSynthesisOutput::no_retrieved_evidence());
         }
 
-        let answer = match self.endpoint_kind {
+        let raw_answer = match self.endpoint_kind {
             LocalLlmEndpointKind::OllamaGenerate => self.synthesize_ollama(input)?,
             LocalLlmEndpointKind::OpenAiChat => self.synthesize_openai_chat(input)?,
         };
+        let answer_sections = parse_library_answer_sections(&self.endpoint, &raw_answer, input)?;
 
-        Ok(AnswerSynthesisOutput::grounded(
-            answer,
+        Ok(AnswerSynthesisOutput::grounded_sections(
+            answer_sections,
             input,
             input.evidence.len() < 2,
         ))
@@ -379,8 +380,11 @@ pub(crate) fn build_library_context_prompt(input: &AnswerSynthesisInput) -> Stri
         "Transcript answer task. Answer only from the retrieved evidence blocks below. If the \
          evidence is insufficient, say so clearly. Do not add outside facts, biography, reputation, \
          career, industry impact, advocacy, education, or facts from memory. Mention the timestamp \
-         naturally. Prefer evidence IDs such as [E1] in prose when useful; Rust citations remain \
-         authoritative.\n\n",
+         naturally. Return only valid JSON, with no Markdown fence or extra prose, using this exact \
+         shape: {\"sections\":[{\"evidence_id\":\"E1\",\"text\":\"At 35:55, this clip says ...\"}]}. \
+         Each section must cite at most one retrieved evidence_id. Use multiple sections instead of \
+         combining multiple evidence IDs in one section. For an uncited insufficiency note, use \
+         \"evidence_id\":null.\n\n",
     );
     prompt.push_str("User query:\n");
     prompt.push_str(input.question.trim());
@@ -388,8 +392,10 @@ pub(crate) fn build_library_context_prompt(input: &AnswerSynthesisInput) -> Stri
     for (index, evidence) in input.evidence.iter().enumerate() {
         push_evidence(&mut prompt, index + 1, evidence);
     }
-    prompt.push_str("\nGood answer pattern: \"At 35:55, [E1] says ...\"\n");
-    prompt.push_str("\nWrite a grounded answer now:\n");
+    prompt.push_str(
+        "\nGood answer pattern:\n{\"sections\":[{\"evidence_id\":\"E1\",\"text\":\"At 35:55, this clip says ...\"},{\"evidence_id\":\"E2\",\"text\":\"At 12:04, this clip adds ...\"}]}\n",
+    );
+    prompt.push_str("\nWrite the JSON answer now:\n");
     prompt
 }
 
@@ -409,6 +415,101 @@ fn push_evidence(prompt: &mut String, index: usize, evidence: &AnswerEvidence) {
         "[{evidence_id}]\nTitle: {}\nTimestamp: {}\nSegment: {}\nMedia: {}\nRaw transcript text: {}\n\n",
         evidence.title, evidence.timestamp, evidence.segment_id, evidence.media_id, snippet
     ));
+}
+
+#[derive(Debug, Deserialize)]
+struct StructuredAnswerResponse {
+    #[serde(default)]
+    sections: Vec<StructuredAnswerSection>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StructuredAnswerSection {
+    #[serde(default)]
+    evidence_id: Option<String>,
+    #[serde(default)]
+    evidence_ids: Vec<String>,
+    text: String,
+}
+
+pub(crate) fn parse_library_answer_sections(
+    endpoint: &str,
+    raw_answer: &str,
+    input: &AnswerSynthesisInput,
+) -> LocalHttpResult<Vec<AnswerSection>> {
+    let json = extract_json_object(raw_answer)
+        .ok_or_else(|| malformed_response(endpoint, "answer did not contain a JSON object"))?;
+    let parsed: StructuredAnswerResponse =
+        serde_json::from_str(json).map_err(|error| malformed_response(endpoint, error))?;
+    let known_evidence_ids = input
+        .evidence
+        .iter()
+        .map(|evidence| evidence.evidence_id.as_str())
+        .collect::<Vec<_>>();
+    let mut sections = Vec::new();
+    for section in parsed.sections {
+        let text = section.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let mut evidence_ids = Vec::new();
+        if let Some(evidence_id) = section.evidence_id {
+            push_known_evidence_id(&mut evidence_ids, &known_evidence_ids, &evidence_id);
+        }
+        for evidence_id in section.evidence_ids {
+            push_known_evidence_id(&mut evidence_ids, &known_evidence_ids, &evidence_id);
+        }
+        sections.push(AnswerSection {
+            text: text.to_string(),
+            evidence_ids,
+        });
+    }
+
+    if sections.is_empty() {
+        return Err(empty_answer(endpoint));
+    }
+
+    Ok(sections)
+}
+
+fn push_known_evidence_id(target: &mut Vec<String>, known_evidence_ids: &[&str], raw_id: &str) {
+    let evidence_id = normalize_evidence_id(raw_id);
+    if evidence_id.is_empty()
+        || !known_evidence_ids
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&evidence_id))
+        || target
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&evidence_id))
+    {
+        return;
+    }
+    target.push(evidence_id);
+}
+
+fn normalize_evidence_id(raw_id: &str) -> String {
+    let trimmed = raw_id
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim();
+    let Some(digits) = trimmed
+        .strip_prefix('E')
+        .or_else(|| trimmed.strip_prefix('e'))
+    else {
+        return trimmed.to_string();
+    };
+    if digits.chars().all(|ch| ch.is_ascii_digit()) && !digits.is_empty() {
+        format!("E{digits}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn extract_json_object(raw: &str) -> Option<&str> {
+    let start = raw.find('{')?;
+    let end = raw.rfind('}')?;
+    (start <= end).then(|| &raw[start..=end])
 }
 
 #[cfg(test)]
@@ -438,6 +539,9 @@ mod tests {
 
         assert!(prompt.contains("Answer only from the retrieved evidence"));
         assert!(prompt.contains("Do not add outside facts"));
+        assert!(prompt.contains("Return only valid JSON"));
+        assert!(prompt.contains("\"sections\""));
+        assert!(prompt.contains("combining multiple evidence IDs"));
         assert!(prompt.contains("why is Scott mentioned?"));
         assert!(prompt.contains("[E1]"));
         assert!(prompt.contains("Title: Programming Conversations"));
@@ -446,6 +550,57 @@ mod tests {
         assert!(prompt.contains("Media: 3"));
         assert!(prompt.contains("Raw transcript text: they were insulting scott meyers"));
         assert!(prompt.contains("they were insulting scott meyers"));
+    }
+
+    #[test]
+    fn structured_answer_parser_builds_cited_sections() {
+        let input = AnswerSynthesisInput {
+            question: "why is Scott mentioned?".to_string(),
+            evidence: vec![
+                AnswerEvidence {
+                    evidence_id: "E1".to_string(),
+                    segment_id: SegmentId(12),
+                    media_id: MediaId(3),
+                    title: "Programming Conversations".to_string(),
+                    timestamp: "35:55".to_string(),
+                    start_ms: 2_155_000,
+                    end_ms: 2_158_000,
+                    context_start_ms: 2_152_000,
+                    open_url: Some("https://example.com/watch?t=2155s".to_string()),
+                    source_url: Some("https://example.com/watch".to_string()),
+                    collection_titles: vec!["Talks".to_string()],
+                    snippet: "they were insulting scott meyers".to_string(),
+                },
+                AnswerEvidence {
+                    evidence_id: "E2".to_string(),
+                    segment_id: SegmentId(13),
+                    media_id: MediaId(3),
+                    title: "Programming Conversations".to_string(),
+                    timestamp: "36:05".to_string(),
+                    start_ms: 2_165_000,
+                    end_ms: 2_168_000,
+                    context_start_ms: 2_162_000,
+                    open_url: Some("https://example.com/watch?t=2165s".to_string()),
+                    source_url: Some("https://example.com/watch".to_string()),
+                    collection_titles: vec!["Talks".to_string()],
+                    snippet: "alex replies".to_string(),
+                },
+            ],
+        };
+
+        let sections = parse_library_answer_sections(
+            "http://localhost",
+            r#"```json
+{"sections":[{"evidence_id":"[e1]","text":"At 35:55, this clip mentions Scott."},{"evidence_ids":["E2","E9"],"text":"At 36:05, Alex replies."}]}
+```"#,
+            &input,
+        )
+        .unwrap();
+
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].evidence_ids, vec!["E1"]);
+        assert_eq!(sections[0].text, "At 35:55, this clip mentions Scott.");
+        assert_eq!(sections[1].evidence_ids, vec!["E2"]);
     }
 
     #[test]

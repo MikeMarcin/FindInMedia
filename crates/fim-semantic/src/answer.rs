@@ -37,8 +37,31 @@ pub struct AnswerCitation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnswerSection {
+    pub text: String,
+    pub evidence_ids: Vec<String>,
+}
+
+impl AnswerSection {
+    pub fn uncited(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            evidence_ids: Vec::new(),
+        }
+    }
+
+    pub fn cited(text: impl Into<String>, evidence_id: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            evidence_ids: vec![evidence_id.into()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnswerSynthesisOutput {
     pub answer: String,
+    pub answer_sections: Vec<AnswerSection>,
     pub evidence: Vec<AnswerEvidence>,
     pub citations: Vec<AnswerCitation>,
     pub search_warnings: Vec<String>,
@@ -51,8 +74,19 @@ impl AnswerSynthesisOutput {
         input: &AnswerSynthesisInput,
         weak_evidence: bool,
     ) -> Self {
+        let answer = answer.into();
+        Self::grounded_sections(vec![AnswerSection::uncited(answer)], input, weak_evidence)
+    }
+
+    pub fn grounded_sections(
+        answer_sections: Vec<AnswerSection>,
+        input: &AnswerSynthesisInput,
+        weak_evidence: bool,
+    ) -> Self {
+        let answer = render_answer_sections(&answer_sections);
         Self {
-            answer: answer.into(),
+            answer,
+            answer_sections,
             evidence: input.evidence.clone(),
             citations: citations_from_evidence(&input.evidence),
             search_warnings: Vec::new(),
@@ -64,6 +98,9 @@ impl AnswerSynthesisOutput {
         Self {
             answer: "No retrieved evidence was available to answer from the local index."
                 .to_string(),
+            answer_sections: vec![AnswerSection::uncited(
+                "No retrieved evidence was available to answer from the local index.",
+            )],
             evidence: Vec::new(),
             citations: Vec::new(),
             search_warnings: Vec::new(),
@@ -87,6 +124,15 @@ pub fn citations_from_evidence(evidence: &[AnswerEvidence]) -> Vec<AnswerCitatio
             open_url: evidence.open_url.clone(),
         })
         .collect()
+}
+
+pub fn render_answer_sections(sections: &[AnswerSection]) -> String {
+    sections
+        .iter()
+        .map(|section| section.text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 pub trait AnswerSynthesizerProvider {
@@ -129,11 +175,14 @@ impl AnswerSynthesizerProvider for EvidenceOnlyAnswerSynthesizerProvider {
         }
 
         let strongest = &input.evidence[0];
-        Ok(AnswerSynthesisOutput::grounded(
-            format!(
-                "The strongest retrieved evidence is in {} at {}. See segment {}.",
-                strongest.title, strongest.timestamp, strongest.segment_id
-            ),
+        Ok(AnswerSynthesisOutput::grounded_sections(
+            vec![AnswerSection::cited(
+                format!(
+                    "The strongest retrieved evidence is in {} at {}. See segment {}.",
+                    strongest.title, strongest.timestamp, strongest.segment_id
+                ),
+                strongest.evidence_id.clone(),
+            )],
             input,
             false,
         ))
@@ -167,11 +216,17 @@ impl AnswerSynthesizerProvider for FakeAnswerSynthesizerProvider {
         }
 
         let strongest = &input.evidence[0];
-        Ok(AnswerSynthesisOutput::grounded(
-            format!(
-                "The strongest retrieved evidence is in \"{}\" at {} ({}). See segment {}.",
-                strongest.title, strongest.timestamp, strongest.evidence_id, strongest.segment_id
-            ),
+        Ok(AnswerSynthesisOutput::grounded_sections(
+            vec![AnswerSection::cited(
+                format!(
+                    "The strongest retrieved evidence is in \"{}\" at {} ({}). See segment {}.",
+                    strongest.title,
+                    strongest.timestamp,
+                    strongest.evidence_id,
+                    strongest.segment_id
+                ),
+                strongest.evidence_id.clone(),
+            )],
             input,
             input.evidence.len() < 2,
         ))
@@ -229,6 +284,8 @@ mod tests {
 
         assert!(output.answer.contains("segment 42"));
         assert!(output.answer.contains("E1"));
+        assert_eq!(output.answer_sections.len(), 1);
+        assert_eq!(output.answer_sections[0].evidence_ids, vec!["E1"]);
         assert_eq!(output.evidence[0].segment_id, SegmentId(42));
         assert_eq!(output.citations[0].evidence_id, "E1");
         assert_eq!(output.citations[0].open_url, output.evidence[0].open_url);
@@ -246,6 +303,8 @@ mod tests {
             .unwrap();
 
         assert!(output.answer.contains("No retrieved evidence"));
+        assert_eq!(output.answer_sections.len(), 1);
+        assert!(output.answer_sections[0].evidence_ids.is_empty());
         assert!(output.evidence.is_empty());
         assert!(output.citations.is_empty());
         assert!(output.weak_evidence);
@@ -265,6 +324,8 @@ mod tests {
             output.answer,
             "The strongest retrieved evidence is in Netcode Talk at 13:42. See segment 42."
         );
+        assert_eq!(output.answer_sections.len(), 1);
+        assert_eq!(output.answer_sections[0].evidence_ids, vec!["E1"]);
         assert_eq!(output.evidence, input.evidence);
         assert_eq!(output.citations.len(), 2);
         assert_eq!(output.citations[0].evidence_id, "E1");
@@ -283,6 +344,8 @@ mod tests {
             .unwrap();
 
         assert!(output.answer.contains("No retrieved evidence"));
+        assert_eq!(output.answer_sections.len(), 1);
+        assert!(output.answer_sections[0].evidence_ids.is_empty());
         assert!(output.evidence.is_empty());
         assert!(output.citations.is_empty());
         assert!(output.weak_evidence);
