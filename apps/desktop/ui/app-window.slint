@@ -250,9 +250,9 @@ component SettingsPageHeader inherits VerticalLayout {
 
 component SettingsCard inherits Rectangle {
     border-radius: 8px;
-    border-width: 1px;
+    border-width: 0px;
     border-color: Palette.border.with-alpha(38%);
-    background: Palette.control-background;
+    background: Palette.background;
 }
 
 component InlineProgressBar inherits Rectangle {
@@ -403,6 +403,7 @@ component SettingsRow inherits Rectangle {
 
             Text {
                 text: root.label;
+                horizontal-alignment: left;
                 font-size: 10pt;
                 font-weight: 720;
                 color: Palette.foreground.with-alpha(88%);
@@ -447,63 +448,86 @@ component SettingsRow inherits Rectangle {
     }
 }
 
-component PathRow inherits Rectangle {
+component GeneralSettingsRow inherits Rectangle {
     in property <string> label;
-    in property <string> value;
-    callback copy-requested(string);
-    callback reveal-requested(string);
+    in property <string> detail;
+    in property <string> badge: "";
+    in property <int> badge-tone: 0;
+    in property <string> primary-action-label: "";
+    in property <string> secondary-action-label: "";
+    in property <bool> primary-action-enabled: true;
+    in property <bool> secondary-action-enabled: true;
+    callback primary-action-requested();
+    callback secondary-action-requested();
 
-    min-height: 62px;
+    min-height: 50px;
+    max-height: 50px;
     background: #00000000;
+    private property <length> row-padding: 14px;
+    private property <length> control-gap: 8px;
+    private property <length> control-width: 208px;
+    private property <length> control-x: root.width - root.row-padding - root.control-width;
+    private property <length> button-width: 76px;
+    private property <length> secondary-button-width: 78px;
+    private property <length> badge-width: 74px;
+    private property <length> secondary-button-x: root.control-width - root.secondary-button-width;
+    private property <length> primary-button-x: root.secondary-action-label != "" ? root.secondary-button-x - root.control-gap - root.button-width : root.control-width - root.button-width;
+    private property <length> badge-x: root.primary-action-label != "" ? root.primary-button-x - root.control-gap - root.badge-width : root.control-width - root.badge-width;
 
-    HorizontalLayout {
-        alignment: center;
-        padding-top: 7px;
-        padding-bottom: 7px;
-        spacing: 12px;
+    Text {
+        text: root.label;
+        x: root.row-padding;
+        y: 7px;
+        width: max(20px, root.control-x - root.row-padding - 12px);
+        font-size: 10pt;
+        font-weight: 720;
+        color: Palette.foreground.with-alpha(88%);
+        overflow: elide;
+    }
+    Text {
+        text: root.detail;
+        x: root.row-padding;
+        y: 25px;
+        width: max(20px, root.control-x - root.row-padding - 12px);
+        color: Palette.foreground.with-alpha(60%);
+        font-size: 9pt;
+        overflow: elide;
+    }
 
-        VerticalLayout {
-            spacing: 3px;
-            horizontal-stretch: 1;
+    Rectangle {
+        x: root.control-x;
+        y: 11px;
+        width: root.control-width;
+        height: 28px;
+        background: #00000000;
 
-            Text {
-                text: root.label;
-                font-size: 10pt;
-                font-weight: 720;
-                color: Palette.foreground.with-alpha(88%);
-            }
-            Text {
-                text: root.value;
-                color: Palette.foreground.with-alpha(60%);
-                font-size: 9pt;
-                overflow: elide;
+        if root.badge != "" : StatusBadge {
+            x: root.badge-x;
+            y: 3px;
+            width: root.badge-width;
+            value: root.badge;
+            tone: root.badge-tone;
+        }
+
+        if root.primary-action-label != "" : Button {
+            x: root.primary-button-x;
+            width: root.button-width;
+            text: root.primary-action-label;
+            enabled: root.primary-action-enabled;
+            height: 28px;
+            clicked => {
+                root.primary-action-requested();
             }
         }
 
-        HorizontalLayout {
-            alignment: center;
-            spacing: 6px;
-            Button {
-                text: "Copy";
-                enabled: root.value != "" && root.value != "Loading";
-                min-width: 64px;
-                max-width: 76px;
-                min-height: 34px;
-                max-height: 34px;
-                clicked => {
-                    root.copy-requested(root.value);
-                }
-            }
-            Button {
-                text: "Reveal";
-                enabled: root.value != "" && root.value != "Loading";
-                min-width: 72px;
-                max-width: 86px;
-                min-height: 34px;
-                max-height: 34px;
-                clicked => {
-                    root.reveal-requested(root.value);
-                }
+        if root.secondary-action-label != "" : Button {
+            x: root.secondary-button-x;
+            width: root.secondary-button-width;
+            text: root.secondary-action-label;
+            enabled: root.secondary-action-enabled;
+            height: 28px;
+            clicked => {
+                root.secondary-action-requested();
             }
         }
     }
@@ -561,7 +585,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> settings-message;
     in-out property <bool> settings-message-is-error: false;
     private property <length> settings-content-height:
-        root.active-section == 0 ? (root.semantic-progress-visible ? 740px : 680px)
+        root.active-section == 0 ? 430px
         : root.active-section == 1 ? 166px
         : root.active-section == 2 ? 340px
         : root.active-section == 3 ? 330px
@@ -654,11 +678,11 @@ export component SettingsWindow inherits Window {
                 horizontal-stretch: 1;
 
                 VerticalLayout {
-                    padding-top: 22px;
-                    padding-bottom: 16px;
+                    padding-top: 14px;
+                    padding-bottom: 8px;
                     padding-left: 24px;
                     padding-right: 24px;
-                    spacing: 12px;
+                    spacing: 6px;
 
                     settings_body := ScrollView {
                         horizontal-stretch: 1;
@@ -668,138 +692,119 @@ export component SettingsWindow inherits Window {
 
                         settings_content := VerticalLayout {
                             width: settings_body.visible-width;
+                            height: root.settings-content-height;
                             spacing: 12px;
 
                             if root.active-section == 0 : VerticalLayout {
-                                spacing: 12px;
+                                spacing: 0px;
 
-                                SettingsPageHeader {
-                                    title: "General";
-                                    detail: "Storage and health for this local library.";
-                                }
+                                SettingsCard {
+                                    min-height: 426px;
 
-                    SettingsCard {
-                        min-height: 236px;
+                                    VerticalLayout {
+                                        padding-top: 10px;
+                                        padding-bottom: 10px;
+                                        spacing: 0px;
 
-                        VerticalLayout {
-                            padding: 14px;
-                            spacing: 0px;
-
-                            SectionLabel { value: "STORAGE"; }
-                            PathRow {
-                                label: "Database";
-                                value: root.database-path;
-                                copy-requested(value) => {
-                                    root.copy-settings-value(value);
-                                }
-                                reveal-requested(value) => {
-                                    root.reveal-settings-path(value);
-                                }
-                            }
-                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
-                            PathRow {
-                                label: "Data directory";
-                                value: root.data-dir;
-                                copy-requested(value) => {
-                                    root.copy-settings-value(value);
-                                }
-                                reveal-requested(value) => {
-                                    root.reveal-settings-path(value);
-                                }
-                            }
-                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
-                            PathRow {
-                                label: "Diagnostic logs";
-                                value: root.diagnostic-log-dir;
-                                copy-requested(value) => {
-                                    root.copy-settings-value(value);
-                                }
-                                reveal-requested(value) => {
-                                    root.reveal-settings-path(value);
-                                }
-                            }
-                        }
-                    }
-
-                    SettingsCard {
-                        min-height: 368px;
-
-                        VerticalLayout {
-                            padding: 14px;
-                            spacing: 0px;
-
-                            HorizontalLayout {
-                                alignment: center;
-                                spacing: 10px;
-                                SectionLabel {
-                                    value: "HEALTH";
-                                    horizontal-stretch: 1;
-                                }
-                                Button {
-                                    text: root.app-status-busy ? "Refreshing" : "Refresh";
-                                    enabled: !root.app-status-busy;
-                                    min-width: 84px;
-                                    max-width: 100px;
-                                    min-height: 34px;
-                                    max-height: 34px;
-                                    clicked => {
-                                        root.refresh-app-status();
+                                        GeneralSettingsRow {
+                                            label: "Database";
+                                            detail: root.database-path;
+                                            primary-action-label: "Copy";
+                                            secondary-action-label: "Reveal";
+                                            primary-action-requested => {
+                                                root.copy-settings-value(root.database-path);
+                                            }
+                                            secondary-action-requested => {
+                                                root.reveal-settings-path(root.database-path);
+                                            }
+                                        }
+                                        Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                                        GeneralSettingsRow {
+                                            label: "Data directory";
+                                            detail: root.data-dir;
+                                            primary-action-label: "Copy";
+                                            secondary-action-label: "Reveal";
+                                            primary-action-requested => {
+                                                root.copy-settings-value(root.data-dir);
+                                            }
+                                            secondary-action-requested => {
+                                                root.reveal-settings-path(root.data-dir);
+                                            }
+                                        }
+                                        Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                                        GeneralSettingsRow {
+                                            label: "Diagnostic logs";
+                                            detail: root.diagnostic-log-dir;
+                                            primary-action-label: "Copy";
+                                            secondary-action-label: "Reveal";
+                                            primary-action-requested => {
+                                                root.copy-settings-value(root.diagnostic-log-dir);
+                                            }
+                                            secondary-action-requested => {
+                                                root.reveal-settings-path(root.diagnostic-log-dir);
+                                            }
+                                        }
+                                        Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                                        GeneralSettingsRow {
+                                            label: "Health check";
+                                            detail: "Refresh dependency, semantic, and local AI status.";
+                                            primary-action-label: root.app-status-busy ? "Refreshing" : "Refresh";
+                                            primary-action-enabled: !root.app-status-busy;
+                                            primary-action-requested => {
+                                                root.refresh-app-status();
+                                            }
+                                        }
+                                        Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                                        GeneralSettingsRow {
+                                            label: "yt-dlp";
+                                            detail: root.ytdlp-status;
+                                            badge: root.ytdlp-available ? "Ready" : "Missing";
+                                            badge-tone: root.ytdlp-available ? 1 : 3;
+                                            primary-action-label: root.ytdlp-available ? "" : root.app-status-busy ? "Working" : "Install";
+                                            primary-action-enabled: !root.app-status-busy;
+                                            primary-action-requested => {
+                                                root.setup-dependency-tool("yt-dlp");
+                                            }
+                                        }
+                                        Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                                        GeneralSettingsRow {
+                                            label: "ffmpeg";
+                                            detail: root.ffmpeg-status;
+                                            badge: root.ffmpeg-available ? "Ready" : "Missing";
+                                            badge-tone: root.ffmpeg-available ? 1 : 3;
+                                            primary-action-label: root.ffmpeg-available ? "" : root.app-status-busy ? "Working" : "Install";
+                                            primary-action-enabled: !root.app-status-busy;
+                                            primary-action-requested => {
+                                                root.setup-dependency-tool("ffmpeg");
+                                            }
+                                        }
+                                        Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                                        GeneralSettingsRow {
+                                            label: "Semantic";
+                                            detail: root.semantic-status;
+                                            badge: root.semantic-status-badge;
+                                            badge-tone: root.semantic-status-tone;
+                                            primary-action-label: root.semantic-busy ? "Working" : root.semantic-action-label;
+                                            primary-action-enabled: !root.semantic-busy && root.semantic-action-label != "";
+                                            primary-action-requested => {
+                                                root.setup-semantic-index();
+                                            }
+                                        }
+                                        Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                                        GeneralSettingsRow {
+                                            label: "Local AI";
+                                            detail: root.local-llm-status;
+                                            badge: root.local-llm-status-badge;
+                                            badge-tone: root.local-llm-status-tone;
+                                            primary-action-label: root.local-llm-ready ? "" : root.local-llm-busy ? "Working" : root.local-llm-running && !root.local-llm-model-installed ? "Install" : "Setup";
+                                            primary-action-enabled: !root.local-llm-busy;
+                                            primary-action-requested => {
+                                                root.setup-local-ai();
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            SettingsRow {
-                                label: "yt-dlp";
-                                detail: root.ytdlp-status;
-                                badge: root.ytdlp-available ? "Ready" : "Missing";
-                                badge-tone: root.ytdlp-available ? 1 : 3;
-                                action-label: root.ytdlp-available ? "" : root.app-status-busy ? "Working" : "Install";
-                                action-enabled: !root.app-status-busy;
-                                action-requested => {
-                                    root.setup-dependency-tool("yt-dlp");
-                                }
-                            }
-                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
-                            SettingsRow {
-                                label: "ffmpeg";
-                                detail: root.ffmpeg-status;
-                                badge: root.ffmpeg-available ? "Ready" : "Missing";
-                                badge-tone: root.ffmpeg-available ? 1 : 3;
-                                action-label: root.ffmpeg-available ? "" : root.app-status-busy ? "Working" : "Install";
-                                action-enabled: !root.app-status-busy;
-                                action-requested => {
-                                    root.setup-dependency-tool("ffmpeg");
-                                }
-                            }
-                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
-                            SettingsRow {
-                                label: "Semantic";
-                                detail: root.semantic-status;
-                                badge: root.semantic-status-badge;
-                                badge-tone: root.semantic-status-tone;
-                                action-label: root.semantic-busy ? "Working" : root.semantic-action-label;
-                                action-enabled: !root.semantic-busy && root.semantic-action-label != "";
-                                progress-visible: root.semantic-progress-visible;
-                                progress-label: root.semantic-progress-label;
-                                progress-fraction: root.semantic-progress-fraction;
-                                action-requested => {
-                                    root.setup-semantic-index();
-                                }
-                            }
-                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
-                            SettingsRow {
-                                label: "Local AI";
-                                detail: root.local-llm-status;
-                                badge: root.local-llm-status-badge;
-                                badge-tone: root.local-llm-status-tone;
-                                action-label: root.local-llm-ready ? "" : root.local-llm-busy ? "Working" : root.local-llm-running && !root.local-llm-model-installed ? "Install" : "Setup";
-                                action-enabled: !root.local-llm-busy;
-                                action-requested => {
-                                    root.setup-local-ai();
-                                }
-                            }
-                        }
-                    }
-                }
 
                 if root.active-section == 1 : VerticalLayout {
                     spacing: 14px;
@@ -1047,17 +1052,23 @@ export component SettingsWindow inherits Window {
                 }
 
                 HorizontalLayout {
+                    min-height: 28px;
+                    max-height: 28px;
                     alignment: end;
                     spacing: 10px;
 
                     Button {
                         text: "Apply";
+                        min-height: 28px;
+                        max-height: 28px;
                         clicked => {
                             root.apply-settings();
                         }
                     }
                     Button {
                         text: "Done";
+                        min-height: 28px;
+                        max-height: 28px;
                         clicked => {
                             root.apply-settings();
                             root.close-requested();
