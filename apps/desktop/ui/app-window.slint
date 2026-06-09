@@ -560,6 +560,12 @@ export component SettingsWindow inherits Window {
     in-out property <bool> app-status-busy: false;
     in-out property <string> settings-message;
     in-out property <bool> settings-message-is-error: false;
+    private property <length> settings-content-height:
+        root.active-section == 0 ? (root.semantic-progress-visible ? 740px : 680px)
+        : root.active-section == 1 ? 166px
+        : root.active-section == 2 ? 340px
+        : root.active-section == 3 ? 330px
+        : 420px;
 
     callback apply-settings();
     callback theme-changed(int);
@@ -658,7 +664,7 @@ export component SettingsWindow inherits Window {
                         horizontal-stretch: 1;
                         vertical-stretch: 1;
                         viewport-width: self.visible-width;
-                        viewport-height: settings_content.height;
+                        viewport-height: max(self.visible-height, root.settings-content-height);
 
                         settings_content := VerticalLayout {
                             width: settings_body.visible-width;
