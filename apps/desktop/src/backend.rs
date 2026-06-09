@@ -1,3 +1,5 @@
+use crate::diagnostics;
+
 use anyhow::{bail, Context, Result};
 use directories::ProjectDirs;
 #[cfg(any(feature = "local-llm", test))]
@@ -18,7 +20,7 @@ use fim_ingest::{
 };
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Error, Read};
+use std::io::{self, Error, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{
@@ -28,10 +30,35 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "semantic")]
+const CURATED_SEMANTIC_MODEL_KEY: &str = "qdrant-bge-small-en-v1.5-onnx-q";
+#[cfg(feature = "semantic")]
+const CURATED_SEMANTIC_PROFILE_KEY: &str = "default-local-v1";
+#[cfg(feature = "semantic")]
+const CURATED_SEMANTIC_MODEL_DIMS: i64 = 384;
+#[cfg(feature = "semantic")]
+const CURATED_SEMANTIC_MODEL_REVISION: &str = "1f3d275a6ce3ce89dcdd43f3332af99a65d34fd6";
+#[cfg(feature = "semantic")]
+const CURATED_SEMANTIC_MODEL_REPO: &str = "Qdrant/bge-small-en-v1.5-onnx-Q";
+#[cfg(feature = "semantic")]
+const CURATED_SEMANTIC_MODEL_DIR: &str = "qdrant-bge-small-en-v1.5-onnx-q-1f3d275";
+#[cfg(feature = "semantic")]
+const CURATED_SEMANTIC_ONNX_FILE: &str = "model_optimized.onnx";
+#[cfg(feature = "semantic")]
+const SEMANTIC_MODEL_FILES: &[&str] = &[
+    "config.json",
+    "model_optimized.onnx",
+    "special_tokens_map.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "vocab.txt",
+];
+
 #[derive(Debug, Clone)]
 pub struct AppStatus {
     pub data_dir: String,
     pub db_path: String,
+    pub log_dir: String,
     pub ytdlp_available: bool,
     pub ytdlp_version: Option<String>,
     pub ffmpeg_available: bool,
@@ -85,6 +112,17 @@ pub struct LocalLlmTrainingExportResponse {
     pub media_count: usize,
     pub example_count: usize,
     pub fingerprint_sha256: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SemanticSetupResponse {
+    pub profile_key: String,
+    pub model_key: String,
+    pub docs_seen: usize,
+    pub embeddings_written: usize,
+    pub embeddings_skipped: usize,
+    pub embeddings_failed: usize,
+    pub vector_rows_indexed: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -441,6 +479,7 @@ pub fn app_status() -> Result<AppStatus> {
     fs::create_dir_all(&data_dir)
         .with_context(|| format!("creating data directory {}", data_dir.display()))?;
     let db_path = db_path(&data_dir);
+    let log_dir = diagnostics::log_dir_for_data_dir(&data_dir);
     Database::open(&db_path)?;
     let (ytdlp_available, ytdlp_version) = tool_status("yt-dlp", &["--version"]);
     let (ffmpeg_available, ffmpeg_version) = tool_status("ffmpeg", &["-version"]);
@@ -448,6 +487,7 @@ pub fn app_status() -> Result<AppStatus> {
     Ok(AppStatus {
         data_dir: data_dir.to_string_lossy().into_owned(),
         db_path: db_path.to_string_lossy().into_owned(),
+        log_dir: log_dir.to_string_lossy().into_owned(),
         ytdlp_available,
         ytdlp_version,
         ffmpeg_available,
@@ -533,6 +573,109 @@ pub fn semantic_status() -> Result<SemanticStatusResponse> {
             profiles: Vec::new(),
         })
     }
+}
+
+#[cfg(feature = "semantic")]
+pub fn setup_semantic_index() -> Result<SemanticSetupResponse> {
+    let _guard = semantic_setup_lock().lock().expect("semantic setup lock");
+    let data_dir = resolve_data_dir()?;
+    fs::create_dir_all(&data_dir)
+        .with_context(|| format!("creating data directory {}", data_dir.display()))?;
+    let model_dir = download_curated_semantic_model(&data_dir)?;
+    let metadata_json = curated_semantic_metadata_json()?;
+    let mut database = Database::open(&db_path(&data_dir))?;
+
+    database.import_semantic_embedding_model(&fim_db::SemanticModelImportOptions {
+        model_key: CURATED_SEMANTIC_MODEL_KEY.to_string(),
+        provider: "fastembed-local".to_string(),
+        dims: CURATED_SEMANTIC_MODEL_DIMS,
+        distance_metric: "cosine".to_string(),
+        model_path: model_dir.to_string_lossy().into_owned(),
+        model_sha256: None,
+        license: Some("Apache-2.0".to_string()),
+        quantization: Some("quantized".to_string()),
+        document_instruction: None,
+        query_instruction: None,
+        metadata_json: Some(metadata_json),
+    })?;
+    database.create_semantic_profile(&fim_db::SemanticProfileCreateOptions {
+        profile_key: CURATED_SEMANTIC_PROFILE_KEY.to_string(),
+        embedding_model_key: CURATED_SEMANTIC_MODEL_KEY.to_string(),
+        embedding_provider: "fastembed-local".to_string(),
+        dims: CURATED_SEMANTIC_MODEL_DIMS,
+        distance_metric: "cosine".to_string(),
+        reranker_model_key: None,
+        vector_backend: "sqlite-vec".to_string(),
+        retrieval_doc_version: "retrieval-doc-v1".to_string(),
+        document_instruction: None,
+        query_instruction: None,
+    })?;
+    database.set_default_semantic_profile(CURATED_SEMANTIC_PROFILE_KEY)?;
+
+    index_semantic_profile(&mut database, CURATED_SEMANTIC_PROFILE_KEY)
+}
+
+#[cfg(not(feature = "semantic"))]
+pub fn setup_semantic_index() -> Result<SemanticSetupResponse> {
+    bail!("semantic indexing is not compiled into this desktop build")
+}
+
+#[cfg(feature = "semantic")]
+pub fn import_local_semantic_model(onnx_path: &str) -> Result<SemanticSetupResponse> {
+    let _guard = semantic_setup_lock().lock().expect("semantic setup lock");
+    let model = infer_local_semantic_model(Path::new(onnx_path))?;
+    let mut database = open_database()?;
+
+    database.import_semantic_embedding_model(&fim_db::SemanticModelImportOptions {
+        model_key: model.model_key.clone(),
+        provider: "fastembed-local".to_string(),
+        dims: model.dims,
+        distance_metric: "cosine".to_string(),
+        model_path: model.model_root.to_string_lossy().into_owned(),
+        model_sha256: None,
+        license: None,
+        quantization: None,
+        document_instruction: None,
+        query_instruction: None,
+        metadata_json: Some(model.metadata_json),
+    })?;
+    database.create_semantic_profile(&fim_db::SemanticProfileCreateOptions {
+        profile_key: model.profile_key.clone(),
+        embedding_model_key: model.model_key.clone(),
+        embedding_provider: "fastembed-local".to_string(),
+        dims: model.dims,
+        distance_metric: "cosine".to_string(),
+        reranker_model_key: None,
+        vector_backend: "sqlite-vec".to_string(),
+        retrieval_doc_version: "retrieval-doc-v1".to_string(),
+        document_instruction: None,
+        query_instruction: None,
+    })?;
+    database.set_default_semantic_profile(&model.profile_key)?;
+
+    index_semantic_profile(&mut database, &model.profile_key)
+}
+
+#[cfg(not(feature = "semantic"))]
+pub fn import_local_semantic_model(_onnx_path: &str) -> Result<SemanticSetupResponse> {
+    bail!("semantic indexing is not compiled into this desktop build")
+}
+
+#[cfg(feature = "semantic")]
+pub fn refresh_semantic_index_if_configured() -> Result<Option<SemanticSetupResponse>> {
+    let _guard = semantic_setup_lock().lock().expect("semantic setup lock");
+    let mut database = open_database()?;
+    let status = database.semantic_index_status(None)?;
+    let Some(profile_key) = status.profile_key else {
+        return Ok(None);
+    };
+
+    index_semantic_profile(&mut database, &profile_key).map(Some)
+}
+
+#[cfg(not(feature = "semantic"))]
+pub fn refresh_semantic_index_if_configured() -> Result<Option<SemanticSetupResponse>> {
+    Ok(None)
 }
 
 pub fn local_llm_status() -> Result<LocalLlmStatusResponse> {
@@ -1771,6 +1914,358 @@ pub fn open_external_url(url: &str) -> Result<()> {
     open_platform_target(url)
 }
 
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone)]
+struct LocalSemanticModelImport {
+    model_root: PathBuf,
+    model_key: String,
+    profile_key: String,
+    dims: i64,
+    metadata_json: String,
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_setup_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[cfg(feature = "semantic")]
+fn download_curated_semantic_model(data_dir: &Path) -> Result<PathBuf> {
+    let final_dir = semantic_model_store_dir(data_dir).join(CURATED_SEMANTIC_MODEL_DIR);
+    if semantic_model_files_complete(&final_dir) {
+        return Ok(final_dir);
+    }
+
+    let parent = final_dir
+        .parent()
+        .context("semantic model directory must have a parent")?;
+    fs::create_dir_all(parent)
+        .with_context(|| format!("creating semantic model directory {}", parent.display()))?;
+    let staging_dir = parent.join(format!(".{CURATED_SEMANTIC_MODEL_DIR}.download"));
+    if staging_dir.exists() {
+        fs::remove_dir_all(&staging_dir)
+            .with_context(|| format!("removing stale download {}", staging_dir.display()))?;
+    }
+    fs::create_dir_all(&staging_dir)
+        .with_context(|| format!("creating staging directory {}", staging_dir.display()))?;
+
+    for file in SEMANTIC_MODEL_FILES {
+        let url = format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            CURATED_SEMANTIC_MODEL_REPO, CURATED_SEMANTIC_MODEL_REVISION, file
+        );
+        let destination = staging_dir.join(file);
+        download_file_to_path(&url, &destination)
+            .with_context(|| format!("downloading semantic model file {file}"))?;
+    }
+
+    if final_dir.exists() {
+        fs::remove_dir_all(&final_dir)
+            .with_context(|| format!("removing incomplete model {}", final_dir.display()))?;
+    }
+    fs::rename(&staging_dir, &final_dir).with_context(|| {
+        format!(
+            "moving staged semantic model {} to {}",
+            staging_dir.display(),
+            final_dir.display()
+        )
+    })?;
+    Ok(final_dir)
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_model_store_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("models").join("semantic")
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_model_files_complete(model_dir: &Path) -> bool {
+    SEMANTIC_MODEL_FILES
+        .iter()
+        .all(|file| model_dir.join(file).is_file())
+}
+
+#[cfg(feature = "semantic")]
+fn download_file_to_path(url: &str, destination: &Path) -> Result<()> {
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("creating download directory {}", parent.display()))?;
+    }
+    let mut response = ureq::get(url)
+        .call()
+        .with_context(|| format!("requesting {url}"))?;
+    let mut reader = response.body_mut().as_reader();
+    let mut file = fs::File::create(destination)
+        .with_context(|| format!("creating {}", destination.display()))?;
+    io::copy(&mut reader, &mut file)
+        .with_context(|| format!("writing {}", destination.display()))?;
+    Ok(())
+}
+
+#[cfg(feature = "semantic")]
+fn curated_semantic_metadata_json() -> Result<String> {
+    serde_json::to_string(&serde_json::json!({
+        "onnx_file": CURATED_SEMANTIC_ONNX_FILE,
+        "tokenizer_root": ".",
+        "source": {
+            "kind": "huggingface",
+            "repo": CURATED_SEMANTIC_MODEL_REPO,
+            "revision": CURATED_SEMANTIC_MODEL_REVISION,
+            "license": "Apache-2.0",
+            "dimensions": CURATED_SEMANTIC_MODEL_DIMS
+        }
+    }))
+    .context("serializing curated semantic model metadata")
+}
+
+#[cfg(feature = "semantic")]
+fn infer_local_semantic_model(onnx_path: &Path) -> Result<LocalSemanticModelImport> {
+    if onnx_path.as_os_str().is_empty() {
+        bail!("ONNX model path is empty");
+    }
+    let canonical_onnx = onnx_path
+        .canonicalize()
+        .with_context(|| format!("canonicalizing ONNX model {}", onnx_path.display()))?;
+    if !canonical_onnx.is_file() {
+        bail!(
+            "ONNX model path is not a file: {}",
+            canonical_onnx.display()
+        );
+    }
+    if canonical_onnx
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| !extension.eq_ignore_ascii_case("onnx"))
+    {
+        bail!("selected model file must use the .onnx extension");
+    }
+
+    let model_root = infer_local_semantic_model_root(&canonical_onnx)?;
+    let config_path = model_root.join("config.json");
+    let config = read_json_file(&config_path)?;
+    let dims = config_embedding_dims(&config).with_context(|| {
+        format!(
+            "reading embedding dimensions from {}",
+            config_path.display()
+        )
+    })?;
+    let relative_onnx = safe_relative_path_string(
+        canonical_onnx.strip_prefix(&model_root).with_context(|| {
+            format!(
+                "selected ONNX file {} is not inside inferred model root {}",
+                canonical_onnx.display(),
+                model_root.display()
+            )
+        })?,
+    )?;
+    let name_hint = config
+        .get("_name_or_path")
+        .and_then(|value| value.as_str())
+        .or_else(|| model_root.file_name().and_then(|value| value.to_str()))
+        .or_else(|| canonical_onnx.file_stem().and_then(|value| value.to_str()))
+        .unwrap_or("local-onnx-model");
+    let slug = slugify_semantic_key(name_hint);
+    let model_key = format!("local-{slug}-{dims}d");
+    let profile_key = model_key.clone();
+    let metadata_json = serde_json::to_string(&serde_json::json!({
+        "onnx_file": relative_onnx,
+        "tokenizer_root": ".",
+        "source": {
+            "kind": "local",
+            "onnx_path": canonical_onnx.to_string_lossy(),
+            "dimensions": dims
+        }
+    }))
+    .context("serializing local semantic model metadata")?;
+
+    Ok(LocalSemanticModelImport {
+        model_root,
+        model_key,
+        profile_key,
+        dims,
+        metadata_json,
+    })
+}
+
+#[cfg(feature = "semantic")]
+fn infer_local_semantic_model_root(canonical_onnx: &Path) -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(parent) = canonical_onnx.parent() {
+        candidates.push(parent.to_path_buf());
+        if parent.file_name().is_some_and(|name| name == "onnx") {
+            if let Some(grandparent) = parent.parent() {
+                candidates.push(grandparent.to_path_buf());
+            }
+        }
+        if let Some(grandparent) = parent.parent() {
+            candidates.push(grandparent.to_path_buf());
+        }
+    }
+    candidates.dedup();
+
+    candidates
+        .into_iter()
+        .find(|candidate| semantic_model_root_has_tokenizer(candidate))
+        .with_context(|| {
+            format!(
+                "could not infer model root near {}; expected config.json and tokenizer files",
+                canonical_onnx.display()
+            )
+        })
+}
+
+#[cfg(feature = "semantic")]
+fn semantic_model_root_has_tokenizer(candidate: &Path) -> bool {
+    [
+        "config.json",
+        "tokenizer.json",
+        "special_tokens_map.json",
+        "tokenizer_config.json",
+    ]
+    .iter()
+    .all(|file| candidate.join(file).is_file())
+}
+
+#[cfg(feature = "semantic")]
+fn read_json_file(path: &Path) -> Result<serde_json::Value> {
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+#[cfg(feature = "semantic")]
+fn config_embedding_dims(config: &serde_json::Value) -> Result<i64> {
+    for key in [
+        "hidden_size",
+        "sentence_embedding_dimension",
+        "embedding_size",
+        "dim",
+    ] {
+        if let Some(value) = config.get(key).and_then(|value| value.as_i64()) {
+            if value > 0 {
+                return Ok(value);
+            }
+        }
+    }
+    bail!("config.json does not expose a positive embedding dimension")
+}
+
+#[cfg(feature = "semantic")]
+fn safe_relative_path_string(path: &Path) -> Result<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(value) => {
+                let value = value
+                    .to_str()
+                    .context("semantic model paths must be valid UTF-8")?;
+                parts.push(value.to_string());
+            }
+            _ => bail!("semantic model path must be a safe relative path"),
+        }
+    }
+    if parts.is_empty() {
+        bail!("semantic model path must not be empty");
+    }
+    Ok(parts.join("/"))
+}
+
+#[cfg(feature = "semantic")]
+fn slugify_semantic_key(value: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in value.chars().flat_map(char::to_lowercase) {
+        let push_dash = !(ch.is_ascii_alphanumeric());
+        if push_dash {
+            if !slug.is_empty() && !last_dash {
+                slug.push('-');
+                last_dash = true;
+            }
+        } else {
+            slug.push(ch);
+            last_dash = false;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        "onnx-model".to_string()
+    } else {
+        slug.chars().take(72).collect()
+    }
+}
+
+#[cfg(feature = "semantic")]
+fn index_semantic_profile(
+    database: &mut Database,
+    profile_key: &str,
+) -> Result<SemanticSetupResponse> {
+    let docs = database.build_retrieval_docs(profile_key, None)?;
+    let profile = database
+        .list_semantic_profiles()?
+        .into_iter()
+        .find(|profile| profile.profile_key == profile_key)
+        .with_context(|| format!("loading semantic profile {profile_key:?}"))?;
+
+    let embeddings = match profile.embedding_provider.as_str() {
+        "fake-local" => {
+            let mut provider = fim_semantic::FakeEmbeddingProvider::new(
+                profile.embedding_model_key.clone(),
+                profile
+                    .dims
+                    .try_into()
+                    .context("invalid embedding dimensions")?,
+            );
+            database.write_semantic_embeddings(profile_key, None, &mut provider)?
+        }
+        "fastembed-local" => {
+            let model = database
+                .list_semantic_embedding_models()?
+                .into_iter()
+                .find(|model| model.model_key == profile.embedding_model_key)
+                .with_context(|| {
+                    format!(
+                        "loading semantic embedding model {}",
+                        profile.embedding_model_key
+                    )
+                })?;
+            let model_path = model.model_path.clone().with_context(|| {
+                format!(
+                    "embedding model {} does not have a local model_path",
+                    model.model_key
+                )
+            })?;
+            let layout =
+                fim_semantic::FastEmbedModelLayout::from_metadata_json(&model.metadata_json)?;
+            let mut provider =
+                fim_semantic::FastEmbedEmbeddingProvider::from_model_dir_with_layout(
+                    profile.embedding_model_key.clone(),
+                    model_path,
+                    profile
+                        .dims
+                        .try_into()
+                        .context("invalid embedding dimensions")?,
+                    fim_semantic::DistanceMetric::parse(&profile.distance_metric)?,
+                    &layout,
+                )?;
+            database.write_semantic_embeddings(profile_key, None, &mut provider)?
+        }
+        other => bail!("provider {other} is not available for desktop semantic indexing"),
+    };
+    let vectors = database.rebuild_semantic_vector_index(profile_key)?;
+
+    Ok(SemanticSetupResponse {
+        profile_key: profile.profile_key,
+        model_key: profile.embedding_model_key,
+        docs_seen: docs.segments_seen,
+        embeddings_written: embeddings.embeddings_written,
+        embeddings_skipped: embeddings.embeddings_skipped,
+        embeddings_failed: embeddings.embeddings_failed,
+        vector_rows_indexed: vectors.vector_rows_indexed,
+    })
+}
+
 fn open_database() -> Result<Database> {
     let data_dir = resolve_data_dir()?;
     fs::create_dir_all(&data_dir)
@@ -2040,6 +2535,156 @@ mod tests {
         std::env::remove_var("FINDINMEDIA_LOCAL_LLM_ENDPOINT_KIND");
         std::env::remove_var("FINDINMEDIA_ENABLE_ADVANCED_LOCAL_LLM_ENDPOINTS");
         std::env::remove_var("FINDINMEDIA_TRUST_LOCAL_LLM_MANIFEST_ENDPOINT");
+    }
+
+    #[test]
+    fn app_status_reports_diagnostic_log_dir_in_data_dir() {
+        let env = TestBackendEnv::new();
+
+        let status = app_status().unwrap();
+
+        assert_eq!(
+            status.log_dir,
+            env.data_dir().join("Logs").to_string_lossy().to_string()
+        );
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn semantic_status_empty_db_reports_install_needed_state() {
+        let _env = TestBackendEnv::new();
+
+        let status = semantic_status().unwrap();
+
+        assert!(status.compiled);
+        assert_eq!(status.profile_count, 0);
+        assert_eq!(status.embedding_count, 0);
+        assert!(!status.default_profile_exists);
+        assert!(status.current_embedding_model_key.is_none());
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn semantic_status_existing_profile_without_rows_reports_index_needed_state() {
+        let env = TestBackendEnv::new();
+        let database = Database::open(&db_path(env.data_dir())).unwrap();
+        database
+            .import_semantic_embedding_model(&fim_db::SemanticModelImportOptions {
+                model_key: "fake-embedding".to_string(),
+                provider: "fake-local".to_string(),
+                dims: 64,
+                distance_metric: "cosine".to_string(),
+                model_path: "/tmp/fake-embedding".to_string(),
+                model_sha256: None,
+                license: None,
+                quantization: None,
+                document_instruction: None,
+                query_instruction: None,
+                metadata_json: None,
+            })
+            .unwrap();
+        database
+            .create_semantic_profile(&fim_db::SemanticProfileCreateOptions {
+                profile_key: "default-local-v1".to_string(),
+                embedding_model_key: "fake-embedding".to_string(),
+                embedding_provider: "fake-local".to_string(),
+                dims: 64,
+                distance_metric: "cosine".to_string(),
+                reranker_model_key: None,
+                vector_backend: "sqlite-blob".to_string(),
+                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                document_instruction: None,
+                query_instruction: None,
+            })
+            .unwrap();
+
+        let status = semantic_status().unwrap();
+
+        assert_eq!(status.profile_count, 1);
+        assert_eq!(status.retrieval_doc_count, 0);
+        assert_eq!(status.embedding_count, 0);
+        assert_eq!(status.vector_index_count, 0);
+        assert!(status.default_profile_exists);
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn local_semantic_model_import_infers_root_and_dims_from_fixture_files() {
+        let env = TestBackendEnv::new();
+        let model_root = env.data_dir().join("fixture-model");
+        let onnx_dir = model_root.join("onnx");
+        fs::create_dir_all(&onnx_dir).unwrap();
+        fs::write(
+            model_root.join("config.json"),
+            r#"{"_name_or_path":"fixture/bge","hidden_size":384}"#,
+        )
+        .unwrap();
+        fs::write(model_root.join("tokenizer.json"), "{}").unwrap();
+        fs::write(model_root.join("special_tokens_map.json"), "{}").unwrap();
+        fs::write(model_root.join("tokenizer_config.json"), "{}").unwrap();
+        fs::write(onnx_dir.join("model_quantized.onnx"), b"fake").unwrap();
+
+        let inferred = infer_local_semantic_model(&onnx_dir.join("model_quantized.onnx")).unwrap();
+        let metadata: serde_json::Value = serde_json::from_str(&inferred.metadata_json).unwrap();
+
+        assert_eq!(inferred.model_root, model_root.canonicalize().unwrap());
+        assert_eq!(inferred.dims, 384);
+        assert_eq!(metadata["onnx_file"], "onnx/model_quantized.onnx");
+        assert_eq!(metadata["tokenizer_root"], ".");
+        assert_eq!(metadata["source"]["kind"], "local");
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn fake_local_profile_indexing_uses_test_data_dir_and_writes_vectors() {
+        let env = TestBackendEnv::new();
+        insert_backend_fixture(
+            env.data_dir(),
+            "Programming Interview",
+            "for example bjarne",
+        );
+        let database = Database::open(&db_path(env.data_dir())).unwrap();
+        database
+            .import_semantic_embedding_model(&fim_db::SemanticModelImportOptions {
+                model_key: "fake-embedding".to_string(),
+                provider: "fake-local".to_string(),
+                dims: 64,
+                distance_metric: "cosine".to_string(),
+                model_path: "/tmp/fake-embedding".to_string(),
+                model_sha256: None,
+                license: None,
+                quantization: None,
+                document_instruction: None,
+                query_instruction: None,
+                metadata_json: None,
+            })
+            .unwrap();
+        database
+            .create_semantic_profile(&fim_db::SemanticProfileCreateOptions {
+                profile_key: "default-local-v1".to_string(),
+                embedding_model_key: "fake-embedding".to_string(),
+                embedding_provider: "fake-local".to_string(),
+                dims: 64,
+                distance_metric: "cosine".to_string(),
+                reranker_model_key: None,
+                vector_backend: "sqlite-blob".to_string(),
+                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                document_instruction: None,
+                query_instruction: None,
+            })
+            .unwrap();
+
+        let summary = refresh_semantic_index_if_configured().unwrap().unwrap();
+        let status = semantic_status().unwrap();
+
+        assert_eq!(summary.profile_key, "default-local-v1");
+        assert_eq!(summary.docs_seen, 1);
+        assert_eq!(summary.embeddings_written, 1);
+        assert_eq!(summary.vector_rows_indexed, 1);
+        assert_eq!(status.retrieval_doc_count, 1);
+        assert_eq!(status.embedding_count, 1);
+        assert_eq!(status.vector_index_count, 1);
+        assert!(env.data_dir().join("findinmedia.sqlite3").is_file());
     }
 
     #[test]

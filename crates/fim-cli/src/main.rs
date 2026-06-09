@@ -19,9 +19,9 @@ use fim_semantic::{
     chat_training_examples_from_documents, fingerprint_library_chat_training_examples,
     render_chat_training_jsonl, render_mlx_chat_training_jsonl, render_transcript_training_corpus,
     AnswerSynthesizerProvider, DistanceMetric, EvidenceOnlyAnswerSynthesizerProvider,
-    FakeEmbeddingProvider, FastEmbedEmbeddingProvider, LibraryChatTrainingExample,
-    LibraryTrainingFingerprint, LibraryTrainingOptions, LocalLlmEndpointKind,
-    LocalLlmTrainingManifest, LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH,
+    FakeEmbeddingProvider, FastEmbedEmbeddingProvider, FastEmbedModelLayout,
+    LibraryChatTrainingExample, LibraryTrainingFingerprint, LibraryTrainingOptions,
+    LocalLlmEndpointKind, LocalLlmTrainingManifest, LOCAL_LLM_TRAINING_MANIFEST_RELATIVE_PATH,
 };
 #[cfg(all(feature = "semantic", feature = "local-llm"))]
 use fim_semantic::{LocalAnswerBackend, LocalAnswerRuntimeConfig};
@@ -441,6 +441,9 @@ enum SemanticModelsCommand {
 
         #[arg(long)]
         quantization: Option<String>,
+
+        #[arg(long)]
+        onnx_file: Option<String>,
 
         #[arg(long)]
         document_instruction: Option<String>,
@@ -1137,27 +1140,23 @@ fn local_llm_answer_provider(
 #[cfg(feature = "semantic")]
 #[derive(Debug, Clone)]
 enum CliLocalAiProviderError {
+    #[cfg(not(feature = "local-llm"))]
     RuntimeNotCompiled,
     #[cfg(feature = "local-llm")]
-    OllamaUnavailable {
-        detail: String,
-    },
+    OllamaUnavailable { detail: String },
     #[cfg(feature = "local-llm")]
-    OllamaModelMissing {
-        model: String,
-    },
+    OllamaModelMissing { model: String },
     #[cfg(feature = "local-llm")]
     AdvancedEndpointUnconfigured,
     #[cfg(feature = "local-llm")]
-    AdvancedEndpointUnavailable {
-        detail: String,
-    },
+    AdvancedEndpointUnavailable { detail: String },
 }
 
 #[cfg(feature = "semantic")]
 impl CliLocalAiProviderError {
     fn friendly_warning(&self) -> String {
         match self {
+            #[cfg(not(feature = "local-llm"))]
             Self::RuntimeNotCompiled => {
                 "local AI runtime not compiled; used evidence-only context".to_string()
             }
@@ -1195,11 +1194,6 @@ fn trusted_local_llm_training_manifest(cli: &Cli) -> Option<LocalLlmTrainingMani
             let manifest_text = fs::read_to_string(manifest_path).ok()?;
             serde_json::from_str::<LocalLlmTrainingManifest>(&manifest_text).ok()
         })
-}
-
-#[cfg(all(feature = "semantic", feature = "local-llm"))]
-fn short_sha256(value: &str) -> String {
-    value.chars().take(12).collect()
 }
 
 fn transcript(cli: &Cli, args: &TranscriptArgs) -> Result<()> {
@@ -1439,9 +1433,9 @@ fn semantic_doctor(cli: &Cli) -> Result<()> {
             .as_deref()
             .unwrap_or("<none>")
     );
-    if profiles.is_empty() || index_status.vector_index_count == 0 {
+    if profiles.is_empty() || index_status.embedding_count == 0 {
         println!(
-            "hint: Auto search will use lexical retrieval until you create a profile and run `fim semantic reindex --profile <profile>`"
+            "hint: Auto search will use lexical retrieval until you create a profile and run `fim semantic index --profile <profile>`"
         );
     } else if index_status.stale == Some(true) {
         println!(
@@ -1570,15 +1564,17 @@ fn semantic_models(cli: &Cli, args: &SemanticModelsArgs) -> Result<()> {
             sha256,
             license,
             quantization,
+            onnx_file,
             document_instruction,
             query_instruction,
         } => {
             let canonical_path = canonical_existing_model_path(path)?;
+            let (model_root, metadata_json) = model_root_and_metadata(&canonical_path, onnx_file)?;
             let model_sha256 = match sha256 {
                 Some(value) => Some(value.clone()),
                 None => sha256_for_model_path(&canonical_path)?,
             };
-            let model_path = canonical_path.to_string_lossy().into_owned();
+            let model_path = model_root.to_string_lossy().into_owned();
             let model_id = match kind {
                 SemanticModelKind::Embedding => database.import_semantic_embedding_model(
                     &fim_db::SemanticModelImportOptions {
@@ -1592,6 +1588,7 @@ fn semantic_models(cli: &Cli, args: &SemanticModelsArgs) -> Result<()> {
                         quantization: quantization.clone(),
                         document_instruction: document_instruction.clone(),
                         query_instruction: query_instruction.clone(),
+                        metadata_json: metadata_json.clone(),
                     },
                 )?,
                 SemanticModelKind::Reranker => database.import_semantic_reranker_model(
@@ -1602,12 +1599,13 @@ fn semantic_models(cli: &Cli, args: &SemanticModelsArgs) -> Result<()> {
                         model_sha256,
                         license: license.clone(),
                         quantization: quantization.clone(),
+                        metadata_json: metadata_json.clone(),
                     },
                 )?,
             };
             println!("Imported {kind:?} model: {model_key} ({model_id})");
             println!("Provider: {provider}");
-            println!("Path: {}", canonical_path.display());
+            println!("Path: {}", model_root.display());
         }
     }
 
@@ -1660,14 +1658,16 @@ fn semantic_index(cli: &Cli, args: &SemanticIndexArgs) -> Result<()> {
                 .list_semantic_embedding_models()?
                 .into_iter()
                 .find(|model| model.model_key == profile.embedding_model_key)
-                .and_then(|model| model.model_path)
+                .and_then(|model| model.model_path.map(|path| (path, model.metadata_json)))
                 .with_context(|| {
                     format!(
                         "embedding model {} does not have a local model_path",
                         profile.embedding_model_key
                     )
                 })?;
-            let mut provider = FastEmbedEmbeddingProvider::from_model_dir(
+            let (model_path, metadata_json) = model_path;
+            let layout = FastEmbedModelLayout::from_metadata_json(&metadata_json)?;
+            let mut provider = FastEmbedEmbeddingProvider::from_model_dir_with_layout(
                 profile.embedding_model_key.clone(),
                 model_path,
                 profile
@@ -1675,6 +1675,7 @@ fn semantic_index(cli: &Cli, args: &SemanticIndexArgs) -> Result<()> {
                     .try_into()
                     .context("invalid embedding dimensions")?,
                 DistanceMetric::parse(&profile.distance_metric)?,
+                &layout,
             )?;
             database.write_semantic_embeddings(&args.profile, media_id, &mut provider)?
         }
@@ -2301,6 +2302,59 @@ fn canonical_existing_model_path(path: &Path) -> Result<PathBuf> {
     }
     path.canonicalize()
         .with_context(|| format!("canonicalizing model path {}", path.display()))
+}
+
+#[cfg(feature = "semantic")]
+fn model_root_and_metadata(
+    canonical_path: &Path,
+    requested_onnx_file: &Option<String>,
+) -> Result<(PathBuf, Option<String>)> {
+    let (model_root, onnx_file) = if canonical_path.is_file() {
+        let file_name = canonical_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("model file must have a valid UTF-8 filename")?;
+        let root = canonical_path
+            .parent()
+            .context("model file must have a parent directory")?
+            .to_path_buf();
+        (
+            root,
+            requested_onnx_file
+                .clone()
+                .unwrap_or_else(|| file_name.to_string()),
+        )
+    } else {
+        let onnx_file = requested_onnx_file
+            .clone()
+            .or_else(|| infer_onnx_file(canonical_path))
+            .unwrap_or_else(|| "model.onnx".to_string());
+        (canonical_path.to_path_buf(), onnx_file)
+    };
+
+    let metadata_json = serde_json::to_string(&serde_json::json!({
+        "onnx_file": onnx_file,
+        "tokenizer_root": ".",
+        "source": {
+            "kind": "local",
+            "path": canonical_path.to_string_lossy()
+        }
+    }))
+    .context("serializing model layout metadata")?;
+    Ok((model_root, Some(metadata_json)))
+}
+
+#[cfg(feature = "semantic")]
+fn infer_onnx_file(model_root: &Path) -> Option<String> {
+    [
+        "model.onnx",
+        "model_optimized.onnx",
+        "onnx/model_quantized.onnx",
+        "onnx/model.onnx",
+    ]
+    .into_iter()
+    .find(|candidate| model_root.join(candidate).is_file())
+    .map(str::to_string)
 }
 
 #[cfg(feature = "semantic")]

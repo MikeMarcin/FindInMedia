@@ -15,8 +15,9 @@ use fim_semantic::{
     AnswerCitation, AnswerEvidence, AnswerSynthesisInput, AnswerSynthesizerProvider,
     DefaultRetrievalDocBuilder, DistanceMetric, EmbeddingProvider,
     EvidenceOnlyAnswerSynthesizerProvider, FakeEmbeddingProvider, FakeRerankerProvider,
-    FastEmbedEmbeddingProvider, FastEmbedRerankerProvider, RerankCandidate, RerankerProvider,
-    RetrievalDocBuildOptions, RetrievalDocBuilder, RetrievalDocHashContext, SegmentWithContext,
+    FastEmbedEmbeddingProvider, FastEmbedModelLayout, FastEmbedRerankerProvider, RerankCandidate,
+    RerankerProvider, RetrievalDocBuildOptions, RetrievalDocBuilder, RetrievalDocHashContext,
+    SegmentWithContext,
 };
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
@@ -249,6 +250,7 @@ pub struct SemanticModelSummary {
     pub model_sha256: Option<String>,
     pub license: Option<String>,
     pub quantization: Option<String>,
+    pub metadata_json: String,
 }
 
 #[cfg(feature = "semantic")]
@@ -264,6 +266,7 @@ pub struct SemanticModelImportOptions {
     pub quantization: Option<String>,
     pub document_instruction: Option<String>,
     pub query_instruction: Option<String>,
+    pub metadata_json: Option<String>,
 }
 
 #[cfg(feature = "semantic")]
@@ -276,6 +279,7 @@ pub struct SemanticRerankerModelSummary {
     pub model_sha256: Option<String>,
     pub license: Option<String>,
     pub quantization: Option<String>,
+    pub metadata_json: String,
 }
 
 #[cfg(feature = "semantic")]
@@ -287,6 +291,7 @@ pub struct SemanticRerankerModelImportOptions {
     pub model_sha256: Option<String>,
     pub license: Option<String>,
     pub quantization: Option<String>,
+    pub metadata_json: Option<String>,
 }
 
 #[cfg(feature = "semantic")]
@@ -346,11 +351,13 @@ struct SemanticProfileForBuild {
     embedding_model_key: String,
     embedding_provider: String,
     embedding_model_path: Option<String>,
+    embedding_model_metadata_json: String,
     dims: i64,
     distance_metric: String,
     reranker_model_key: Option<String>,
     reranker_provider: Option<String>,
     reranker_model_path: Option<String>,
+    reranker_model_metadata_json: Option<String>,
     vector_backend: String,
     document_instruction: Option<String>,
     retrieval_doc_version: String,
@@ -749,6 +756,25 @@ impl Database {
     }
 
     #[cfg(feature = "semantic")]
+    pub fn set_default_semantic_profile(&self, profile_key: &str) -> Result<()> {
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM semantic_profile WHERE profile_key = ?1)",
+            params![profile_key],
+            |row| row.get::<_, i64>(0).map(|value| value != 0),
+        )?;
+        if !exists {
+            bail!("semantic profile {profile_key:?} does not exist");
+        }
+
+        self.conn.execute(
+            "UPDATE semantic_profile
+             SET is_default = CASE WHEN profile_key = ?1 THEN 1 ELSE 0 END",
+            params![profile_key],
+        )?;
+        Ok(())
+    }
+
+    #[cfg(feature = "semantic")]
     pub fn import_semantic_embedding_model(
         &self,
         options: &SemanticModelImportOptions,
@@ -761,8 +787,9 @@ impl Database {
         self.conn.execute(
             "INSERT INTO embedding_model
              (model_key, provider, dims, distance_metric, document_instruction,
-              query_instruction, quantization, model_path, model_sha256, license)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+              query_instruction, quantization, model_path, model_sha256, license,
+              metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(model_key) DO UPDATE SET
                provider = excluded.provider,
                dims = excluded.dims,
@@ -772,7 +799,8 @@ impl Database {
                quantization = excluded.quantization,
                model_path = excluded.model_path,
                model_sha256 = excluded.model_sha256,
-               license = excluded.license",
+               license = excluded.license,
+               metadata_json = excluded.metadata_json",
             params![
                 options.model_key,
                 options.provider,
@@ -784,6 +812,7 @@ impl Database {
                 options.model_path,
                 options.model_sha256,
                 options.license,
+                options.metadata_json.as_deref().unwrap_or("{}"),
             ],
         )?;
 
@@ -800,7 +829,7 @@ impl Database {
     pub fn list_semantic_embedding_models(&self) -> Result<Vec<SemanticModelSummary>> {
         let mut statement = self.conn.prepare(
             "SELECT id, model_key, provider, dims, distance_metric, model_path,
-                    model_sha256, license, quantization
+                    model_sha256, license, quantization, metadata_json
              FROM embedding_model
              ORDER BY model_key",
         )?;
@@ -815,6 +844,7 @@ impl Database {
                 model_sha256: row.get(6)?,
                 license: row.get(7)?,
                 quantization: row.get(8)?,
+                metadata_json: row.get(9)?,
             })
         })?;
 
@@ -829,14 +859,16 @@ impl Database {
     ) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO reranker_model
-             (model_key, provider, model_path, model_sha256, license, quantization)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             (model_key, provider, model_path, model_sha256, license, quantization,
+              metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(model_key) DO UPDATE SET
                provider = excluded.provider,
                model_path = excluded.model_path,
                model_sha256 = excluded.model_sha256,
                license = excluded.license,
-               quantization = excluded.quantization",
+               quantization = excluded.quantization,
+               metadata_json = excluded.metadata_json",
             params![
                 options.model_key,
                 options.provider,
@@ -844,6 +876,7 @@ impl Database {
                 options.model_sha256,
                 options.license,
                 options.quantization,
+                options.metadata_json.as_deref().unwrap_or("{}"),
             ],
         )?;
 
@@ -859,7 +892,8 @@ impl Database {
     #[cfg(feature = "semantic")]
     pub fn list_semantic_reranker_models(&self) -> Result<Vec<SemanticRerankerModelSummary>> {
         let mut statement = self.conn.prepare(
-            "SELECT id, model_key, provider, model_path, model_sha256, license, quantization
+            "SELECT id, model_key, provider, model_path, model_sha256, license, quantization,
+                    metadata_json
              FROM reranker_model
              ORDER BY model_key",
         )?;
@@ -872,6 +906,7 @@ impl Database {
                 model_sha256: row.get(4)?,
                 license: row.get(5)?,
                 quantization: row.get(6)?,
+                metadata_json: row.get(7)?,
             })
         })?;
 
@@ -2575,6 +2610,7 @@ impl Database {
                    embedding_model.model_key,
                    embedding_model.provider,
                    embedding_model.model_path,
+                   embedding_model.metadata_json,
                    embedding_model.dims,
                    embedding_model.distance_metric,
                    semantic_profile.vector_backend,
@@ -2582,7 +2618,8 @@ impl Database {
                    semantic_profile.retrieval_doc_version,
                    semantic_profile.reranker_model_key,
                    reranker_model.provider,
-                   reranker_model.model_path
+                   reranker_model.model_path,
+                   reranker_model.metadata_json
                  FROM semantic_profile
                  JOIN embedding_model ON embedding_model.id = semantic_profile.embedding_model_id
                  LEFT JOIN reranker_model
@@ -2596,14 +2633,16 @@ impl Database {
                         embedding_model_key: row.get(2)?,
                         embedding_provider: row.get(3)?,
                         embedding_model_path: row.get(4)?,
-                        dims: row.get(5)?,
-                        distance_metric: row.get(6)?,
-                        vector_backend: row.get(7)?,
-                        document_instruction: row.get(8)?,
-                        retrieval_doc_version: row.get(9)?,
-                        reranker_model_key: row.get(10)?,
-                        reranker_provider: row.get(11)?,
-                        reranker_model_path: row.get(12)?,
+                        embedding_model_metadata_json: row.get(5)?,
+                        dims: row.get(6)?,
+                        distance_metric: row.get(7)?,
+                        vector_backend: row.get(8)?,
+                        document_instruction: row.get(9)?,
+                        retrieval_doc_version: row.get(10)?,
+                        reranker_model_key: row.get(11)?,
+                        reranker_provider: row.get(12)?,
+                        reranker_model_path: row.get(13)?,
+                        reranker_model_metadata_json: row.get(14)?,
                     })
                 },
             )
@@ -3786,7 +3825,9 @@ fn embed_semantic_query(profile: &SemanticProfileForBuild, query: &str) -> Resul
                     profile.embedding_model_key
                 )
             })?;
-            let mut provider = FastEmbedEmbeddingProvider::from_model_dir(
+            let layout =
+                FastEmbedModelLayout::from_metadata_json(&profile.embedding_model_metadata_json)?;
+            let mut provider = FastEmbedEmbeddingProvider::from_model_dir_with_layout(
                 profile.embedding_model_key.clone(),
                 model_path,
                 profile
@@ -3794,6 +3835,7 @@ fn embed_semantic_query(profile: &SemanticProfileForBuild, query: &str) -> Resul
                     .try_into()
                     .context("invalid embedding dimensions")?,
                 DistanceMetric::parse(&profile.distance_metric)?,
+                &layout,
             )?;
             validate_embedding_provider(profile, &provider)?;
             provider.embed_query(query)
@@ -3956,7 +3998,24 @@ fn apply_hybrid_rerank(
                 );
                 return;
             };
-            match FastEmbedRerankerProvider::from_model_dir(model_key, model_path) {
+            let layout = profile
+                .reranker_model_metadata_json
+                .as_deref()
+                .map(FastEmbedModelLayout::from_metadata_json)
+                .transpose();
+            let layout = match layout {
+                Ok(layout) => layout.unwrap_or_default(),
+                Err(error) => {
+                    add_rerank_warning(
+                        candidates,
+                        format!("reranker model {model_key} has invalid layout metadata: {error}"),
+                    );
+                    return;
+                }
+            };
+            match FastEmbedRerankerProvider::from_model_dir_with_layout(
+                model_key, model_path, &layout,
+            ) {
                 Ok(mut provider) => provider.rerank(query, &rerank_candidates),
                 Err(error) => Err(error),
             }
@@ -4948,6 +5007,9 @@ mod tests {
                 quantization: None,
                 document_instruction: Some("embed for semantic recall".to_string()),
                 query_instruction: None,
+                metadata_json: Some(
+                    serde_json::json!({"onnx_file": "model_optimized.onnx"}).to_string(),
+                ),
             })
             .unwrap();
         let reranker_model_id = database
@@ -4958,6 +5020,7 @@ mod tests {
                 model_sha256: Some("def456".to_string()),
                 license: Some("test-only".to_string()),
                 quantization: None,
+                metadata_json: None,
             })
             .unwrap();
         let profile_id = database
@@ -5104,6 +5167,10 @@ mod tests {
         assert_eq!(second_embedding_summary.embeddings_skipped, 1);
         assert_eq!(profiles[0].retrieval_doc_count, 1);
         assert_eq!(models[0].model_sha256.as_deref(), Some("abc123"));
+        assert_eq!(
+            models[0].metadata_json,
+            serde_json::json!({"onnx_file": "model_optimized.onnx"}).to_string()
+        );
         assert_eq!(reranker_models[0].model_sha256.as_deref(), Some("def456"));
         assert!(profiles[0].is_default);
         assert_eq!(
@@ -5174,6 +5241,76 @@ mod tests {
 
     #[cfg(feature = "semantic")]
     #[test]
+    fn default_profile_switching_changes_unspecified_semantic_selection() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_searchable_fixture_media(&mut database, "semantic-default", "Rollback networking");
+
+        for suffix in ["a", "b"] {
+            let model_key = format!("fake-embedding-{suffix}");
+            let profile_key = format!("profile-{suffix}");
+            database
+                .import_semantic_embedding_model(&SemanticModelImportOptions {
+                    model_key: model_key.clone(),
+                    provider: "fake-local".to_string(),
+                    dims: 64,
+                    distance_metric: "cosine".to_string(),
+                    model_path: format!("/tmp/{model_key}"),
+                    model_sha256: None,
+                    license: None,
+                    quantization: None,
+                    document_instruction: None,
+                    query_instruction: None,
+                    metadata_json: Some(
+                        serde_json::json!({"onnx_file": "model_optimized.onnx"}).to_string(),
+                    ),
+                })
+                .unwrap();
+            database
+                .create_semantic_profile(&SemanticProfileCreateOptions {
+                    profile_key: profile_key.clone(),
+                    embedding_model_key: model_key.clone(),
+                    embedding_provider: "fake-local".to_string(),
+                    dims: 64,
+                    distance_metric: "cosine".to_string(),
+                    reranker_model_key: None,
+                    vector_backend: "sqlite-blob".to_string(),
+                    retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                    document_instruction: None,
+                    query_instruction: None,
+                })
+                .unwrap();
+            database.build_retrieval_docs(&profile_key, None).unwrap();
+            let mut provider = fim_semantic::FakeEmbeddingProvider::new(model_key, 64);
+            database
+                .write_semantic_embeddings(&profile_key, None, &mut provider)
+                .unwrap();
+            database
+                .rebuild_semantic_vector_index(&profile_key)
+                .unwrap();
+        }
+
+        database.set_default_semantic_profile("profile-b").unwrap();
+
+        let status = database.semantic_index_status(None).unwrap();
+        let results = database
+            .search(&SearchOptions {
+                query: "rollback networking".to_string(),
+                mode: QueryMode::Semantic,
+                semantic_profile: None,
+                explain: true,
+                offline: true,
+                media_id: None,
+                collection_id: None,
+                limit: 5,
+            })
+            .unwrap();
+
+        assert_eq!(status.profile_key.as_deref(), Some("profile-b"));
+        assert_eq!(results[0].semantic_profile.as_deref(), Some("profile-b"));
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
     fn hybrid_search_with_semantic_profile_uses_query_plan_for_natural_language_query() {
         let mut database = Database::open_in_memory().unwrap();
         let media_id = insert_searchable_youtube_with_metadata(
@@ -5194,6 +5331,7 @@ mod tests {
                 quantization: None,
                 document_instruction: None,
                 query_instruction: None,
+                metadata_json: None,
             })
             .unwrap();
         database
@@ -5363,11 +5501,13 @@ mod tests {
             embedding_model_key: "fake-embedding".to_string(),
             embedding_provider: "fake-local".to_string(),
             embedding_model_path: None,
+            embedding_model_metadata_json: "{}".to_string(),
             dims: 64,
             distance_metric: "cosine".to_string(),
             reranker_model_key: Some("offline-reranker".to_string()),
             reranker_provider: Some("unsupported-local".to_string()),
             reranker_model_path: None,
+            reranker_model_metadata_json: None,
             vector_backend: "sqlite-blob".to_string(),
             document_instruction: None,
             retrieval_doc_version: "retrieval-doc-v1".to_string(),

@@ -32,7 +32,9 @@ pub use local_ai::{
 pub use providers::embedded::EmbeddedAnswerSynthesizerProvider;
 pub use providers::fake::{FakeEmbeddingProvider, FakeRerankerProvider};
 #[cfg(feature = "semantic")]
-pub use providers::fastembed::{FastEmbedEmbeddingProvider, FastEmbedRerankerProvider};
+pub use providers::fastembed::{
+    FastEmbedEmbeddingProvider, FastEmbedModelLayout, FastEmbedRerankerProvider,
+};
 #[cfg(feature = "local-llm")]
 pub use providers::local_llm_http::{
     LocalHttpAnswerSynthesizerError, LocalHttpAnswerSynthesizerProvider,

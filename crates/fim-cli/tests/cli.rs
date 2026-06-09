@@ -98,6 +98,48 @@ fn exports_local_llm_training_dataset_from_library() {
 
 #[cfg(feature = "semantic")]
 #[test]
+fn semantic_models_import_records_onnx_layout_metadata() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let model_dir = tempfile::tempdir().unwrap();
+    let onnx_path = model_dir.path().join("model_optimized.onnx");
+    fs::write(&onnx_path, b"not a real model").unwrap();
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["semantic", "models", "import"])
+        .args(["--kind", "embedding"])
+        .args(["--model-key", "fixture-fastembed"])
+        .args(["--provider", "fastembed-local"])
+        .args(["--dims", "384"])
+        .args(["--distance-metric", "cosine"])
+        .args(["--path"])
+        .arg(model_dir.path())
+        .args(["--onnx-file", "model_optimized.onnx"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Imported Embedding model"));
+
+    Command::cargo_bin("fim")
+        .unwrap()
+        .args(["--data-dir"])
+        .arg(data_dir.path())
+        .args(["semantic", "models", "list", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "\"model_key\": \"fixture-fastembed\"",
+        ))
+        .stdout(predicate::str::contains(
+            "\\\"onnx_file\\\":\\\"model_optimized.onnx\\\"",
+        ))
+        .stdout(predicate::str::contains("\\\"tokenizer_root\\\":\\\".\\\""))
+        .stdout(predicate::str::contains("\\\"kind\\\":\\\"local\\\""));
+}
+
+#[cfg(feature = "semantic")]
+#[test]
 fn ask_allow_degraded_falls_back_to_lexical_when_semantic_profile_is_unavailable() {
     let data_dir = tempfile::tempdir().unwrap();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

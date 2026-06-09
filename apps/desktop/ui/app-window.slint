@@ -391,6 +391,10 @@ export component SettingsWindow inherits Window {
     in-out property <int> theme-index: 0;
     in-out property <int> search-mode-index: 0;
     in-out property <string> semantic-profile;
+    in-out property <[string]> semantic-profile-options: [];
+    in-out property <int> semantic-profile-index: -1;
+    in-out property <bool> semantic-busy: false;
+    in-out property <string> semantic-action-label;
     in-out property <bool> explain-search: false;
     in-out property <bool> offline-search: true;
     in-out property <int> open-context-seconds: 3;
@@ -401,6 +405,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> cleanup-model;
     in-out property <string> database-path: "Loading";
     in-out property <string> data-dir: "Loading";
+    in-out property <string> diagnostic-log-dir: "Loading";
     in-out property <string> ytdlp-status: "Checking";
     in-out property <bool> ytdlp-available: false;
     in-out property <string> ffmpeg-status: "Checking";
@@ -430,6 +435,8 @@ export component SettingsWindow inherits Window {
     callback setup-dependency-tool(string);
     callback refresh-local-llm-status();
     callback setup-local-ai();
+    callback setup-semantic-index();
+    callback add-local-semantic-model();
     callback export-local-llm-training();
 
     changed theme-index => {
@@ -520,7 +527,7 @@ export component SettingsWindow inherits Window {
                     }
 
                     SettingsCard {
-                        min-height: 162px;
+                        min-height: 214px;
 
                         VerticalLayout {
                             padding: 14px;
@@ -541,6 +548,17 @@ export component SettingsWindow inherits Window {
                             PathRow {
                                 label: "Data directory";
                                 value: root.data-dir;
+                                copy-requested(value) => {
+                                    root.copy-settings-value(value);
+                                }
+                                reveal-requested(value) => {
+                                    root.reveal-settings-path(value);
+                                }
+                            }
+                            Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                            PathRow {
+                                label: "Diagnostic logs";
+                                value: root.diagnostic-log-dir;
                                 copy-requested(value) => {
                                     root.copy-settings-value(value);
                                 }
@@ -601,6 +619,11 @@ export component SettingsWindow inherits Window {
                                 detail: root.semantic-status;
                                 badge: root.semantic-status-badge;
                                 badge-tone: root.semantic-status-tone;
+                                action-label: root.semantic-busy ? "Working" : root.semantic-action-label;
+                                action-enabled: !root.semantic-busy && root.semantic-action-label != "";
+                                action-requested => {
+                                    root.setup-semantic-index();
+                                }
                             }
                             Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
                             SettingsRow {
@@ -671,9 +694,29 @@ export component SettingsWindow inherits Window {
                                 model: ["Auto", "Lexical", "Phrase", "Terms", "Semantic", "Hybrid"];
                                 current-index <=> root.search-mode-index;
                             }
-                            LineEdit {
-                                text <=> root.semantic-profile;
-                                placeholder-text: "Semantic profile";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if root.semantic-profile-options.length > 0 : ComboBox {
+                                    model: root.semantic-profile-options;
+                                    current-index <=> root.semantic-profile-index;
+                                    horizontal-stretch: 1;
+                                    selected(value) => {
+                                        root.semantic-profile = value;
+                                    }
+                                }
+                                if root.semantic-profile-options.length == 0 : Text {
+                                    text: "No semantic profiles";
+                                    color: Palette.foreground.with-alpha(58%);
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: "Add Local Model";
+                                    enabled: !root.semantic-busy;
+                                    clicked => {
+                                        root.add-local-semantic-model();
+                                    }
+                                }
                             }
                             CheckBox {
                                 text: "Explain ranking";
@@ -1782,6 +1825,8 @@ export component AppWindow inherits Window {
     in-out property <[string]> scope-options: ["All indexed media"];
     in-out property <int> search-mode-index: 0;
     in-out property <string> semantic-profile;
+    in-out property <[string]> semantic-profile-options: [];
+    in-out property <int> semantic-profile-index: -1;
     in-out property <bool> explain-search: false;
     in-out property <bool> offline-search: true;
     in-out property <int> open-context-seconds: 3;
@@ -1834,6 +1879,7 @@ export component AppWindow inherits Window {
     in-out property <string> media-count: "0 media indexed";
     in-out property <string> database-path: "Loading";
     in-out property <string> data-dir: "Loading";
+    in-out property <string> diagnostic-log-dir: "Loading";
     in-out property <string> ytdlp-status: "Checking";
     in-out property <bool> ytdlp-available: false;
     in-out property <string> ffmpeg-status: "Checking";
@@ -1841,6 +1887,8 @@ export component AppWindow inherits Window {
     in-out property <string> semantic-status: "Checking";
     in-out property <string> semantic-status-badge: "Checking";
     in-out property <int> semantic-status-tone: 0;
+    in-out property <string> semantic-action-label;
+    in-out property <bool> semantic-busy: false;
     in-out property <string> local-llm-status: "Checking";
     in-out property <string> local-llm-provider: "Ollama";
     in-out property <string> local-llm-model: "qwen3:4b-instruct";

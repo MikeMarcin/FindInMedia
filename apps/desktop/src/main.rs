@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod diagnostics;
 
 use anyhow::Result;
 use copypasta::{ClipboardContext, ClipboardProvider};
+use diagnostics::DiagnosticLogFieldValue as LogField;
 use fim_core::{CollectionSummary, MediaSummary, SearchResult, TimeMs};
 use slint::winit_030::{
     winit::{
@@ -63,6 +65,7 @@ const FINDINMEDIA_REPOSITORY_URL: &str = "https://github.com/jaeger/FindInMedia"
 struct AppState {
     search_generation: AtomicU64,
     import_generation: AtomicU64,
+    semantic_generation: AtomicU64,
     transcript_generation: AtomicU64,
     clip_context_generation: AtomicU64,
     library_answer_generation: AtomicU64,
@@ -212,11 +215,61 @@ fn is_escape_key_press(event: &WindowEvent) -> bool {
 }
 
 fn main() -> Result<()> {
+    let log_dir = diagnostics::configure_default();
+    diagnostics::install_panic_hook();
+    diagnostics::info(
+        "app",
+        "app.launch",
+        diagnostics::fields([
+            (
+                "appVersion",
+                LogField::public_string(env!("CARGO_PKG_VERSION")),
+            ),
+            (
+                "processIdentifier",
+                LogField::public_u64(u64::from(std::process::id())),
+            ),
+            (
+                "logDirectory",
+                LogField::path(
+                    log_dir
+                        .as_ref()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "unconfigured".to_string()),
+                ),
+            ),
+        ]),
+    );
+
+    let result = run_app();
+    match &result {
+        Ok(()) => diagnostics::info("app", "app.terminate", diagnostics::no_fields()),
+        Err(error) => diagnostics::error(
+            "app",
+            "app.exitError",
+            diagnostics::fields([("error", LogField::error(format!("{error:#}")))]),
+        ),
+    }
+    diagnostics::shared().flush();
+    result
+}
+
+fn run_app() -> Result<()> {
+    diagnostics::info(
+        "app",
+        "app.startupPhase",
+        diagnostics::fields([("phase", LogField::public_string("nativeMenu"))]),
+    );
     #[cfg(target_os = "macos")]
     prepare_native_menu_event_handler();
     #[cfg(target_os = "macos")]
     select_winit_backend_without_default_menu()?;
 
+    diagnostics::info(
+        "app",
+        "app.startupPhase",
+        diagnostics::fields([("phase", LogField::public_string("windows"))]),
+    );
     let app = AppWindow::new()?;
     let settings = SettingsWindow::new()?;
     #[cfg(target_os = "macos")]
@@ -231,6 +284,11 @@ fn main() -> Result<()> {
     let state = Arc::new(AppState::default());
     let video_controller = Rc::new(RefCell::new(VideoEmbedController::default()));
 
+    diagnostics::info(
+        "app",
+        "app.startupPhase",
+        diagnostics::fields([("phase", LogField::public_string("callbacks"))]),
+    );
     apply_theme_override(&app);
     #[cfg(target_os = "macos")]
     wire_about_callbacks(&app, &about);
@@ -246,6 +304,11 @@ fn main() -> Result<()> {
     #[cfg(target_os = "macos")]
     let _native_menu = install_native_app_menu()?;
 
+    diagnostics::info(
+        "app",
+        "app.startupPhase",
+        diagnostics::fields([("phase", LogField::public_string("eventLoop"))]),
+    );
     app.run()?;
     Ok(())
 }
@@ -343,6 +406,21 @@ fn rect_fully_contains(inner: FloatRect, outer: FloatRect) -> bool {
 
 fn sync_video_embed(app: &AppWindow, controller: &Rc<RefCell<VideoEmbedController>>) {
     if let Err(error) = controller.borrow_mut().sync(app) {
+        diagnostics::warning(
+            "video",
+            "video.embedSyncFailed",
+            diagnostics::fields([
+                ("error", LogField::error(format!("{error:#}"))),
+                (
+                    "selectedSegmentId",
+                    LogField::public_i64(i64::from(app.get_selected_segment_id())),
+                ),
+                (
+                    "activeEmbedUrl",
+                    LogField::private(app.get_active_embed_url().to_string()),
+                ),
+            ]),
+        );
         app.set_error_message(format!("Video embed failed: {error:#}").into());
     }
 }
@@ -685,12 +763,29 @@ fn wire_about_callbacks(app: &AppWindow, about: &AboutWindow) {
 fn open_about_url(weak: Weak<AppWindow>, url: &'static str, label: &'static str) {
     thread::spawn(move || match backend::open_external_url(url) {
         Ok(()) => {
+            diagnostics::info(
+                "app",
+                "app.externalUrlOpened",
+                diagnostics::fields([
+                    ("label", LogField::public_string(label)),
+                    ("url", LogField::public_string(url)),
+                ]),
+            );
             let _ = weak.upgrade_in_event_loop(move |app| {
                 app.set_status_message(format!("Opened {label}").into());
                 app.set_error_message(SharedString::new());
             });
         }
         Err(error) => {
+            diagnostics::warning(
+                "app",
+                "app.externalUrlOpenFailed",
+                diagnostics::fields([
+                    ("label", LogField::public_string(label)),
+                    ("url", LogField::public_string(url)),
+                    ("error", LogField::error(format!("{error:#}"))),
+                ]),
+            );
             let message = format!("Failed to open {label}: {error:#}");
             let _ = weak.upgrade_in_event_loop(move |app| {
                 app.set_error_message(message.into());
@@ -716,7 +811,13 @@ fn wire_callbacks(
 
     let app_weak = app.as_weak();
     app.on_quit_requested(move || {
+        diagnostics::info("app", "app.quitRequested", diagnostics::no_fields());
         if let Err(error) = slint::quit_event_loop() {
+            diagnostics::error(
+                "app",
+                "app.quitFailed",
+                diagnostics::fields([("error", LogField::error(format!("{error:#}")))]),
+            );
             if let Some(app) = app_weak.upgrade() {
                 app.set_error_message(format!("{error:#}").into());
             }
@@ -840,6 +941,28 @@ fn wire_callbacks(
 
     let app_weak = app.as_weak();
     let settings_weak = settings.as_weak();
+    let state_for_semantic = state.clone();
+    settings.on_setup_semantic_index(move || {
+        setup_semantic_index(
+            app_weak.clone(),
+            settings_weak.clone(),
+            state_for_semantic.clone(),
+        );
+    });
+
+    let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
+    let state_for_local_semantic = state.clone();
+    settings.on_add_local_semantic_model(move || {
+        add_local_semantic_model(
+            app_weak.clone(),
+            settings_weak.clone(),
+            state_for_local_semantic.clone(),
+        );
+    });
+
+    let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
     settings.on_export_local_llm_training(move || {
         export_local_llm_training_data(app_weak.clone(), settings_weak.clone());
     });
@@ -916,6 +1039,7 @@ fn wire_callbacks(
     });
 
     let weak = app.as_weak();
+    let settings_weak = settings.as_weak();
     let state_for_import = state.clone();
     app.on_run_import(move || {
         if let Some(app) = weak.upgrade() {
@@ -932,7 +1056,12 @@ fn wire_callbacks(
                 whisper_command: Some("whisper-cli".to_string()),
                 ffmpeg_command: Some("ffmpeg".to_string()),
             };
-            run_import(weak.clone(), state_for_import.clone(), request);
+            run_import(
+                weak.clone(),
+                settings_weak.clone(),
+                state_for_import.clone(),
+                request,
+            );
         }
     });
 
@@ -1177,6 +1306,7 @@ fn apply_status_to_app(
 ) {
     app.set_data_dir(status.data_dir.clone().into());
     app.set_database_path(status.db_path.clone().into());
+    app.set_diagnostic_log_dir(status.log_dir.clone().into());
     app.set_ytdlp_available(status.ytdlp_available);
     app.set_ytdlp_status(
         tool_summary(status.ytdlp_available, status.ytdlp_version.as_deref()).into(),
@@ -1185,11 +1315,45 @@ fn apply_status_to_app(
     app.set_ffmpeg_status(
         tool_summary(status.ffmpeg_available, status.ffmpeg_version.as_deref()).into(),
     );
-    app.set_semantic_status(semantic_summary(semantic).into());
-    let (semantic_badge, semantic_tone) = semantic_status_badge(semantic);
-    app.set_semantic_status_badge(semantic_badge.into());
-    app.set_semantic_status_tone(semantic_tone);
+    apply_semantic_status_to_app(app, semantic);
     apply_local_llm_status_to_app(app, local_llm);
+}
+
+fn apply_semantic_status_to_app(app: &AppWindow, status: &backend::SemanticStatusResponse) {
+    app.set_semantic_status(semantic_summary(status).into());
+    let (badge, tone) = semantic_status_badge(status);
+    app.set_semantic_status_badge(badge.into());
+    app.set_semantic_status_tone(tone);
+    app.set_semantic_action_label(semantic_action_label(status).into());
+
+    let options = status
+        .profiles
+        .iter()
+        .map(|profile| SharedString::from(profile.profile_key.clone()))
+        .collect::<Vec<_>>();
+    let current_profile = app.get_semantic_profile().to_string();
+    let selected_profile = if options
+        .iter()
+        .any(|profile| profile.as_str() == current_profile)
+    {
+        current_profile
+    } else {
+        status
+            .profiles
+            .iter()
+            .find(|profile| profile.is_default)
+            .or_else(|| status.profiles.first())
+            .map(|profile| profile.profile_key.clone())
+            .unwrap_or_default()
+    };
+    let selected_index = options
+        .iter()
+        .position(|profile| profile.as_str() == selected_profile)
+        .map(|index| index as i32)
+        .unwrap_or(-1);
+    app.set_semantic_profile(selected_profile.into());
+    app.set_semantic_profile_index(selected_index);
+    app.set_semantic_profile_options(model(options));
 }
 
 fn apply_local_llm_status_to_app(app: &AppWindow, status: &backend::LocalLlmStatusResponse) {
@@ -1214,12 +1378,22 @@ fn copy_settings_value(settings: &SettingsWindow, value: String) {
     if value.trim().is_empty() {
         return;
     }
-    match ClipboardContext::new().and_then(|mut clipboard| clipboard.set_contents(value)) {
+    match ClipboardContext::new().and_then(|mut clipboard| clipboard.set_contents(value.clone())) {
         Ok(()) => {
+            diagnostics::info(
+                "settings",
+                "settings.valueCopied",
+                diagnostics::fields([("valueLength", LogField::public_usize(value.len()))]),
+            );
             settings.set_settings_message("Copied to clipboard".into());
             settings.set_settings_message_is_error(false);
         }
         Err(error) => {
+            diagnostics::warning(
+                "settings",
+                "settings.valueCopyFailed",
+                diagnostics::fields([("error", LogField::error(error.to_string()))]),
+            );
             settings.set_settings_message(format!("Copy failed: {error}").into());
             settings.set_settings_message_is_error(true);
         }
@@ -1233,13 +1407,31 @@ fn reveal_settings_path(settings_weak: Weak<SettingsWindow>, path: String) {
     }
 
     thread::spawn(move || {
+        diagnostics::info(
+            "settings",
+            "settings.pathRevealRequested",
+            diagnostics::fields([("path", LogField::path(path.clone()))]),
+        );
         let result = backend::reveal_path(&path);
         let _ = settings_weak.upgrade_in_event_loop(move |settings| match result {
             Ok(()) => {
+                diagnostics::info(
+                    "settings",
+                    "settings.pathRevealFinished",
+                    diagnostics::fields([("path", LogField::path(path.clone()))]),
+                );
                 settings.set_settings_message("Opened in file browser".into());
                 settings.set_settings_message_is_error(false);
             }
             Err(error) => {
+                diagnostics::warning(
+                    "settings",
+                    "settings.pathRevealFailed",
+                    diagnostics::fields([
+                        ("path", LogField::path(path.clone())),
+                        ("error", LogField::error(format!("{error:#}"))),
+                    ]),
+                );
                 settings.set_settings_message(format!("Reveal failed: {error:#}").into());
                 settings.set_settings_message_is_error(true);
             }
@@ -1248,6 +1440,11 @@ fn reveal_settings_path(settings_weak: Weak<SettingsWindow>, path: String) {
 }
 
 fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
+    diagnostics::info(
+        "settings",
+        "settings.statusRefreshStarted",
+        diagnostics::no_fields(),
+    );
     if let Some(app) = weak.upgrade() {
         app.set_status_message("Refreshing app status".into());
     }
@@ -1268,6 +1465,19 @@ fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>
             }
             match (status, semantic, local_llm) {
                 (Ok(status), Ok(semantic), Ok(local_llm)) => {
+                    diagnostics::info(
+                        "settings",
+                        "settings.statusRefreshFinished",
+                        diagnostics::fields([
+                            ("dataDir", LogField::path(status.data_dir.clone())),
+                            ("logDir", LogField::path(status.log_dir.clone())),
+                            (
+                                "semanticProfiles",
+                                LogField::public_usize(semantic.profile_count),
+                            ),
+                            ("localAiReady", LogField::public_bool(local_llm.ready)),
+                        ]),
+                    );
                     apply_status_to_app(&app, &status, &semantic, &local_llm);
                     app.set_error_message(SharedString::new());
                     app.set_status_message(SharedString::new());
@@ -1284,6 +1494,11 @@ fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>
                         .or_else(|| local_llm.err())
                         .map(|error| format!("{error:#}"))
                         .unwrap_or_else(|| "failed to refresh app status".to_string());
+                    diagnostics::warning(
+                        "settings",
+                        "settings.statusRefreshFailed",
+                        diagnostics::fields([("error", LogField::error(message.clone()))]),
+                    );
                     app.set_error_message(message.clone().into());
                     app.set_status_message(SharedString::new());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -1297,6 +1512,11 @@ fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>
 }
 
 fn setup_dependency_tool(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, tool: String) {
+    diagnostics::info(
+        "settings",
+        "settings.dependencySetupStarted",
+        diagnostics::fields([("tool", LogField::public_string(tool.clone()))]),
+    );
     if let Some(app) = weak.upgrade() {
         app.set_status_message(format!("Installing {tool}").into());
     }
@@ -1318,6 +1538,11 @@ fn setup_dependency_tool(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWind
             }
             match result {
                 Ok((status, semantic, local_llm)) => {
+                    diagnostics::info(
+                        "settings",
+                        "settings.dependencySetupFinished",
+                        diagnostics::fields([("tool", LogField::public_string(tool.clone()))]),
+                    );
                     apply_status_to_app(&app, &status, &semantic, &local_llm);
                     app.set_status_message(SharedString::new());
                     app.set_error_message(SharedString::new());
@@ -1329,6 +1554,14 @@ fn setup_dependency_tool(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWind
                 }
                 Err(error) => {
                     let message = format!("{tool} setup failed: {error:#}");
+                    diagnostics::warning(
+                        "settings",
+                        "settings.dependencySetupFailed",
+                        diagnostics::fields([
+                            ("tool", LogField::public_string(tool.clone())),
+                            ("error", LogField::error(format!("{error:#}"))),
+                        ]),
+                    );
                     app.set_status_message(message.clone().into());
                     app.set_error_message(message.clone().into());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -1342,6 +1575,7 @@ fn setup_dependency_tool(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWind
 }
 
 fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, state: Arc<AppState>) {
+    diagnostics::info("app", "app.initialLoadStarted", diagnostics::no_fields());
     if let Some(app) = weak.upgrade() {
         app.set_library_busy(true);
         app.set_status_message("Loading library".into());
@@ -1356,13 +1590,22 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
         match (status, semantic, local_llm, library) {
             (Ok(status), Ok(semantic), Ok(local_llm), Ok(library)) => {
                 let update = library_update(&library.media, &library.collections);
-                let default_profile = semantic
-                    .profiles
-                    .iter()
-                    .find(|profile| profile.is_default)
-                    .or_else(|| semantic.profiles.first())
-                    .map(|profile| profile.profile_key.clone())
-                    .unwrap_or_default();
+                diagnostics::info(
+                    "app",
+                    "app.initialLoadFinished",
+                    diagnostics::fields([
+                        ("mediaCount", LogField::public_usize(library.media.len())),
+                        (
+                            "collectionCount",
+                            LogField::public_usize(library.collections.len()),
+                        ),
+                        (
+                            "semanticProfiles",
+                            LogField::public_usize(semantic.profile_count),
+                        ),
+                        ("localAiReady", LogField::public_bool(local_llm.ready)),
+                    ]),
+                );
                 {
                     let mut scopes = state.scope_collection_ids.lock().expect("scope lock");
                     *scopes = update.scope_ids.clone();
@@ -1370,7 +1613,6 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
 
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     apply_status_to_app(&app, &status, &semantic, &local_llm);
-                    app.set_semantic_profile(default_profile.into());
                     apply_library_update(&app, update);
                     app.set_error_message(SharedString::new());
                     app.set_status_message(SharedString::new());
@@ -1388,6 +1630,11 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
                     .or_else(|| library.err())
                     .map(|error| format!("{error:#}"))
                     .unwrap_or_else(|| "failed to load app state".to_string());
+                diagnostics::error(
+                    "app",
+                    "app.initialLoadFailed",
+                    diagnostics::fields([("error", LogField::error(message.clone()))]),
+                );
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_error_message(message.into());
                     app.set_status_message(SharedString::new());
@@ -1399,6 +1646,11 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
 }
 
 fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
+    diagnostics::info(
+        "localAi",
+        "localAi.statusRefreshStarted",
+        diagnostics::no_fields(),
+    );
     if let Some(app) = weak.upgrade() {
         app.set_local_llm_busy(true);
         app.set_status_message("Checking local AI".into());
@@ -1416,6 +1668,23 @@ fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsW
             }
             match response {
                 Ok(status) => {
+                    diagnostics::info(
+                        "localAi",
+                        "localAi.statusRefreshFinished",
+                        diagnostics::fields([
+                            ("provider", LogField::public_string(status.provider.clone())),
+                            ("ready", LogField::public_bool(status.ready)),
+                            ("running", LogField::public_bool(status.running)),
+                            (
+                                "modelInstalled",
+                                LogField::public_bool(status.model_installed),
+                            ),
+                            (
+                                "diagnostic",
+                                LogField::error(status.diagnostic.clone().unwrap_or_default()),
+                            ),
+                        ]),
+                    );
                     apply_local_llm_status_to_app(&app, &status);
                     app.set_status_message(SharedString::new());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -1426,6 +1695,11 @@ fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsW
                 }
                 Err(error) => {
                     let message = format!("Local AI status failed: {error:#}");
+                    diagnostics::warning(
+                        "localAi",
+                        "localAi.statusRefreshFailed",
+                        diagnostics::fields([("error", LogField::error(format!("{error:#}")))]),
+                    );
                     app.set_status_message(message.clone().into());
                     app.set_error_message(message.into());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -1439,6 +1713,7 @@ fn refresh_local_llm_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsW
 }
 
 fn setup_local_ai(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
+    diagnostics::info("localAi", "localAi.setupStarted", diagnostics::no_fields());
     if let Some(app) = weak.upgrade() {
         app.set_local_llm_busy(true);
         app.set_status_message("Setting up local AI".into());
@@ -1458,6 +1733,23 @@ fn setup_local_ai(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
             }
             match response {
                 Ok(status) => {
+                    diagnostics::info(
+                        "localAi",
+                        "localAi.setupFinished",
+                        diagnostics::fields([
+                            ("provider", LogField::public_string(status.provider.clone())),
+                            ("ready", LogField::public_bool(status.ready)),
+                            ("running", LogField::public_bool(status.running)),
+                            (
+                                "modelInstalled",
+                                LogField::public_bool(status.model_installed),
+                            ),
+                            (
+                                "diagnostic",
+                                LogField::error(status.diagnostic.clone().unwrap_or_default()),
+                            ),
+                        ]),
+                    );
                     let ready = status.ready;
                     apply_local_llm_status_to_app(&app, &status);
                     app.set_status_message(SharedString::new());
@@ -1476,6 +1768,11 @@ fn setup_local_ai(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
                 }
                 Err(error) => {
                     let message = format!("Local AI setup failed: {error:#}");
+                    diagnostics::warning(
+                        "localAi",
+                        "localAi.setupFailed",
+                        diagnostics::fields([("error", LogField::error(format!("{error:#}")))]),
+                    );
                     app.set_status_message(message.clone().into());
                     app.set_error_message(message.into());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -1488,7 +1785,241 @@ fn setup_local_ai(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
     });
 }
 
+fn setup_semantic_index(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    state: Arc<AppState>,
+) {
+    run_semantic_setup_task(
+        weak,
+        settings_weak,
+        state,
+        "semantic.setupStarted",
+        "Setting up semantic indexing",
+        backend::setup_semantic_index,
+    );
+}
+
+fn add_local_semantic_model(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    state: Arc<AppState>,
+) {
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("ONNX model", &["onnx"])
+        .pick_file()
+    else {
+        return;
+    };
+    let path = path.to_string_lossy().to_string();
+    run_semantic_setup_task(
+        weak,
+        settings_weak,
+        state,
+        "semantic.localModelImportStarted",
+        "Adding local semantic model",
+        move || backend::import_local_semantic_model(&path),
+    );
+}
+
+fn refresh_semantic_index_after_import(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    state: Arc<AppState>,
+) {
+    let generation = state.semantic_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    diagnostics::info(
+        "semantic",
+        "semantic.importRefreshStarted",
+        diagnostics::fields([("generation", LogField::public_u64(generation))]),
+    );
+    if let Some(app) = weak.upgrade() {
+        app.set_semantic_busy(true);
+        if let Some(settings) = settings_weak.upgrade() {
+            settings.set_semantic_busy(true);
+        }
+    }
+
+    thread::spawn(move || {
+        let result = backend::refresh_semantic_index_if_configured()
+            .and_then(|summary| backend::semantic_status().map(|status| (summary, status)));
+        if state.semantic_generation.load(Ordering::SeqCst) != generation {
+            diagnostics::diagnostic(
+                "semantic",
+                "semantic.staleResultDiscarded",
+                diagnostics::fields([("generation", LogField::public_u64(generation))]),
+            );
+            return;
+        }
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_semantic_busy(false);
+            if let Some(settings) = settings_weak.upgrade() {
+                settings.set_semantic_busy(false);
+            }
+            match result {
+                Ok((summary, status)) => {
+                    apply_semantic_status_to_app(&app, &status);
+                    match summary {
+                        Some(summary) => {
+                            diagnostics::info(
+                                "semantic",
+                                "semantic.importRefreshFinished",
+                                diagnostics::fields([
+                                    ("generation", LogField::public_u64(generation)),
+                                    (
+                                        "profile",
+                                        LogField::public_string(summary.profile_key.clone()),
+                                    ),
+                                    (
+                                        "embeddingsWritten",
+                                        LogField::public_usize(summary.embeddings_written),
+                                    ),
+                                    (
+                                        "vectorsIndexed",
+                                        LogField::public_usize(summary.vector_rows_indexed),
+                                    ),
+                                ]),
+                            );
+                            app.set_status_message(semantic_setup_summary(&summary).into());
+                        }
+                        None => {
+                            diagnostics::info(
+                                "semantic",
+                                "semantic.importRefreshSkipped",
+                                diagnostics::fields([(
+                                    "generation",
+                                    LogField::public_u64(generation),
+                                )]),
+                            );
+                        }
+                    }
+                    if let Some(settings) = settings_weak.upgrade() {
+                        sync_settings_from_app(&app, &settings);
+                    }
+                }
+                Err(error) => {
+                    diagnostics::warning(
+                        "semantic",
+                        "semantic.importRefreshFailed",
+                        diagnostics::fields([
+                            ("generation", LogField::public_u64(generation)),
+                            ("error", LogField::error(format!("{error:#}"))),
+                        ]),
+                    );
+                    let message = format!("Semantic index refresh failed: {error:#}");
+                    app.set_status_message(message.clone().into());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_settings_message(message.into());
+                        settings.set_settings_message_is_error(true);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn run_semantic_setup_task<F>(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    state: Arc<AppState>,
+    event_name: &'static str,
+    working_message: &'static str,
+    task: F,
+) where
+    F: FnOnce() -> anyhow::Result<backend::SemanticSetupResponse> + Send + 'static,
+{
+    let generation = state.semantic_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    diagnostics::info(
+        "semantic",
+        event_name,
+        diagnostics::fields([("generation", LogField::public_u64(generation))]),
+    );
+    if let Some(app) = weak.upgrade() {
+        app.set_semantic_busy(true);
+        app.set_status_message(working_message.into());
+        if let Some(settings) = settings_weak.upgrade() {
+            settings.set_semantic_busy(true);
+            settings.set_settings_message(working_message.into());
+            settings.set_settings_message_is_error(false);
+        }
+    }
+
+    thread::spawn(move || {
+        let result =
+            task().and_then(|summary| backend::semantic_status().map(|status| (summary, status)));
+        if state.semantic_generation.load(Ordering::SeqCst) != generation {
+            diagnostics::diagnostic(
+                "semantic",
+                "semantic.staleResultDiscarded",
+                diagnostics::fields([("generation", LogField::public_u64(generation))]),
+            );
+            return;
+        }
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_semantic_busy(false);
+            if let Some(settings) = settings_weak.upgrade() {
+                settings.set_semantic_busy(false);
+            }
+            match result {
+                Ok((summary, status)) => {
+                    diagnostics::info(
+                        "semantic",
+                        "semantic.setupFinished",
+                        diagnostics::fields([
+                            ("generation", LogField::public_u64(generation)),
+                            (
+                                "profile",
+                                LogField::public_string(summary.profile_key.clone()),
+                            ),
+                            ("model", LogField::public_string(summary.model_key.clone())),
+                            (
+                                "embeddingsWritten",
+                                LogField::public_usize(summary.embeddings_written),
+                            ),
+                            (
+                                "vectorsIndexed",
+                                LogField::public_usize(summary.vector_rows_indexed),
+                            ),
+                        ]),
+                    );
+                    apply_semantic_status_to_app(&app, &status);
+                    let message = semantic_setup_summary(&summary);
+                    app.set_status_message(message.clone().into());
+                    app.set_error_message(SharedString::new());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        sync_settings_from_app(&app, &settings);
+                        settings.set_settings_message(message.into());
+                        settings.set_settings_message_is_error(summary.embeddings_failed > 0);
+                    }
+                }
+                Err(error) => {
+                    let message = format!("Semantic setup failed: {error:#}");
+                    diagnostics::warning(
+                        "semantic",
+                        "semantic.setupFailed",
+                        diagnostics::fields([
+                            ("generation", LogField::public_u64(generation)),
+                            ("error", LogField::error(format!("{error:#}"))),
+                        ]),
+                    );
+                    app.set_status_message(message.clone().into());
+                    app.set_error_message(message.clone().into());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_settings_message(message.into());
+                        settings.set_settings_message_is_error(true);
+                    }
+                }
+            }
+        });
+    });
+}
+
 fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
+    diagnostics::info(
+        "localAi",
+        "localAi.trainingExportStarted",
+        diagnostics::no_fields(),
+    );
     if let Some(app) = weak.upgrade() {
         app.set_local_llm_busy(true);
         app.set_status_message("Exporting local AI training data".into());
@@ -1507,6 +2038,19 @@ fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<Set
             }
             match response {
                 Ok((export, status)) => {
+                    diagnostics::info(
+                        "localAi",
+                        "localAi.trainingExportFinished",
+                        diagnostics::fields([
+                            ("path", LogField::path(export.path.clone())),
+                            ("mediaCount", LogField::public_usize(export.media_count)),
+                            ("exampleCount", LogField::public_usize(export.example_count)),
+                            (
+                                "fingerprint",
+                                LogField::public_string(short_hash(&export.fingerprint_sha256)),
+                            ),
+                        ]),
+                    );
                     apply_local_llm_status_to_app(&app, &status);
                     app.set_status_message(
                         format!(
@@ -1526,6 +2070,11 @@ fn export_local_llm_training_data(weak: Weak<AppWindow>, settings_weak: Weak<Set
                 }
                 Err(error) => {
                     let message = format!("Local AI training export failed: {error:#}");
+                    diagnostics::warning(
+                        "localAi",
+                        "localAi.trainingExportFailed",
+                        diagnostics::fields([("error", LogField::error(format!("{error:#}")))]),
+                    );
                     app.set_status_message(message.clone().into());
                     app.set_error_message(message.into());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -1714,6 +2263,11 @@ fn env_duration_ms(name: &str) -> Option<Duration> {
 }
 
 fn load_library(weak: Weak<AppWindow>, state: Arc<AppState>) {
+    diagnostics::info(
+        "library",
+        "library.refreshStarted",
+        diagnostics::no_fields(),
+    );
     if let Some(app) = weak.upgrade() {
         app.set_library_busy(true);
         app.set_status_message("Refreshing library".into());
@@ -1722,6 +2276,17 @@ fn load_library(weak: Weak<AppWindow>, state: Arc<AppState>) {
 
     thread::spawn(move || match backend::list_library() {
         Ok(library) => {
+            diagnostics::info(
+                "library",
+                "library.refreshFinished",
+                diagnostics::fields([
+                    ("mediaCount", LogField::public_usize(library.media.len())),
+                    (
+                        "collectionCount",
+                        LogField::public_usize(library.collections.len()),
+                    ),
+                ]),
+            );
             let update = library_update(&library.media, &library.collections);
             {
                 let mut scopes = state.scope_collection_ids.lock().expect("scope lock");
@@ -1735,6 +2300,11 @@ fn load_library(weak: Weak<AppWindow>, state: Arc<AppState>) {
             });
         }
         Err(error) => {
+            diagnostics::warning(
+                "library",
+                "library.refreshFailed",
+                diagnostics::fields([("error", LogField::error(format!("{error:#}")))]),
+            );
             let message = format!("{error:#}");
             let _ = weak.upgrade_in_event_loop(move |app| {
                 app.set_error_message(message.into());
@@ -1745,12 +2315,46 @@ fn load_library(weak: Weak<AppWindow>, state: Arc<AppState>) {
     });
 }
 
-fn run_import(weak: Weak<AppWindow>, state: Arc<AppState>, request: backend::ImportRequest) {
+fn run_import(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    state: Arc<AppState>,
+    request: backend::ImportRequest,
+) {
     if request.input.trim().is_empty() {
         return;
     }
 
     let generation = state.import_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    diagnostics::info(
+        "import",
+        "import.started",
+        diagnostics::fields([
+            ("generation", LogField::public_u64(generation)),
+            ("input", LogField::private(request.input.clone())),
+            (
+                "title",
+                LogField::private(request.title.clone().unwrap_or_default()),
+            ),
+            (
+                "refresh",
+                LogField::public_bool(request.refresh.unwrap_or(false)),
+            ),
+            (
+                "transcribe",
+                LogField::public_bool(request.transcribe.unwrap_or(false)),
+            ),
+            (
+                "limit",
+                LogField::public_string(
+                    request
+                        .limit
+                        .map(|limit| limit.to_string())
+                        .unwrap_or_else(|| "none".to_string()),
+                ),
+            ),
+        ]),
+    );
     let cancel_requested = Arc::new(AtomicBool::new(false));
     {
         let mut slot = state
@@ -1770,6 +2374,11 @@ fn run_import(weak: Weak<AppWindow>, state: Arc<AppState>, request: backend::Imp
     thread::spawn(move || {
         let response = backend::import_source_with_cancel(request, cancel_requested.clone());
         if state.import_generation.load(Ordering::SeqCst) != generation {
+            diagnostics::diagnostic(
+                "import",
+                "import.staleResultDiscarded",
+                diagnostics::fields([("generation", LogField::public_u64(generation))]),
+            );
             return;
         }
 
@@ -1788,6 +2397,11 @@ fn run_import(weak: Weak<AppWindow>, state: Arc<AppState>, request: backend::Imp
 
         match response {
             Ok(response) if cancel_requested.load(Ordering::SeqCst) => {
+                diagnostics::info(
+                    "import",
+                    "import.canceled",
+                    diagnostics::fields([("generation", LogField::public_u64(generation))]),
+                );
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_import_busy(false);
                     app.set_import_canceling(false);
@@ -1799,11 +2413,27 @@ fn run_import(weak: Weak<AppWindow>, state: Arc<AppState>, request: backend::Imp
             Ok(response) => match backend::list_library() {
                 Ok(library) => {
                     let message = format_import_message(&response);
+                    diagnostics::info(
+                        "import",
+                        "import.finished",
+                        diagnostics::fields([
+                            ("generation", LogField::public_u64(generation)),
+                            ("summary", LogField::public_string(message.clone())),
+                            ("mediaCount", LogField::public_usize(library.media.len())),
+                            (
+                                "collectionCount",
+                                LogField::public_usize(library.collections.len()),
+                            ),
+                        ]),
+                    );
                     let update = library_update(&library.media, &library.collections);
                     {
                         let mut scopes = state.scope_collection_ids.lock().expect("scope lock");
                         *scopes = update.scope_ids.clone();
                     }
+                    let semantic_weak = weak.clone();
+                    let semantic_settings_weak = settings_weak.clone();
+                    let semantic_state = state.clone();
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         apply_library_update(&app, update);
                         app.set_import_busy(false);
@@ -1814,9 +2444,22 @@ fn run_import(weak: Weak<AppWindow>, state: Arc<AppState>, request: backend::Imp
                         app.set_import_input(SharedString::new());
                         app.set_import_title(SharedString::new());
                         app.set_whisper_model(SharedString::new());
+                        refresh_semantic_index_after_import(
+                            semantic_weak,
+                            semantic_settings_weak,
+                            semantic_state,
+                        );
                     });
                 }
                 Err(error) => {
+                    diagnostics::warning(
+                        "import",
+                        "import.libraryRefreshAfterImportFailed",
+                        diagnostics::fields([
+                            ("generation", LogField::public_u64(generation)),
+                            ("error", LogField::error(format!("{error:#}"))),
+                        ]),
+                    );
                     let message = format!("{error:#}");
                     let _ = weak.upgrade_in_event_loop(move |app| {
                         app.set_import_busy(false);
@@ -1827,6 +2470,11 @@ fn run_import(weak: Weak<AppWindow>, state: Arc<AppState>, request: backend::Imp
                 }
             },
             Err(error) if backend::is_import_canceled(&error) => {
+                diagnostics::info(
+                    "import",
+                    "import.canceled",
+                    diagnostics::fields([("generation", LogField::public_u64(generation))]),
+                );
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_import_busy(false);
                     app.set_import_canceling(false);
@@ -1836,6 +2484,14 @@ fn run_import(weak: Weak<AppWindow>, state: Arc<AppState>, request: backend::Imp
                 });
             }
             Err(error) => {
+                diagnostics::warning(
+                    "import",
+                    "import.failed",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("error", LogField::error(format!("{error:#}"))),
+                    ]),
+                );
                 let message = format!("{error:#}");
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_import_busy(false);
@@ -1863,6 +2519,7 @@ fn request_cancel_import(weak: Weak<AppWindow>, state: Arc<AppState>) {
     };
 
     if requested {
+        diagnostics::info("import", "import.cancelRequested", diagnostics::no_fields());
         if let Some(app) = weak.upgrade() {
             app.set_import_canceling(true);
             app.set_status_message("Canceling import".into());
@@ -1902,11 +2559,40 @@ fn schedule_search(
         clear_library_answer(&app);
     }
 
+    diagnostics::info(
+        "search",
+        "search.started",
+        diagnostics::fields([
+            ("generation", LogField::public_u64(generation)),
+            ("query", LogField::query(snapshot.query.clone())),
+            ("mode", LogField::public_string(snapshot.mode.clone())),
+            (
+                "profile",
+                LogField::public_string(snapshot.profile.clone().unwrap_or_default()),
+            ),
+            ("offline", LogField::public_bool(snapshot.offline)),
+            (
+                "collectionId",
+                LogField::public_string(
+                    snapshot
+                        .collection_id
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "all".to_string()),
+                ),
+            ),
+        ]),
+    );
+
     thread::spawn(move || {
         if !delay.is_zero() {
             thread::sleep(delay);
         }
         if state.search_generation.load(Ordering::SeqCst) != generation {
+            diagnostics::diagnostic(
+                "search",
+                "search.staleBeforeRun",
+                diagnostics::fields([("generation", LogField::public_u64(generation))]),
+            );
             return;
         }
 
@@ -1924,11 +2610,24 @@ fn schedule_search(
         });
 
         if state.search_generation.load(Ordering::SeqCst) != generation {
+            diagnostics::diagnostic(
+                "search",
+                "search.staleAfterRun",
+                diagnostics::fields([("generation", LogField::public_u64(generation))]),
+            );
             return;
         }
 
         match response {
             Ok(results) => {
+                diagnostics::info(
+                    "search",
+                    "search.finished",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("resultCount", LogField::public_usize(results.len())),
+                    ]),
+                );
                 let answer_limit = if results.is_empty() {
                     0
                 } else {
@@ -1961,6 +2660,14 @@ fn schedule_search(
                 }
             }
             Err(error) => {
+                diagnostics::warning(
+                    "search",
+                    "search.failed",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("error", LogField::error(format!("{error:#}"))),
+                    ]),
+                );
                 let message = format!("{error:#}");
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_search_busy(false);
@@ -1995,6 +2702,26 @@ fn load_library_answer(
     }
     state.library_answer_citations.lock().unwrap().clear();
 
+    diagnostics::info(
+        "answer",
+        "answer.started",
+        diagnostics::fields([
+            ("searchGeneration", LogField::public_u64(search_generation)),
+            ("answerGeneration", LogField::public_u64(answer_generation)),
+            ("query", LogField::query(snapshot.query.clone())),
+            (
+                "collectionId",
+                LogField::public_string(
+                    snapshot
+                        .collection_id
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "all".to_string()),
+                ),
+            ),
+            ("limit", LogField::public_usize(limit)),
+        ]),
+    );
+
     thread::spawn(move || {
         let open_context_seconds = snapshot.open_context_seconds;
         let response = backend::ask_library(backend::LibraryAskRequest {
@@ -2013,12 +2740,46 @@ fn load_library_answer(
         if state.search_generation.load(Ordering::SeqCst) != search_generation
             || state.library_answer_generation.load(Ordering::SeqCst) != answer_generation
         {
+            diagnostics::diagnostic(
+                "answer",
+                "answer.staleResultDiscarded",
+                diagnostics::fields([
+                    ("searchGeneration", LogField::public_u64(search_generation)),
+                    ("answerGeneration", LogField::public_u64(answer_generation)),
+                ]),
+            );
             return;
         }
 
         match response {
             Ok(response) => {
                 let model_label = library_answer_model_label(&response);
+                diagnostics::info(
+                    "answer",
+                    "answer.finished",
+                    diagnostics::fields([
+                        ("searchGeneration", LogField::public_u64(search_generation)),
+                        ("answerGeneration", LogField::public_u64(answer_generation)),
+                        ("model", LogField::public_string(model_label.clone())),
+                        (
+                            "weakEvidence",
+                            LogField::public_bool(response.weak_evidence),
+                        ),
+                        ("degraded", LogField::public_bool(response.degraded)),
+                        (
+                            "citationCount",
+                            LogField::public_usize(response.citations.len()),
+                        ),
+                        (
+                            "evidenceCount",
+                            LogField::public_usize(response.evidence.len()),
+                        ),
+                        (
+                            "warnings",
+                            LogField::public_string_array(response.search_warnings.clone()),
+                        ),
+                    ]),
+                );
                 let citations = response.citations.clone();
                 let citation_rows = answer_citation_rows(&citations, open_context_seconds);
                 *state.library_answer_citations.lock().unwrap() = citations;
@@ -2038,6 +2799,15 @@ fn load_library_answer(
                 });
             }
             Err(error) => {
+                diagnostics::warning(
+                    "answer",
+                    "answer.failed",
+                    diagnostics::fields([
+                        ("searchGeneration", LogField::public_u64(search_generation)),
+                        ("answerGeneration", LogField::public_u64(answer_generation)),
+                        ("error", LogField::error(format!("{error:#}"))),
+                    ]),
+                );
                 let message = format!("Answer unavailable: {error:#}");
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.search_generation.load(Ordering::SeqCst) != search_generation
@@ -2068,6 +2838,14 @@ fn library_answer_model_label(response: &backend::LibraryAskResponse) -> String 
 
 fn load_transcript(weak: Weak<AppWindow>, state: Arc<AppState>, media_id: i64) {
     let generation = state.transcript_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    diagnostics::info(
+        "transcript",
+        "transcript.loadStarted",
+        diagnostics::fields([
+            ("generation", LogField::public_u64(generation)),
+            ("mediaId", LogField::public_i64(media_id)),
+        ]),
+    );
 
     if let Some(app) = weak.upgrade() {
         app.set_transcript_busy(true);
@@ -2081,6 +2859,15 @@ fn load_transcript(weak: Weak<AppWindow>, state: Arc<AppState>, media_id: i64) {
         }
         match response {
             Ok(transcript) => {
+                diagnostics::info(
+                    "transcript",
+                    "transcript.loadFinished",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("mediaId", LogField::public_i64(media_id)),
+                        ("cueCount", LogField::public_usize(transcript.cues.len())),
+                    ]),
+                );
                 let rows = transcript_rows(&transcript.cues);
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.transcript_generation.load(Ordering::SeqCst) != generation {
@@ -2092,6 +2879,15 @@ fn load_transcript(weak: Weak<AppWindow>, state: Arc<AppState>, media_id: i64) {
                 });
             }
             Err(error) => {
+                diagnostics::warning(
+                    "transcript",
+                    "transcript.loadFailed",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("mediaId", LogField::public_i64(media_id)),
+                        ("error", LogField::error(format!("{error:#}"))),
+                    ]),
+                );
                 let message = format!("{error:#}");
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_error_message(message.into());
@@ -2110,6 +2906,16 @@ fn load_transcript_context(
     hit_end: TimeMs,
 ) {
     let generation = state.transcript_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    diagnostics::info(
+        "transcript",
+        "transcript.contextLoadStarted",
+        diagnostics::fields([
+            ("generation", LogField::public_u64(generation)),
+            ("mediaId", LogField::public_i64(media_id)),
+            ("hitStartMs", LogField::public_i64(hit_start.0)),
+            ("hitEndMs", LogField::public_i64(hit_end.0)),
+        ]),
+    );
 
     if let Some(app) = weak.upgrade() {
         app.set_transcript_busy(true);
@@ -2123,6 +2929,15 @@ fn load_transcript_context(
         }
         match response {
             Ok(transcript) => {
+                diagnostics::info(
+                    "transcript",
+                    "transcript.contextLoadFinished",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("mediaId", LogField::public_i64(media_id)),
+                        ("cueCount", LogField::public_usize(transcript.cues.len())),
+                    ]),
+                );
                 let rows = transcript_context_rows(&transcript.cues, hit_start, hit_end, 30_000);
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.transcript_generation.load(Ordering::SeqCst) != generation {
@@ -2134,6 +2949,15 @@ fn load_transcript_context(
                 });
             }
             Err(error) => {
+                diagnostics::warning(
+                    "transcript",
+                    "transcript.contextLoadFailed",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("mediaId", LogField::public_i64(media_id)),
+                        ("error", LogField::error(format!("{error:#}"))),
+                    ]),
+                );
                 let message = format!("{error:#}");
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_error_message(message.into());
@@ -2151,6 +2975,16 @@ fn load_clip_context(
     request: backend::ClipContextRequest,
 ) {
     let generation = state.clip_context_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    diagnostics::info(
+        "clipContext",
+        "clipContext.started",
+        diagnostics::fields([
+            ("generation", LogField::public_u64(generation)),
+            ("query", LogField::query(request.query.clone())),
+            ("segmentId", LogField::public_i64(request.segment_id)),
+            ("mediaId", LogField::public_i64(request.media_id)),
+        ]),
+    );
 
     if let Some(app) = weak.upgrade() {
         app.set_clip_context_busy(true);
@@ -2171,6 +3005,19 @@ fn load_clip_context(
                     weak_evidence,
                     diagnostic,
                 } = response;
+                diagnostics::info(
+                    "clipContext",
+                    "clipContext.finished",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("model", LogField::public_string(model_key.clone())),
+                        ("weakEvidence", LogField::public_bool(weak_evidence)),
+                        (
+                            "diagnostic",
+                            LogField::error(diagnostic.clone().unwrap_or_default()),
+                        ),
+                    ]),
+                );
                 let model = if weak_evidence {
                     format!("{model_key} · weak evidence")
                 } else {
@@ -2188,6 +3035,14 @@ fn load_clip_context(
                 });
             }
             Err(error) => {
+                diagnostics::warning(
+                    "clipContext",
+                    "clipContext.failed",
+                    diagnostics::fields([
+                        ("generation", LogField::public_u64(generation)),
+                        ("error", LogField::error(format!("{error:#}"))),
+                    ]),
+                );
                 let detail = format!("{error:#}");
                 let status = format!("Clip context diagnostic: {detail}");
                 let _ = weak.upgrade_in_event_loop(move |app| {
@@ -2232,6 +3087,14 @@ fn run_open_media(weak: Weak<AppWindow>, media_id: i64) {
 }
 
 fn run_open_media_at(weak: Weak<AppWindow>, media_id: i64, timestamp: String) {
+    diagnostics::info(
+        "open",
+        "open.mediaStarted",
+        diagnostics::fields([
+            ("mediaId", LogField::public_i64(media_id)),
+            ("timestamp", LogField::public_string(timestamp.clone())),
+        ]),
+    );
     if let Some(app) = weak.upgrade() {
         app.set_status_message("Opening media".into());
         app.set_error_message(SharedString::new());
@@ -2239,12 +3102,33 @@ fn run_open_media_at(weak: Weak<AppWindow>, media_id: i64, timestamp: String) {
 
     thread::spawn(move || match backend::open_media(media_id, &timestamp) {
         Ok(response) => {
+            diagnostics::info(
+                "open",
+                "open.mediaFinished",
+                diagnostics::fields([
+                    ("mediaId", LogField::public_i64(media_id)),
+                    ("target", LogField::private(response.target.clone())),
+                    (
+                        "timestamp",
+                        LogField::public_string(response.timestamp.clone()),
+                    ),
+                ]),
+            );
             let message = format!("Opened {} at {}", response.target, response.timestamp);
             let _ = weak.upgrade_in_event_loop(move |app| {
                 app.set_status_message(message.into());
             });
         }
         Err(error) => {
+            diagnostics::warning(
+                "open",
+                "open.mediaFailed",
+                diagnostics::fields([
+                    ("mediaId", LogField::public_i64(media_id)),
+                    ("timestamp", LogField::public_string(timestamp.clone())),
+                    ("error", LogField::error(format!("{error:#}"))),
+                ]),
+            );
             let message = format!("{error:#}");
             let _ = weak.upgrade_in_event_loop(move |app| {
                 app.set_error_message(message.into());
@@ -2313,13 +3197,23 @@ fn record_search_feedback_best_effort(
     }
     let segment_id = segment_id.filter(|id| *id > 0);
     thread::spawn(move || {
-        let _ = backend::record_search_feedback(backend::SearchFeedbackRequest {
+        if let Err(error) = backend::record_search_feedback(backend::SearchFeedbackRequest {
             query,
             segment_id,
             media_id: Some(media_id),
             action: action.to_string(),
             metadata_json: None,
-        });
+        }) {
+            diagnostics::warning(
+                "feedback",
+                "feedback.recordFailed",
+                diagnostics::fields([
+                    ("action", LogField::public_string(action)),
+                    ("mediaId", LogField::public_i64(media_id)),
+                    ("error", LogField::error(format!("{error:#}"))),
+                ]),
+            );
+        }
     });
 }
 
@@ -2334,6 +3228,18 @@ struct ExportJob {
 }
 
 fn run_export(weak: Weak<AppWindow>, job: ExportJob) {
+    diagnostics::info(
+        "export",
+        "export.transcriptStarted",
+        diagnostics::fields([
+            ("mediaId", LogField::public_i64(job.media_id)),
+            ("format", LogField::public_string(job.format.clone())),
+            (
+                "path",
+                LogField::path(job.path.to_string_lossy().into_owned()),
+            ),
+        ]),
+    );
     if let Some(app) = weak.upgrade() {
         app.set_status_message("Exporting transcript".into());
         app.set_error_message(SharedString::new());
@@ -2368,6 +3274,14 @@ fn run_export(weak: Weak<AppWindow>, job: ExportJob) {
 
         match result {
             Ok(path) => {
+                diagnostics::info(
+                    "export",
+                    "export.transcriptFinished",
+                    diagnostics::fields([(
+                        "path",
+                        LogField::path(path.to_string_lossy().into_owned()),
+                    )]),
+                );
                 let message = format!("Exported {}", path.display());
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_status_message(message.into());
@@ -2375,6 +3289,11 @@ fn run_export(weak: Weak<AppWindow>, job: ExportJob) {
                 });
             }
             Err(error) => {
+                diagnostics::warning(
+                    "export",
+                    "export.transcriptFailed",
+                    diagnostics::fields([("error", LogField::error(format!("{error:#}")))]),
+                );
                 let message = format!("{error:#}");
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     app.set_error_message(message.into());
@@ -2430,6 +3349,8 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_theme_index(app.get_theme_index());
     settings.set_search_mode_index(app.get_search_mode_index());
     settings.set_semantic_profile(app.get_semantic_profile());
+    settings.set_semantic_profile_options(app.get_semantic_profile_options());
+    settings.set_semantic_profile_index(app.get_semantic_profile_index());
     settings.set_explain_search(app.get_explain_search());
     settings.set_offline_search(app.get_offline_search());
     settings.set_open_context_seconds(app.get_open_context_seconds());
@@ -2440,6 +3361,7 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_cleanup_model(app.get_cleanup_model());
     settings.set_database_path(app.get_database_path());
     settings.set_data_dir(app.get_data_dir());
+    settings.set_diagnostic_log_dir(app.get_diagnostic_log_dir());
     settings.set_ytdlp_status(app.get_ytdlp_status());
     settings.set_ytdlp_available(app.get_ytdlp_available());
     settings.set_ffmpeg_status(app.get_ffmpeg_status());
@@ -2447,6 +3369,8 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_semantic_status(app.get_semantic_status());
     settings.set_semantic_status_badge(app.get_semantic_status_badge());
     settings.set_semantic_status_tone(app.get_semantic_status_tone());
+    settings.set_semantic_action_label(app.get_semantic_action_label());
+    settings.set_semantic_busy(app.get_semantic_busy());
     settings.set_local_llm_status(app.get_local_llm_status());
     settings.set_local_llm_provider(app.get_local_llm_provider());
     settings.set_local_llm_model(app.get_local_llm_model());
@@ -2462,6 +3386,7 @@ fn apply_settings_to_app(app: &AppWindow, settings: &SettingsWindow) {
     app.set_theme_index(settings.get_theme_index());
     app.set_search_mode_index(settings.get_search_mode_index());
     app.set_semantic_profile(settings.get_semantic_profile());
+    app.set_semantic_profile_index(settings.get_semantic_profile_index());
     app.set_explain_search(settings.get_explain_search());
     app.set_offline_search(settings.get_offline_search());
     app.set_open_context_seconds(settings.get_open_context_seconds());
@@ -2900,6 +3825,37 @@ fn semantic_status_badge(status: &backend::SemanticStatusResponse) -> (&'static 
     ("Ready", 1)
 }
 
+fn semantic_action_label(status: &backend::SemanticStatusResponse) -> &'static str {
+    if !status.compiled {
+        return "";
+    }
+    if status.profile_count == 0 {
+        return "Install";
+    }
+    if status.retrieval_doc_count == 0
+        || status.embedding_count == 0
+        || status.vector_index_count == 0
+    {
+        return "Index";
+    }
+    if status.index_stale == Some(true) {
+        return "Update";
+    }
+    ""
+}
+
+fn semantic_setup_summary(summary: &backend::SemanticSetupResponse) -> String {
+    format!(
+        "Semantic profile {} indexed: {} docs, {} embeddings written, {} skipped, {} failed, {} vectors",
+        summary.profile_key,
+        summary.docs_seen,
+        summary.embeddings_written,
+        summary.embeddings_skipped,
+        summary.embeddings_failed,
+        summary.vector_rows_indexed
+    )
+}
+
 fn local_llm_summary(status: &backend::LocalLlmStatusResponse) -> String {
     status.summary.clone()
 }
@@ -3107,6 +4063,40 @@ mod tests {
             true,
         ))
         .contains("8080"));
+    }
+
+    #[test]
+    fn semantic_action_label_tracks_setup_state() {
+        fn status(
+            profile_count: usize,
+            retrieval_doc_count: i64,
+            embedding_count: i64,
+            vector_index_count: i64,
+            index_stale: Option<bool>,
+        ) -> backend::SemanticStatusResponse {
+            backend::SemanticStatusResponse {
+                compiled: true,
+                profile_count,
+                embedding_model_count: profile_count,
+                reranker_model_count: 0,
+                retrieval_doc_count,
+                embedding_count,
+                vector_index_count,
+                default_profile_exists: profile_count > 0,
+                index_stale,
+                current_embedding_model_key: None,
+                current_embedding_provider: None,
+                profiles: Vec::new(),
+            }
+        }
+
+        assert_eq!(semantic_action_label(&status(0, 0, 0, 0, None)), "Install");
+        assert_eq!(semantic_action_label(&status(1, 0, 0, 0, None)), "Index");
+        assert_eq!(
+            semantic_action_label(&status(1, 2, 2, 2, Some(true))),
+            "Update"
+        );
+        assert_eq!(semantic_action_label(&status(1, 2, 2, 2, Some(false))), "");
     }
 
     #[test]
