@@ -10,8 +10,13 @@ pub fn reciprocal_rank(rank: usize, k: f32) -> f32 {
 pub struct CandidateRanks {
     pub fts_phrase_rank: Option<usize>,
     pub fts_terms_rank: Option<usize>,
+    pub fts_focus_rank: Option<usize>,
+    pub fts_context_rank: Option<usize>,
     pub retrieval_doc_fts_rank: Option<usize>,
+    pub retrieval_doc_focus_rank: Option<usize>,
+    pub retrieval_doc_context_rank: Option<usize>,
     pub vector_rank: Option<usize>,
+    pub matched_probe: Option<&'static str>,
 }
 
 pub fn merge_candidate_rank(
@@ -45,5 +50,7 @@ mod tests {
         let ranks = candidates.get(&SegmentId(7)).unwrap();
         assert_eq!(ranks.fts_terms_rank, Some(3));
         assert_eq!(ranks.vector_rank, Some(1));
+        assert_eq!(ranks.fts_focus_rank, None);
+        assert_eq!(ranks.matched_probe, None);
     }
 }

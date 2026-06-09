@@ -1903,7 +1903,7 @@ fn setup_semantic_index(
         state,
         "semantic.setupStarted",
         "Setting up semantic indexing",
-        backend::setup_semantic_index,
+        backend::setup_semantic_index_with_progress,
     );
 }
 
@@ -1925,7 +1925,7 @@ fn add_local_semantic_model(
         state,
         "semantic.localModelImportStarted",
         "Adding local semantic model",
-        move || backend::import_local_semantic_model(&path),
+        move |progress| backend::import_local_semantic_model_with_progress(&path, progress),
     );
 }
 
@@ -1942,13 +1942,33 @@ fn refresh_semantic_index_after_import(
     );
     if let Some(app) = weak.upgrade() {
         app.set_semantic_busy(true);
+        app.set_semantic_progress_visible(true);
+        app.set_semantic_progress_label("Refreshing semantic index".into());
+        app.set_semantic_progress_fraction(0.0);
         if let Some(settings) = settings_weak.upgrade() {
             settings.set_semantic_busy(true);
+            settings.set_semantic_progress_visible(true);
+            settings.set_semantic_progress_label("Refreshing semantic index".into());
+            settings.set_semantic_progress_fraction(0.0);
+            settings.set_settings_message("Refreshing semantic index".into());
+            settings.set_settings_message_is_error(false);
         }
     }
 
+    let progress_weak = weak.clone();
+    let progress_settings_weak = settings_weak.clone();
+    let progress_state = state.clone();
     thread::spawn(move || {
-        let result = backend::refresh_semantic_index_if_configured()
+        let mut progress = move |update| {
+            publish_semantic_progress(
+                progress_weak.clone(),
+                progress_settings_weak.clone(),
+                progress_state.clone(),
+                generation,
+                update,
+            );
+        };
+        let result = backend::refresh_semantic_index_if_configured_with_progress(&mut progress)
             .and_then(|summary| backend::semantic_status().map(|status| (summary, status)));
         if state.semantic_generation.load(Ordering::SeqCst) != generation {
             diagnostics::diagnostic(
@@ -1960,8 +1980,10 @@ fn refresh_semantic_index_after_import(
         }
         let _ = weak.upgrade_in_event_loop(move |app| {
             app.set_semantic_busy(false);
+            clear_semantic_progress(&app);
             if let Some(settings) = settings_weak.upgrade() {
                 settings.set_semantic_busy(false);
+                clear_settings_semantic_progress(&settings);
             }
             match result {
                 Ok((summary, status)) => {
@@ -2025,6 +2047,55 @@ fn refresh_semantic_index_after_import(
     });
 }
 
+fn publish_semantic_progress(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    state: Arc<AppState>,
+    generation: u64,
+    update: backend::SemanticSetupProgress,
+) {
+    if state.semantic_generation.load(Ordering::SeqCst) != generation {
+        return;
+    }
+    let label = update.label.clone();
+    let fraction = semantic_progress_fraction(&update);
+    let _ = weak.upgrade_in_event_loop(move |app| {
+        if state.semantic_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        app.set_semantic_progress_visible(true);
+        app.set_semantic_progress_label(label.clone().into());
+        app.set_semantic_progress_fraction(fraction);
+        app.set_status_message(label.clone().into());
+        if let Some(settings) = settings_weak.upgrade() {
+            settings.set_semantic_progress_visible(true);
+            settings.set_semantic_progress_label(label.clone().into());
+            settings.set_semantic_progress_fraction(fraction);
+            settings.set_settings_message(label.into());
+            settings.set_settings_message_is_error(false);
+        }
+    });
+}
+
+fn semantic_progress_fraction(update: &backend::SemanticSetupProgress) -> f32 {
+    if update.total == 0 {
+        return 0.0;
+    }
+    (update.completed as f32 / update.total as f32).clamp(0.0, 1.0)
+}
+
+fn clear_semantic_progress(app: &AppWindow) {
+    app.set_semantic_progress_visible(false);
+    app.set_semantic_progress_label(SharedString::new());
+    app.set_semantic_progress_fraction(0.0);
+}
+
+fn clear_settings_semantic_progress(settings: &SettingsWindow) {
+    settings.set_semantic_progress_visible(false);
+    settings.set_semantic_progress_label(SharedString::new());
+    settings.set_semantic_progress_fraction(0.0);
+}
+
 fn run_semantic_setup_task<F>(
     weak: Weak<AppWindow>,
     settings_weak: Weak<SettingsWindow>,
@@ -2033,7 +2104,11 @@ fn run_semantic_setup_task<F>(
     working_message: &'static str,
     task: F,
 ) where
-    F: FnOnce() -> anyhow::Result<backend::SemanticSetupResponse> + Send + 'static,
+    F: FnOnce(
+            &mut dyn FnMut(backend::SemanticSetupProgress),
+        ) -> anyhow::Result<backend::SemanticSetupResponse>
+        + Send
+        + 'static,
 {
     let generation = state.semantic_generation.fetch_add(1, Ordering::SeqCst) + 1;
     diagnostics::info(
@@ -2043,17 +2118,35 @@ fn run_semantic_setup_task<F>(
     );
     if let Some(app) = weak.upgrade() {
         app.set_semantic_busy(true);
+        app.set_semantic_progress_visible(true);
+        app.set_semantic_progress_label(working_message.into());
+        app.set_semantic_progress_fraction(0.0);
         app.set_status_message(working_message.into());
         if let Some(settings) = settings_weak.upgrade() {
             settings.set_semantic_busy(true);
+            settings.set_semantic_progress_visible(true);
+            settings.set_semantic_progress_label(working_message.into());
+            settings.set_semantic_progress_fraction(0.0);
             settings.set_settings_message(working_message.into());
             settings.set_settings_message_is_error(false);
         }
     }
 
+    let progress_weak = weak.clone();
+    let progress_settings_weak = settings_weak.clone();
+    let progress_state = state.clone();
     thread::spawn(move || {
-        let result =
-            task().and_then(|summary| backend::semantic_status().map(|status| (summary, status)));
+        let mut progress = move |update| {
+            publish_semantic_progress(
+                progress_weak.clone(),
+                progress_settings_weak.clone(),
+                progress_state.clone(),
+                generation,
+                update,
+            );
+        };
+        let result = task(&mut progress)
+            .and_then(|summary| backend::semantic_status().map(|status| (summary, status)));
         if state.semantic_generation.load(Ordering::SeqCst) != generation {
             diagnostics::diagnostic(
                 "semantic",
@@ -2064,8 +2157,10 @@ fn run_semantic_setup_task<F>(
         }
         let _ = weak.upgrade_in_event_loop(move |app| {
             app.set_semantic_busy(false);
+            clear_semantic_progress(&app);
             if let Some(settings) = settings_weak.upgrade() {
                 settings.set_semantic_busy(false);
+                clear_settings_semantic_progress(&settings);
             }
             match result {
                 Ok((summary, status)) => {
@@ -3478,6 +3573,9 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_semantic_status_tone(app.get_semantic_status_tone());
     settings.set_semantic_action_label(app.get_semantic_action_label());
     settings.set_semantic_busy(app.get_semantic_busy());
+    settings.set_semantic_progress_visible(app.get_semantic_progress_visible());
+    settings.set_semantic_progress_label(app.get_semantic_progress_label());
+    settings.set_semantic_progress_fraction(app.get_semantic_progress_fraction());
     settings.set_local_llm_status(app.get_local_llm_status());
     settings.set_local_llm_provider(app.get_local_llm_provider());
     settings.set_local_llm_model(app.get_local_llm_model());
@@ -3552,7 +3650,7 @@ fn result_rows(results: &[SearchResult], open_context_seconds: i32) -> Vec<Resul
         .map(|(index, result)| {
             let open_timestamp = result_open_timestamp(result, open_context_seconds);
             let open_url = result_open_url(result, open_context_seconds);
-            let snippet = parse_snippet_match(&result.snippet);
+            let snippet = parse_snippet_match_for_terms(&result.snippet, &result.matched_terms);
             let embed_candidate = if open_url.is_empty() {
                 result.source_url.as_deref().unwrap_or_default()
             } else {
@@ -3738,7 +3836,12 @@ struct SnippetMatchParts {
     after: String,
 }
 
+#[cfg(test)]
 fn parse_snippet_match(snippet: &str) -> SnippetMatchParts {
+    parse_snippet_match_for_terms(snippet, &[])
+}
+
+fn parse_snippet_match_for_terms(snippet: &str, preferred_terms: &[String]) -> SnippetMatchParts {
     let mut plain = String::new();
     let mut matches = Vec::new();
     let mut before = None;
@@ -3776,12 +3879,39 @@ fn parse_snippet_match(snippet: &str) -> SnippetMatchParts {
         };
     }
 
+    let preferred_matches = preferred_snippet_matches(&matches, preferred_terms);
+    let matches = if preferred_matches.is_empty() {
+        matches
+    } else {
+        preferred_matches
+    };
+
     SnippetMatchParts {
         plain,
         before: normalize_snippet_fragment(&before.unwrap_or_default()),
         match_text: normalize_snippet_fragment(&matches.join(" · ")),
         after: normalize_snippet_fragment(&clean_snippet(trailing_after)),
     }
+}
+
+fn preferred_snippet_matches(matches: &[String], preferred_terms: &[String]) -> Vec<String> {
+    if preferred_terms.is_empty() {
+        return Vec::new();
+    }
+    let mut filtered = Vec::new();
+    for preferred in preferred_terms {
+        let preferred = preferred.to_ascii_lowercase();
+        for matched in matches {
+            let matched_lower = matched.to_ascii_lowercase();
+            if (matched_lower.contains(preferred.as_str())
+                || preferred.contains(matched_lower.as_str()))
+                && !filtered.contains(matched)
+            {
+                filtered.push(matched.clone());
+            }
+        }
+    }
+    filtered
 }
 
 fn normalize_snippet_fragment(value: &str) -> String {
@@ -4089,6 +4219,21 @@ mod tests {
     }
 
     #[test]
+    fn semantic_progress_fraction_handles_indeterminate_and_clamps() {
+        fn progress(completed: usize, total: usize) -> backend::SemanticSetupProgress {
+            backend::SemanticSetupProgress {
+                label: "Embedding".to_string(),
+                completed,
+                total,
+            }
+        }
+
+        assert_eq!(semantic_progress_fraction(&progress(0, 0)), 0.0);
+        assert_eq!(semantic_progress_fraction(&progress(2, 8)), 0.25);
+        assert_eq!(semantic_progress_fraction(&progress(12, 8)), 1.0);
+    }
+
+    #[test]
     fn local_llm_summary_distinguishes_readiness_states() {
         fn status(
             provider: &str,
@@ -4294,6 +4439,22 @@ mod tests {
                 before: String::new(),
                 match_text: "scott · meyers".to_string(),
                 after: "again".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn parse_snippet_match_prefers_backend_matched_terms() {
+        assert_eq!(
+            parse_snippet_match_for_terms(
+                "[[alex]] asks [[bjarne]] about language design",
+                &["bjarne".to_string()]
+            ),
+            SnippetMatchParts {
+                plain: "alex asks bjarne about language design".to_string(),
+                before: String::new(),
+                match_text: "bjarne".to_string(),
+                after: "about language design".to_string(),
             }
         );
     }

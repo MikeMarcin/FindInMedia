@@ -29,6 +29,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 const MIGRATION_V1: &str = include_str!("migrations/v1.sql");
+const RELAXED_FOCUS_BACKFILL: bool = false;
 
 pub struct Database {
     conn: Connection,
@@ -310,6 +311,16 @@ pub struct SemanticEmbeddingIndexSummary {
     pub profile_id: i64,
     pub profile_key: String,
     pub docs_seen: usize,
+    pub embeddings_written: usize,
+    pub embeddings_skipped: usize,
+    pub embeddings_failed: usize,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticEmbeddingIndexProgress {
+    pub docs_seen: usize,
+    pub docs_processed: usize,
     pub embeddings_written: usize,
     pub embeddings_skipped: usize,
     pub embeddings_failed: usize,
@@ -1184,6 +1195,17 @@ impl Database {
         media_id: Option<MediaId>,
         provider: &mut dyn EmbeddingProvider,
     ) -> Result<SemanticEmbeddingIndexSummary> {
+        self.write_semantic_embeddings_with_progress(profile_key, media_id, provider, &mut |_| {})
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn write_semantic_embeddings_with_progress(
+        &mut self,
+        profile_key: &str,
+        media_id: Option<MediaId>,
+        provider: &mut dyn EmbeddingProvider,
+        progress: &mut dyn FnMut(SemanticEmbeddingIndexProgress),
+    ) -> Result<SemanticEmbeddingIndexSummary> {
         let profile = self.semantic_profile_for_build(profile_key)?;
         validate_embedding_provider(&profile, provider)?;
         let docs = self.load_retrieval_docs_for_embedding(profile.id, media_id)?;
@@ -1191,12 +1213,29 @@ impl Database {
         let mut embeddings_written = 0usize;
         let mut embeddings_skipped = 0usize;
         let mut embeddings_failed = 0usize;
+        let mut docs_processed = 0usize;
+
+        progress(SemanticEmbeddingIndexProgress {
+            docs_seen: docs.len(),
+            docs_processed,
+            embeddings_written,
+            embeddings_skipped,
+            embeddings_failed,
+        });
 
         for doc in &docs {
             if doc.embedding_status.as_deref() == Some("indexed")
                 && doc.existing_embedding_count > 0
             {
                 embeddings_skipped += 1;
+                docs_processed += 1;
+                progress(SemanticEmbeddingIndexProgress {
+                    docs_seen: docs.len(),
+                    docs_processed,
+                    embeddings_written,
+                    embeddings_skipped,
+                    embeddings_failed,
+                });
                 continue;
             }
 
@@ -1214,6 +1253,14 @@ impl Database {
                             &doc.retrieval_text_sha256,
                             "embedding provider returned wrong dimensions",
                         )?;
+                        docs_processed += 1;
+                        progress(SemanticEmbeddingIndexProgress {
+                            docs_seen: docs.len(),
+                            docs_processed,
+                            embeddings_written,
+                            embeddings_skipped,
+                            embeddings_failed,
+                        });
                         continue;
                     }
 
@@ -1265,6 +1312,14 @@ impl Database {
                     )?;
                 }
             }
+            docs_processed += 1;
+            progress(SemanticEmbeddingIndexProgress {
+                docs_seen: docs.len(),
+                docs_processed,
+                embeddings_written,
+                embeddings_skipped,
+                embeddings_failed,
+            });
         }
 
         transaction.commit()?;
@@ -1419,9 +1474,11 @@ impl Database {
         let mut persisted = Vec::with_capacity(cues.len());
 
         for (position, cue) in cues.iter().enumerate() {
+            let cue_metadata_json = cue_metadata_json_from_raw_text(&cue.raw_text);
             transaction.execute(
-                "INSERT INTO cue (track_id, position, start_ms, end_ms, text, raw_text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO cue
+                 (track_id, position, start_ms, end_ms, text, raw_text, metadata_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     track_id.0,
                     position as i64,
@@ -1429,6 +1486,7 @@ impl Database {
                     cue.end_ms.0,
                     cue.text,
                     cue.raw_text,
+                    cue_metadata_json,
                 ],
             )?;
             persisted.push(PersistedCue {
@@ -1514,6 +1572,97 @@ impl Database {
         }?;
         self.attach_chapters_to_results(&mut results)?;
         Ok(results)
+    }
+
+    pub fn segment_document_frequency_for_term(&self, term: &str) -> Result<i64> {
+        let term = term.trim();
+        if term.is_empty() {
+            return Ok(0);
+        }
+        self.conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM segment_fts
+                 WHERE segment_fts MATCH ?1",
+                params![quote_fts_term(term)],
+                |row| row.get(0),
+            )
+            .with_context(|| format!("counting segment document frequency for {term:?}"))
+    }
+
+    pub fn segment_count_for_search_scope(&self, options: &SearchOptions) -> Result<i64> {
+        let mut sql = String::from(
+            "SELECT COUNT(*)
+             FROM segment
+             JOIN media_item ON media_item.id = segment.media_id",
+        );
+        let mut values = Vec::new();
+        if options.collection_id.is_some() {
+            sql.push_str(
+                " JOIN collection_item scope_collection
+                  ON scope_collection.media_id = media_item.id",
+            );
+        }
+        sql.push_str(" WHERE 1 = 1");
+        if let Some(media_id) = options.media_id {
+            values.push(Value::Integer(media_id.0));
+            sql.push_str(&format!(" AND media_item.id = ?{}", values.len()));
+        }
+        if let Some(collection_id) = options.collection_id {
+            values.push(Value::Integer(collection_id));
+            sql.push_str(&format!(
+                " AND scope_collection.collection_id = ?{}",
+                values.len()
+            ));
+        }
+
+        self.conn
+            .query_row(&sql, params_from_iter(values.iter()), |row| row.get(0))
+            .context("counting segments for search scope")
+    }
+
+    pub fn media_matches_speaker_constraint(
+        &self,
+        media_id: MediaId,
+        constraints: &[String],
+    ) -> Result<bool> {
+        if constraints.is_empty() {
+            return Ok(false);
+        }
+        let (title, author, metadata_json): (String, Option<String>, String) =
+            self.conn.query_row(
+                "SELECT title, author, metadata_json
+             FROM media_item
+             WHERE id = ?1",
+                params![media_id.0],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+        let collection_titles = self.collection_titles_for_media(media_id)?;
+        let mut haystacks = vec![title];
+        if let Some(author) = author {
+            haystacks.push(author);
+        }
+        haystacks.extend(collection_titles);
+        haystacks.extend(metadata_speaker_source_strings(&metadata_json));
+
+        Ok(constraints.iter().any(|constraint| {
+            haystacks
+                .iter()
+                .any(|haystack| normalized_contains_term(haystack, constraint))
+        }))
+    }
+
+    fn collection_titles_for_media(&self, media_id: MediaId) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT collection.title
+             FROM collection
+             JOIN collection_item ON collection_item.collection_id = collection.id
+             WHERE collection_item.media_id = ?1
+             ORDER BY collection.title",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading collection titles for media")
     }
 
     #[cfg(feature = "semantic")]
@@ -1985,6 +2134,115 @@ impl Database {
         plan: &QueryPlan,
         include_fallbacks: bool,
     ) -> Result<Vec<SearchResult>> {
+        let focus_terms = self.focus_terms_for_search(plan)?;
+        if should_use_focus_first_probes(plan) {
+            let mut probes = Vec::new();
+            for phrase in &plan.phrase_probes {
+                if phrase_contains_any_term(phrase, &focus_terms) {
+                    probes.push(PlannedLexicalProbe {
+                        fts_query: build_match_query(phrase, QueryMode::Phrase)?,
+                        refine_terms: query_search_terms(phrase),
+                        source: PlannedLexicalProbeSource::Phrase,
+                        label: "focus_phrase",
+                    });
+                }
+            }
+            if let Some(query) = &plan.context_fts_all_terms_query {
+                probes.push(PlannedLexicalProbe {
+                    fts_query: query.clone(),
+                    refine_terms: focus_terms.clone(),
+                    source: PlannedLexicalProbeSource::Terms,
+                    label: "focus_context_all",
+                });
+            }
+            if !focus_terms.is_empty() {
+                probes.push(PlannedLexicalProbe {
+                    fts_query: join_fts_terms(&focus_terms, " AND "),
+                    refine_terms: focus_terms.clone(),
+                    source: PlannedLexicalProbeSource::Terms,
+                    label: "focus_all",
+                });
+                probes.push(PlannedLexicalProbe {
+                    fts_query: join_fts_terms(&focus_terms, " OR "),
+                    refine_terms: focus_terms.clone(),
+                    source: PlannedLexicalProbeSource::Terms,
+                    label: "focus_any",
+                });
+            }
+            for query in &plan.focus_fts_singleton_queries {
+                probes.push(PlannedLexicalProbe {
+                    fts_query: query.clone(),
+                    refine_terms: focus_terms.clone(),
+                    source: PlannedLexicalProbeSource::Terms,
+                    label: "focus_singleton",
+                });
+            }
+
+            dedupe_planned_probes(&mut probes);
+            let mut accumulated_results = Vec::new();
+            for probe in probes {
+                let mut results = self.search_once(&probe.fts_query, options, limit * 4)?;
+                self.refine_results_to_matching_cues(&mut results, &probe.refine_terms)?;
+                if !results.is_empty() {
+                    self.annotate_planned_lexical_results(
+                        &mut results,
+                        plan,
+                        probe.source,
+                        probe.label,
+                        options.explain,
+                    );
+                    push_unique_results(&mut accumulated_results, results);
+                }
+            }
+            if !accumulated_results.is_empty() {
+                return Ok(collapse_overlapping_results(
+                    accumulated_results,
+                    7_000,
+                    limit,
+                ));
+            }
+
+            if include_fallbacks {
+                if let Some((fuzzy_query, fuzzy_terms)) =
+                    self.fuzzy_single_term_query(&focus_terms)?
+                {
+                    let mut fuzzy_results = self.search_once(&fuzzy_query, options, limit * 4)?;
+                    self.refine_results_to_matching_cues(&mut fuzzy_results, &fuzzy_terms)?;
+                    if !fuzzy_results.is_empty() {
+                        self.annotate_planned_lexical_results(
+                            &mut fuzzy_results,
+                            plan,
+                            PlannedLexicalProbeSource::Terms,
+                            "focus_fuzzy_single_term",
+                            options.explain,
+                        );
+                        return Ok(collapse_overlapping_results(fuzzy_results, 7_000, limit));
+                    }
+                }
+
+                if let Some(prefix_query) = build_prefix_terms_query_from_terms(&focus_terms) {
+                    let mut prefix_results = self.search_once(&prefix_query, options, limit * 4)?;
+                    self.refine_results_to_matching_prefix_cues(&mut prefix_results, &focus_terms)?;
+                    if !prefix_results.is_empty() {
+                        self.annotate_planned_lexical_results(
+                            &mut prefix_results,
+                            plan,
+                            PlannedLexicalProbeSource::Terms,
+                            "focus_prefix_terms",
+                            options.explain,
+                        );
+                        return Ok(collapse_overlapping_results(prefix_results, 7_000, limit));
+                    }
+                }
+            }
+
+            if RELAXED_FOCUS_BACKFILL {
+                return self.search_planned_context_backfill(options, limit, plan);
+            }
+
+            return Ok(Vec::new());
+        }
+
         if include_fallbacks {
             if let Some((fuzzy_query, fuzzy_terms)) =
                 self.fuzzy_single_term_query(&plan.important_terms)?
@@ -2087,6 +2345,114 @@ impl Database {
         Ok(Vec::new())
     }
 
+    fn search_planned_context_backfill(
+        &self,
+        options: &SearchOptions,
+        limit: usize,
+        plan: &QueryPlan,
+    ) -> Result<Vec<SearchResult>> {
+        let Some(query) = &plan.fts_any_terms_query else {
+            return Ok(Vec::new());
+        };
+        let mut results = self.search_once(query, options, limit * 4)?;
+        self.refine_results_to_matching_cues(&mut results, &plan.important_terms)?;
+        self.annotate_planned_lexical_results(
+            &mut results,
+            plan,
+            PlannedLexicalProbeSource::Terms,
+            "relaxed_context_backfill",
+            options.explain,
+        );
+        Ok(collapse_overlapping_results(results, 7_000, limit))
+    }
+
+    fn focus_terms_for_search(&self, plan: &QueryPlan) -> Result<Vec<String>> {
+        let mut terms = plan.focus_terms.clone();
+        if terms.len() <= 1 {
+            return Ok(terms);
+        }
+
+        let mut frequencies = terms
+            .iter()
+            .map(|term| {
+                self.segment_document_frequency_for_term(term)
+                    .map(|frequency| (term.clone(), frequency))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        frequencies.sort_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.cmp(&right.0)));
+        terms = frequencies.into_iter().map(|(term, _)| term).collect();
+        Ok(terms)
+    }
+
+    #[cfg(feature = "semantic")]
+    fn result_matches_speaker_or_source_constraint(
+        &self,
+        result: &SearchResult,
+        speaker_constraints: &[String],
+        source_constraints: &[String],
+    ) -> Result<bool> {
+        let constraints = speaker_constraints
+            .iter()
+            .chain(source_constraints.iter())
+            .cloned()
+            .collect::<Vec<_>>();
+        if constraints.is_empty() {
+            return Ok(false);
+        }
+        if self.media_matches_speaker_constraint(result.media_id, &constraints)? {
+            return Ok(true);
+        }
+        if self.segment_matches_vtt_voice_constraint(result.segment_id, &constraints)? {
+            return Ok(true);
+        }
+
+        let mut haystacks = vec![result.title.clone(), result.snippet.clone()];
+        if let Some(author) = &result.author {
+            haystacks.push(author.clone());
+        }
+        haystacks.extend(result.collection_titles.clone());
+        Ok(constraints.iter().any(|constraint| {
+            haystacks
+                .iter()
+                .any(|haystack| normalized_contains_term(haystack, constraint))
+        }))
+    }
+
+    #[cfg(feature = "semantic")]
+    fn segment_matches_vtt_voice_constraint(
+        &self,
+        segment_id: SegmentId,
+        constraints: &[String],
+    ) -> Result<bool> {
+        if constraints.is_empty() {
+            return Ok(false);
+        }
+        let mut statement = self.conn.prepare(
+            "SELECT cue.raw_text
+             FROM segment
+             JOIN cue start_cue ON start_cue.id = segment.cue_start_id
+             JOIN cue end_cue ON end_cue.id = segment.cue_end_id
+             JOIN cue
+               ON cue.track_id = segment.track_id
+              AND cue.position BETWEEN start_cue.position AND end_cue.position
+             WHERE segment.id = ?1",
+        )?;
+        let rows = statement.query_map(params![segment_id.0], |row| row.get::<_, String>(0))?;
+        for raw_text in rows.collect::<rusqlite::Result<Vec<_>>>()? {
+            let lower = raw_text.to_ascii_lowercase();
+            if !lower.contains("<v") {
+                continue;
+            }
+            if constraints
+                .iter()
+                .any(|constraint| lower.contains(&constraint.to_ascii_lowercase()))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn annotate_planned_lexical_results(
         &self,
         results: &mut [SearchResult],
@@ -2104,7 +2470,7 @@ impl Database {
             diagnostics
         });
         for (index, result) in results.iter_mut().enumerate() {
-            result.matched_terms = matched_query_terms(result, &plan.important_terms);
+            result.matched_terms = matched_query_terms(result, primary_match_terms(plan));
             if explain && result.scores.is_none() {
                 let (fts_phrase_rank, fts_terms_rank) = match source {
                     PlannedLexicalProbeSource::Phrase => (Some(index + 1), None),
@@ -2824,11 +3190,21 @@ impl Database {
 
         let profile = self.semantic_profile_for_search(options.semantic_profile.as_deref())?;
         let plan = plan_query(&options.query, &QueryPlannerOptions::default())?;
+        let focus_terms = self.focus_terms_for_search(&plan)?;
+        let role_aware_focus = should_use_focus_first_probes(&plan);
         let plan_diagnostics = query_plan_diagnostics(&plan);
-        let phrase_query = build_match_query(&options.query, QueryMode::Phrase)?;
 
-        let mut phrase_queries = vec![(phrase_query, options.query.as_str())];
+        let mut phrase_queries = Vec::new();
+        if !role_aware_focus && should_probe_original_phrase(&plan) {
+            phrase_queries.push((
+                build_match_query(&options.query, QueryMode::Phrase)?,
+                options.query.as_str(),
+            ));
+        }
         for probe in &plan.phrase_probes {
+            if role_aware_focus && !phrase_contains_any_term(probe, &focus_terms) {
+                continue;
+            }
             let probe_query = build_match_query(probe, QueryMode::Phrase)?;
             if !phrase_queries
                 .iter()
@@ -2844,30 +3220,95 @@ impl Database {
             self.refine_results_to_query_cues(&mut results, refine_query)?;
             push_unique_results(&mut phrase_results, results);
         }
+
         let mut term_results = Vec::new();
-        for query in [&plan.fts_all_terms_query, &plan.fts_any_terms_query]
-            .into_iter()
-            .flatten()
-        {
-            let mut results = self.search_once(query, options, FTS_TERMS_LIMIT)?;
-            self.refine_results_to_matching_cues(&mut results, &plan.important_terms)?;
-            push_unique_results(&mut term_results, results);
+        let mut focus_term_results = Vec::new();
+        let mut context_term_results = Vec::new();
+        if role_aware_focus {
+            let mut focus_queries = Vec::new();
+            if !focus_terms.is_empty() {
+                focus_queries.push((join_fts_terms(&focus_terms, " AND "), "focus_all"));
+                focus_queries.push((join_fts_terms(&focus_terms, " OR "), "focus_any"));
+            }
+            for query in &plan.focus_fts_singleton_queries {
+                focus_queries.push((query.clone(), "focus_singleton"));
+            }
+            dedupe_labeled_queries(&mut focus_queries);
+            for (query, _label) in focus_queries {
+                let mut results = self.search_once(&query, options, FTS_TERMS_LIMIT)?;
+                self.refine_results_to_matching_cues(&mut results, &focus_terms)?;
+                push_unique_results(&mut focus_term_results, results);
+            }
+            if let Some(query) = &plan.context_fts_all_terms_query {
+                let mut results = self.search_once(query, options, FTS_TERMS_LIMIT)?;
+                self.refine_results_to_matching_cues(&mut results, &focus_terms)?;
+                push_unique_results(&mut context_term_results, results);
+            }
+        } else {
+            for query in [&plan.fts_all_terms_query, &plan.fts_any_terms_query]
+                .into_iter()
+                .flatten()
+            {
+                let mut results = self.search_once(query, options, FTS_TERMS_LIMIT)?;
+                self.refine_results_to_matching_cues(&mut results, &plan.important_terms)?;
+                push_unique_results(&mut term_results, results);
+            }
         }
+
         let mut retrieval_doc_results = Vec::new();
-        for query in [&plan.fts_all_terms_query, &plan.fts_any_terms_query]
-            .into_iter()
-            .flatten()
-        {
-            let results = self.retrieval_doc_search_once(
-                query,
-                profile.id,
-                options,
-                RETRIEVAL_DOC_FTS_LIMIT,
-            )?;
-            push_unique_results(&mut retrieval_doc_results, results);
+        let mut retrieval_doc_focus_results = Vec::new();
+        let mut retrieval_doc_context_results = Vec::new();
+        if role_aware_focus {
+            let mut focus_queries = Vec::new();
+            if !focus_terms.is_empty() {
+                focus_queries.push((
+                    join_fts_terms(&focus_terms, " AND "),
+                    "retrieval_doc_focus_all",
+                ));
+                focus_queries.push((
+                    join_fts_terms(&focus_terms, " OR "),
+                    "retrieval_doc_focus_any",
+                ));
+            }
+            for query in &plan.focus_fts_singleton_queries {
+                focus_queries.push((query.clone(), "retrieval_doc_focus_singleton"));
+            }
+            dedupe_labeled_queries(&mut focus_queries);
+            for (query, _label) in focus_queries {
+                let results = self.retrieval_doc_search_once(
+                    &query,
+                    profile.id,
+                    options,
+                    RETRIEVAL_DOC_FTS_LIMIT,
+                )?;
+                push_unique_results(&mut retrieval_doc_focus_results, results);
+            }
+            if let Some(query) = &plan.context_fts_all_terms_query {
+                let results = self.retrieval_doc_search_once(
+                    query,
+                    profile.id,
+                    options,
+                    RETRIEVAL_DOC_FTS_LIMIT,
+                )?;
+                push_unique_results(&mut retrieval_doc_context_results, results);
+            }
+        } else {
+            for query in [&plan.fts_all_terms_query, &plan.fts_any_terms_query]
+                .into_iter()
+                .flatten()
+            {
+                let results = self.retrieval_doc_search_once(
+                    query,
+                    profile.id,
+                    options,
+                    RETRIEVAL_DOC_FTS_LIMIT,
+                )?;
+                push_unique_results(&mut retrieval_doc_results, results);
+            }
         }
+
         let mut semantic_options = options.clone();
-        semantic_options.query = plan.semantic_query.clone();
+        semantic_options.query = role_aware_semantic_query(&plan);
         let vector_results =
             self.ranked_semantic_vector_candidates(&profile, &semantic_options, VECTOR_LIMIT)?;
 
@@ -2880,6 +3321,7 @@ impl Database {
             results_by_segment.entry(segment_id).or_insert(result);
             merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
                 ranks.fts_phrase_rank = Some(index + 1);
+                ranks.matched_probe.get_or_insert("phrase");
             });
         }
 
@@ -2888,6 +3330,25 @@ impl Database {
             results_by_segment.entry(segment_id).or_insert(result);
             merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
                 ranks.fts_terms_rank = Some(index + 1);
+                ranks.matched_probe.get_or_insert("terms");
+            });
+        }
+
+        for (index, result) in focus_term_results.iter().cloned().enumerate() {
+            let segment_id = result.segment_id;
+            results_by_segment.entry(segment_id).or_insert(result);
+            merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
+                ranks.fts_focus_rank = Some(index + 1);
+                ranks.matched_probe.get_or_insert("focus_fts");
+            });
+        }
+
+        for (index, result) in context_term_results.into_iter().enumerate() {
+            let segment_id = result.segment_id;
+            results_by_segment.entry(segment_id).or_insert(result);
+            merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
+                ranks.fts_context_rank = Some(index + 1);
+                ranks.matched_probe.get_or_insert("context_boost");
             });
         }
 
@@ -2896,6 +3357,25 @@ impl Database {
             results_by_segment.entry(segment_id).or_insert(result);
             merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
                 ranks.retrieval_doc_fts_rank = Some(index + 1);
+                ranks.matched_probe.get_or_insert("retrieval_doc_terms");
+            });
+        }
+
+        for (index, result) in retrieval_doc_focus_results.iter().cloned().enumerate() {
+            let segment_id = result.segment_id;
+            results_by_segment.entry(segment_id).or_insert(result);
+            merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
+                ranks.retrieval_doc_focus_rank = Some(index + 1);
+                ranks.matched_probe.get_or_insert("retrieval_doc_focus");
+            });
+        }
+
+        for (index, result) in retrieval_doc_context_results.into_iter().enumerate() {
+            let segment_id = result.segment_id;
+            results_by_segment.entry(segment_id).or_insert(result);
+            merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
+                ranks.retrieval_doc_context_rank = Some(index + 1);
+                ranks.matched_probe.get_or_insert("retrieval_doc_context");
             });
         }
 
@@ -2907,10 +3387,12 @@ impl Database {
                 .or_insert_with(|| search_result_from_semantic_candidate(candidate));
             merge_candidate_rank(&mut ranks_by_segment, segment_id, |ranks| {
                 ranks.vector_rank = Some(index + 1);
+                ranks.matched_probe.get_or_insert("vector");
             });
         }
 
-        let query_terms = plan.important_terms.clone();
+        let query_terms = primary_match_terms(&plan).to_vec();
+        let exact_focus_matches_found = role_aware_focus && !focus_term_results.is_empty();
         let mut candidates = Vec::new();
         for (segment_id, ranks) in ranks_by_segment {
             let Some(mut result) = results_by_segment.remove(&segment_id) else {
@@ -2918,25 +3400,67 @@ impl Database {
             };
             let fusion_score = hybrid_fusion_score(&ranks);
             let vector_similarity = vector_similarity_by_segment.get(&segment_id).copied();
-            result.score = fusion_score as f64;
-            result.matched_terms = matched_query_terms(&result, &query_terms);
+            let focus_matches = matched_query_terms(&result, &focus_terms);
+            let has_focus_match = !focus_terms.is_empty()
+                && (!focus_matches.is_empty() || ranks.fts_focus_rank.is_some());
+            if exact_focus_matches_found && !has_focus_match && !RELAXED_FOCUS_BACKFILL {
+                continue;
+            }
+            let speaker_source_match = self.result_matches_speaker_or_source_constraint(
+                &result,
+                &plan.speaker_constraints,
+                &plan.source_constraints,
+            )?;
+            let role_score = role_adjusted_hybrid_score(
+                fusion_score,
+                &ranks,
+                has_focus_match,
+                speaker_source_match,
+                role_aware_focus,
+                exact_focus_matches_found,
+            );
+            result.score = role_score as f64;
+            result.matched_terms = if role_aware_focus && !focus_terms.is_empty() {
+                focus_matches
+            } else {
+                matched_query_terms(&result, &query_terms)
+            };
             result.semantic_profile = Some(profile.profile_key.clone());
+            let mut warnings = plan_diagnostics.clone();
+            if let Some(matched_probe) = ranks.matched_probe {
+                push_unique_diagnostic(
+                    &mut warnings,
+                    format!("query_plan matched_probe={matched_probe}"),
+                );
+            }
+            if has_focus_match && ranks.vector_rank.is_some() && ranks.fts_focus_rank.is_none() {
+                push_unique_diagnostic(
+                    &mut warnings,
+                    "query_plan matched_probe=vector_focus".to_string(),
+                );
+            }
             result.scores = Some(SearchScoreBreakdown {
                 fts_phrase_rank: ranks.fts_phrase_rank,
-                fts_terms_rank: ranks.fts_terms_rank,
-                retrieval_doc_fts_rank: ranks.retrieval_doc_fts_rank,
+                fts_terms_rank: ranks
+                    .fts_focus_rank
+                    .or(ranks.fts_terms_rank)
+                    .or(ranks.fts_context_rank),
+                retrieval_doc_fts_rank: ranks
+                    .retrieval_doc_focus_rank
+                    .or(ranks.retrieval_doc_fts_rank)
+                    .or(ranks.retrieval_doc_context_rank),
                 vector_rank: ranks.vector_rank,
                 fusion_score: Some(fusion_score),
                 reranker_score: None,
-                final_score: fusion_score,
+                final_score: role_score,
                 semantic_profile: Some(profile.profile_key.clone()),
-                warnings: plan_diagnostics.clone(),
+                warnings,
             });
             candidates.push(HybridSearchCandidate {
                 result,
                 ranks,
                 vector_similarity,
-                fusion_score,
+                fusion_score: role_score,
             });
         }
 
@@ -2958,7 +3482,8 @@ impl Database {
                         .cmp(&right.ranks.fts_phrase_rank.unwrap_or(usize::MAX))
                 })
         });
-        apply_hybrid_rerank(&profile, &options.query, &mut candidates);
+        let rerank_query = role_aware_rerank_query(&plan);
+        apply_hybrid_rerank(&profile, &rerank_query, &mut candidates);
         candidates.sort_by(|left, right| {
             right
                 .result
@@ -3507,7 +4032,6 @@ fn strip_hit_markup(text: &str) -> String {
     text.replace("[[", "").replace("]]", "")
 }
 
-#[cfg(feature = "semantic")]
 fn push_unique_results(target: &mut Vec<SearchResult>, results: Vec<SearchResult>) {
     for result in results {
         if !target
@@ -3527,6 +4051,101 @@ fn query_search_terms(query: &str) -> Vec<String> {
         .collect()
 }
 
+fn normalized_contains_term(text: &str, term: &str) -> bool {
+    let normalized_text = text.to_ascii_lowercase();
+    let normalized_term = term.to_ascii_lowercase();
+    normalized_text.contains(normalized_term.as_str())
+}
+
+fn metadata_speaker_source_strings(metadata_json: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<JsonValue>(metadata_json) else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
+    collect_metadata_strings_for_keys(
+        &value,
+        &[
+            "author",
+            "channel",
+            "channel_name",
+            "creator",
+            "speaker",
+            "speakers",
+            "source",
+            "title",
+            "uploader",
+            "uploader_id",
+        ],
+        &mut values,
+    );
+    values
+}
+
+fn cue_metadata_json_from_raw_text(raw_text: &str) -> String {
+    vtt_voice_tag_speaker(raw_text)
+        .map(|speaker| {
+            serde_json::json!({
+                "speaker": speaker,
+                "speaker_source": "vtt_voice_tag"
+            })
+            .to_string()
+        })
+        .unwrap_or_else(|| "{}".to_string())
+}
+
+fn vtt_voice_tag_speaker(raw_text: &str) -> Option<String> {
+    let lower = raw_text.to_ascii_lowercase();
+    let start = lower.find("<v")?;
+    let after_v = &raw_text[start + 2..];
+    let end = after_v.find('>')?;
+    let speaker = after_v[..end]
+        .trim()
+        .trim_start_matches('.')
+        .trim()
+        .to_string();
+    (!speaker.is_empty()).then_some(speaker)
+}
+
+fn collect_metadata_strings_for_keys(value: &JsonValue, keys: &[&str], values: &mut Vec<String>) {
+    match value {
+        JsonValue::Object(map) => {
+            for (key, value) in map {
+                if keys
+                    .iter()
+                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
+                {
+                    collect_json_strings(value, values);
+                } else if value.is_object() || value.is_array() {
+                    collect_metadata_strings_for_keys(value, keys, values);
+                }
+            }
+        }
+        JsonValue::Array(items) => {
+            for item in items {
+                collect_metadata_strings_for_keys(item, keys, values);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_json_strings(value: &JsonValue, values: &mut Vec<String>) {
+    match value {
+        JsonValue::String(value) => values.push(value.clone()),
+        JsonValue::Array(items) => {
+            for item in items {
+                collect_json_strings(item, values);
+            }
+        }
+        JsonValue::Object(map) => {
+            for value in map.values() {
+                collect_json_strings(value, values);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn build_prefix_terms_query_from_terms(terms: &[String]) -> Option<String> {
     should_use_prefix_query(terms).then(|| {
         terms
@@ -3535,6 +4154,35 @@ fn build_prefix_terms_query_from_terms(terms: &[String]) -> Option<String> {
             .collect::<Vec<_>>()
             .join(" AND ")
     })
+}
+
+fn join_fts_terms(terms: &[String], separator: &str) -> String {
+    terms
+        .iter()
+        .map(|term| quote_fts_term(term))
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
+fn primary_match_terms(plan: &QueryPlan) -> &[String] {
+    if !plan.focus_terms.is_empty() {
+        &plan.focus_terms
+    } else {
+        &plan.important_terms
+    }
+}
+
+fn should_use_focus_first_probes(plan: &QueryPlan) -> bool {
+    !plan.focus_terms.is_empty()
+        && (!plan.required_focus_terms.is_empty()
+            || !plan.speaker_constraints.is_empty()
+            || !plan.source_constraints.is_empty()
+            || !plan.context_terms.is_empty())
+}
+
+fn phrase_contains_any_term(phrase: &str, terms: &[String]) -> bool {
+    let phrase = phrase.to_ascii_lowercase();
+    terms.iter().any(|term| phrase.contains(term.as_str()))
 }
 
 fn should_use_prefix_query(terms: &[String]) -> bool {
@@ -3567,8 +4215,47 @@ fn dedupe_planned_probes(probes: &mut Vec<PlannedLexicalProbe>) {
     *probes = deduped;
 }
 
+#[cfg(feature = "semantic")]
+fn dedupe_labeled_queries(queries: &mut Vec<(String, &'static str)>) {
+    let mut deduped = Vec::with_capacity(queries.len());
+    for query in queries.drain(..) {
+        if !deduped
+            .iter()
+            .any(|existing: &(String, &'static str)| existing.0 == query.0)
+        {
+            deduped.push(query);
+        }
+    }
+    *queries = deduped;
+}
+
 fn query_plan_diagnostics(plan: &QueryPlan) -> Vec<String> {
     let mut diagnostics = plan.warnings.clone();
+    push_query_plan_diagnostic(
+        &mut diagnostics,
+        "query_plan focus_terms",
+        &plan.focus_terms,
+    );
+    push_query_plan_diagnostic(
+        &mut diagnostics,
+        "query_plan required_focus_terms",
+        &plan.required_focus_terms,
+    );
+    push_query_plan_diagnostic(
+        &mut diagnostics,
+        "query_plan speaker_constraints",
+        &plan.speaker_constraints,
+    );
+    push_query_plan_diagnostic(
+        &mut diagnostics,
+        "query_plan source_constraints",
+        &plan.source_constraints,
+    );
+    push_query_plan_diagnostic(
+        &mut diagnostics,
+        "query_plan context_terms",
+        &plan.context_terms,
+    );
     push_query_plan_diagnostic(
         &mut diagnostics,
         "query_plan important_terms",
@@ -3595,10 +4282,33 @@ fn query_plan_diagnostics(plan: &QueryPlan) -> Vec<String> {
     if let Some(query) = &plan.fts_any_terms_query {
         push_unique_diagnostic(&mut diagnostics, format!("query_plan fts_any={query}"));
     }
+    if let Some(query) = &plan.focus_fts_all_terms_query {
+        push_unique_diagnostic(
+            &mut diagnostics,
+            format!("query_plan focus_fts_all={query}"),
+        );
+    }
+    if let Some(query) = &plan.focus_fts_any_terms_query {
+        push_unique_diagnostic(
+            &mut diagnostics,
+            format!("query_plan focus_fts_any={query}"),
+        );
+    }
+    if let Some(query) = &plan.context_fts_all_terms_query {
+        push_unique_diagnostic(
+            &mut diagnostics,
+            format!("query_plan context_fts_all={query}"),
+        );
+    }
     push_query_plan_diagnostic(
         &mut diagnostics,
         "query_plan singletons",
         &plan.fts_singleton_queries,
+    );
+    push_query_plan_diagnostic(
+        &mut diagnostics,
+        "query_plan focus_singletons",
+        &plan.focus_fts_singleton_queries,
     );
     diagnostics
 }
@@ -3920,16 +4630,103 @@ fn hybrid_fusion_score(ranks: &CandidateRanks) -> f32 {
     if let Some(rank) = ranks.fts_phrase_rank {
         score += 1.00 * reciprocal_rank(rank, 60.0);
     }
-    if let Some(rank) = ranks.fts_terms_rank {
+    if let Some(rank) = ranks.fts_focus_rank {
+        score += 1.10 * reciprocal_rank(rank, 60.0);
+    } else if let Some(rank) = ranks.fts_terms_rank {
         score += 0.85 * reciprocal_rank(rank, 60.0);
     }
-    if let Some(rank) = ranks.retrieval_doc_fts_rank {
+    if let Some(rank) = ranks.fts_context_rank {
+        score += 0.40 * reciprocal_rank(rank, 60.0);
+    }
+    if let Some(rank) = ranks.retrieval_doc_focus_rank {
+        score += 0.80 * reciprocal_rank(rank, 60.0);
+    } else if let Some(rank) = ranks.retrieval_doc_fts_rank {
         score += 0.65 * reciprocal_rank(rank, 60.0);
+    }
+    if let Some(rank) = ranks.retrieval_doc_context_rank {
+        score += 0.35 * reciprocal_rank(rank, 60.0);
     }
     if let Some(rank) = ranks.vector_rank {
         score += 0.95 * reciprocal_rank(rank, 60.0);
     }
     score
+}
+
+#[cfg(feature = "semantic")]
+fn role_adjusted_hybrid_score(
+    fusion_score: f32,
+    ranks: &CandidateRanks,
+    has_focus_match: bool,
+    speaker_source_match: bool,
+    role_aware_focus: bool,
+    exact_focus_matches_found: bool,
+) -> f32 {
+    if !role_aware_focus {
+        return fusion_score;
+    }
+
+    let mut score = fusion_score;
+    if has_focus_match {
+        score += 2.0;
+        if let Some(rank) = ranks.fts_focus_rank {
+            score += 0.60 * reciprocal_rank(rank, 10.0);
+        }
+        if let Some(rank) = ranks.retrieval_doc_focus_rank {
+            score += 0.35 * reciprocal_rank(rank, 10.0);
+        }
+    } else if exact_focus_matches_found {
+        score -= 4.0;
+    }
+    if speaker_source_match {
+        score += 0.35;
+    }
+    if ranks.fts_context_rank.is_some() || ranks.retrieval_doc_context_rank.is_some() {
+        score += 0.15;
+    }
+    score
+}
+
+#[cfg(feature = "semantic")]
+fn role_aware_semantic_query(plan: &QueryPlan) -> String {
+    if plan.focus_terms.is_empty() || !should_use_focus_first_probes(plan) {
+        return plan.semantic_query.clone();
+    }
+    let focus = plan.focus_terms.join(" ");
+    let context = plan
+        .speaker_constraints
+        .iter()
+        .chain(plan.source_constraints.iter())
+        .chain(plan.context_terms.iter())
+        .cloned()
+        .collect::<Vec<_>>();
+    if context.is_empty() {
+        return focus;
+    }
+    format!(
+        "mentions {focus}; speaker/source context {}",
+        context.join(" ")
+    )
+}
+
+#[cfg(feature = "semantic")]
+fn role_aware_rerank_query(plan: &QueryPlan) -> String {
+    if plan.focus_terms.is_empty() || !should_use_focus_first_probes(plan) {
+        return plan.original_query.clone();
+    }
+    let focus = plan.focus_terms.join(" ");
+    let context = plan
+        .speaker_constraints
+        .iter()
+        .chain(plan.source_constraints.iter())
+        .cloned()
+        .collect::<Vec<_>>();
+    if context.is_empty() {
+        return format!("Find transcript segments where the topic is {focus}.");
+    }
+    format!(
+        "Find transcript segments where the topic is {focus}. Prefer source/speaker context {}. Do not rank context-only segments highly.",
+        context.join(" ")
+    )
 }
 
 fn matched_query_terms(result: &SearchResult, query_terms: &[String]) -> Vec<String> {
@@ -4313,7 +5110,7 @@ mod tests {
         assert!(scores
             .warnings
             .iter()
-            .any(|warning| warning == "query_plan matched_probe=fts_any_terms"));
+            .any(|warning| warning == "query_plan matched_probe=focus_all"));
         assert_eq!(results[0].matched_terms, vec!["bjarne".to_string()]);
 
         let lexical_results = database
@@ -4336,7 +5133,7 @@ mod tests {
         assert!(lexical_scores
             .warnings
             .iter()
-            .any(|warning| warning == "query_plan matched_probe=fts_any_terms"));
+            .any(|warning| warning == "query_plan matched_probe=focus_all"));
 
         let phrase_results = database
             .search(&SearchOptions {
@@ -4352,6 +5149,132 @@ mod tests {
             .unwrap();
 
         assert!(phrase_results.is_empty());
+    }
+
+    #[test]
+    fn auto_search_role_query_does_not_backfill_speaker_only_results() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_role_distractor_corpus(&mut database);
+
+        let results = database
+            .search(&role_query_options(
+                "alex talks about bjarne",
+                QueryMode::Auto,
+                None,
+            ))
+            .unwrap();
+
+        assert_bjarne_focus_results(&results, 4);
+        assert!(results[0]
+            .scores
+            .as_ref()
+            .unwrap()
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("query_plan focus_terms=bjarne")));
+        assert!(results[0]
+            .scores
+            .as_ref()
+            .unwrap()
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("query_plan speaker_constraints=alex")));
+        assert_eq!(results[0].matched_terms, vec!["bjarne".to_string()]);
+    }
+
+    #[test]
+    fn insert_track_preserves_vtt_voice_tag_metadata() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = insert_role_distractor_corpus(&mut database);
+
+        let metadata_json: String = database
+            .conn
+            .query_row(
+                "SELECT cue.metadata_json
+                 FROM cue
+                 JOIN text_track ON text_track.id = cue.track_id
+                 WHERE text_track.media_id = ?1
+                   AND cue.raw_text LIKE '<v Alex>%'
+                 LIMIT 1",
+                params![media_id.0],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(
+            metadata_json,
+            serde_json::json!({
+                "speaker": "Alex",
+                "speaker_source": "vtt_voice_tag"
+            })
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn lexical_search_role_query_does_not_backfill_speaker_only_results() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_role_distractor_corpus(&mut database);
+
+        let results = database
+            .search(&role_query_options(
+                "alex talks about bjarne",
+                QueryMode::Lexical,
+                None,
+            ))
+            .unwrap();
+
+        assert_bjarne_focus_results(&results, 4);
+        assert_eq!(results[0].matched_terms, vec!["bjarne".to_string()]);
+    }
+
+    #[test]
+    fn single_term_role_query_still_allows_that_entity() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_role_distractor_corpus(&mut database);
+
+        let results = database
+            .search(&role_query_options("alex", QueryMode::Auto, None))
+            .unwrap();
+
+        assert!(!results.is_empty());
+        assert!(results
+            .iter()
+            .any(|result| clean_result_snippet(result).contains("alex")));
+    }
+
+    #[test]
+    fn reverse_role_query_focuses_on_alex() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_role_distractor_corpus(&mut database);
+
+        let results = database
+            .search(&role_query_options(
+                "bjarne talks about alex",
+                QueryMode::Auto,
+                None,
+            ))
+            .unwrap();
+
+        assert!(!results.is_empty());
+        assert!(clean_result_snippet(&results[0]).contains("alex"));
+        assert_eq!(results[0].matched_terms, vec!["alex".to_string()]);
+    }
+
+    #[test]
+    fn original_long_sentence_role_query_prioritizes_focus() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_role_distractor_corpus(&mut database);
+
+        let results = database
+            .search(&role_query_options(
+                "There was a video where Alex talks about Bjarne",
+                QueryMode::Auto,
+                None,
+            ))
+            .unwrap();
+
+        assert_bjarne_focus_results(&results, 4);
     }
 
     #[test]
@@ -5045,8 +5968,14 @@ mod tests {
             .build_retrieval_docs("default-local-v1", Some(media_id))
             .unwrap();
         let mut provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
+        let mut embedding_progress = Vec::new();
         let embedding_summary = database
-            .write_semantic_embeddings("default-local-v1", None, &mut provider)
+            .write_semantic_embeddings_with_progress(
+                "default-local-v1",
+                None,
+                &mut provider,
+                &mut |progress| embedding_progress.push(progress),
+            )
             .unwrap();
         let vector_summary = database
             .rebuild_semantic_vector_index("default-local-v1")
@@ -5163,6 +6092,22 @@ mod tests {
         assert_eq!(embedding_summary.docs_seen, 1);
         assert_eq!(embedding_summary.embeddings_written, 1);
         assert_eq!(embedding_summary.embeddings_failed, 0);
+        assert_eq!(
+            embedding_progress
+                .first()
+                .map(|progress| progress.docs_processed),
+            Some(0)
+        );
+        assert_eq!(
+            embedding_progress
+                .last()
+                .map(|progress| progress.docs_processed),
+            Some(1)
+        );
+        assert_eq!(
+            embedding_progress.last().map(|progress| progress.docs_seen),
+            Some(1)
+        );
         assert_eq!(vector_summary.vector_rows_indexed, 1);
         assert_eq!(second_embedding_summary.embeddings_skipped, 1);
         assert_eq!(profiles[0].retrieval_doc_count, 1);
@@ -5385,7 +6330,45 @@ mod tests {
         assert!(scores
             .warnings
             .iter()
-            .any(|warning| warning.contains("fts_any=\"alex\" OR \"bjarne\"")));
+            .any(|warning| warning.contains("focus_fts_any=\"bjarne\"")));
+        assert!(!scores
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("focus_fts_any=\"alex\"")));
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn hybrid_search_role_query_filters_vector_speaker_only_candidates() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_role_distractor_corpus(&mut database);
+        build_fake_semantic_index(&mut database, "role-profile");
+
+        let results = database
+            .search(&role_query_options(
+                "alex talks about bjarne",
+                QueryMode::Hybrid,
+                Some("role-profile"),
+            ))
+            .unwrap();
+
+        assert_bjarne_focus_results(&results, 4);
+        assert_eq!(results[0].matched_terms, vec!["bjarne".to_string()]);
+        let scores = results[0].scores.as_ref().unwrap();
+        assert!(scores.vector_rank.is_some());
+        assert!(scores
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("query_plan focus_terms=bjarne")));
+        assert!(scores
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("query_plan speaker_constraints=alex")));
+        assert!(scores
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("query_plan matched_probe=focus")));
+        assert!(!results[0].matched_terms.iter().all(|term| term == "alex"));
     }
 
     #[cfg(feature = "semantic")]
@@ -5550,8 +6533,13 @@ mod tests {
             ranks: CandidateRanks {
                 fts_phrase_rank: Some(1),
                 fts_terms_rank: None,
+                fts_focus_rank: None,
+                fts_context_rank: None,
                 retrieval_doc_fts_rank: None,
+                retrieval_doc_focus_rank: None,
+                retrieval_doc_context_rank: None,
                 vector_rank: Some(2),
+                matched_probe: None,
             },
             vector_similarity: Some(0.5),
             fusion_score: 0.04,
@@ -5612,6 +6600,163 @@ mod tests {
             .replace_segments(media_id, track_id, &segments)
             .unwrap();
         media_id
+    }
+
+    fn insert_role_distractor_corpus(database: &mut Database) -> MediaId {
+        let media_id = database
+            .upsert_media(&NewMediaItem {
+                source_kind: "youtube".to_string(),
+                source_id: Some("role-distractors".to_string()),
+                source_url: Some("https://www.youtube.com/watch?v=role-distractors".to_string()),
+                canonical_url: Some("https://www.youtube.com/watch?v=role-distractors".to_string()),
+                local_path: None,
+                content_hash: None,
+                title: "Alex Programming Archive".to_string(),
+                author: Some("Alex".to_string()),
+                duration_ms: Some(TimeMs(1_200_000)),
+                thumbnail_url: None,
+                metadata_json: serde_json::json!({
+                    "channel": "Alex",
+                    "speakers": ["Alex"]
+                })
+                .to_string(),
+            })
+            .unwrap();
+        let mut cues = Vec::new();
+        for index in 0..100 {
+            let start_ms = TimeMs(index * 10_000);
+            cues.push(CueDraft {
+                start_ms,
+                end_ms: TimeMs(start_ms.0 + 2_000),
+                text: format!("Alex discusses templates and compilers number {index}"),
+                raw_text: format!(
+                    "<v Alex>Alex discusses templates and compilers number {index}</v>"
+                ),
+            });
+        }
+        for index in 0..3 {
+            let start_ms = TimeMs((100 + index) * 10_000);
+            cues.push(CueDraft {
+                start_ms,
+                end_ms: TimeMs(start_ms.0 + 2_000),
+                text: format!("Bjarne explains C++ language design tradeoff {index}"),
+                raw_text: format!("Bjarne explains C++ language design tradeoff {index}"),
+            });
+        }
+        cues.push(CueDraft {
+            start_ms: TimeMs(1_030_000),
+            end_ms: TimeMs(1_032_000),
+            text: "Alex asks Bjarne about language evolution".to_string(),
+            raw_text: "<v Alex>Alex asks Bjarne about language evolution</v>".to_string(),
+        });
+
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "auto_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        let segments = persisted
+            .iter()
+            .enumerate()
+            .map(|(index, cue)| SegmentDraft {
+                position: index as i64,
+                start_ms: cue.start_ms,
+                end_ms: cue.end_ms,
+                text: cue.text.clone(),
+                normalized_text: normalize_search_text(&cue.text),
+                cue_start_id: cue.id,
+                cue_end_id: cue.id,
+                segmenter_version: "test".to_string(),
+            })
+            .collect::<Vec<_>>();
+        database
+            .replace_segments(media_id, track_id, &segments)
+            .unwrap();
+        media_id
+    }
+
+    fn role_query_options(
+        query: &str,
+        mode: QueryMode,
+        semantic_profile: Option<&str>,
+    ) -> SearchOptions {
+        SearchOptions {
+            query: query.to_string(),
+            mode,
+            semantic_profile: semantic_profile.map(str::to_string),
+            explain: true,
+            offline: true,
+            media_id: None,
+            collection_id: None,
+            limit: 30,
+        }
+    }
+
+    #[cfg(feature = "semantic")]
+    fn build_fake_semantic_index(database: &mut Database, profile_key: &str) {
+        database
+            .import_semantic_embedding_model(&SemanticModelImportOptions {
+                model_key: "fake-embedding".to_string(),
+                provider: "fake-local".to_string(),
+                dims: 64,
+                distance_metric: "cosine".to_string(),
+                model_path: "/tmp/fake-embedding".to_string(),
+                model_sha256: None,
+                license: None,
+                quantization: None,
+                document_instruction: None,
+                query_instruction: None,
+                metadata_json: None,
+            })
+            .unwrap();
+        database
+            .create_semantic_profile(&SemanticProfileCreateOptions {
+                profile_key: profile_key.to_string(),
+                embedding_model_key: "fake-embedding".to_string(),
+                embedding_provider: "fake-local".to_string(),
+                dims: 64,
+                distance_metric: "cosine".to_string(),
+                reranker_model_key: None,
+                vector_backend: "sqlite-blob".to_string(),
+                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                document_instruction: None,
+                query_instruction: None,
+            })
+            .unwrap();
+        database.build_retrieval_docs(profile_key, None).unwrap();
+        let mut provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
+        database
+            .write_semantic_embeddings(profile_key, None, &mut provider)
+            .unwrap();
+        database.rebuild_semantic_vector_index(profile_key).unwrap();
+    }
+
+    fn assert_bjarne_focus_results(results: &[SearchResult], expected_len: usize) {
+        assert_eq!(results.len(), expected_len);
+        assert!(clean_result_snippet(&results[0]).contains("bjarne"));
+        assert!(results
+            .iter()
+            .all(|result| clean_result_snippet(result).contains("bjarne")));
+        assert!(!results
+            .iter()
+            .any(|result| clean_result_snippet(result).contains("alex discusses templates")));
+    }
+
+    fn clean_result_snippet(result: &SearchResult) -> String {
+        result
+            .snippet
+            .replace("[[", "")
+            .replace("]]", "")
+            .to_ascii_lowercase()
     }
 
     fn insert_searchable_fixture_media(

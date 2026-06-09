@@ -255,6 +255,22 @@ component SettingsCard inherits Rectangle {
     background: Palette.control-background;
 }
 
+component InlineProgressBar inherits Rectangle {
+    in property <float> fraction: 0.0;
+
+    min-height: 6px;
+    max-height: 6px;
+    border-radius: 3px;
+    background: Palette.border.with-alpha(22%);
+
+    Rectangle {
+        width: parent.width * root.fraction;
+        height: parent.height;
+        border-radius: 3px;
+        background: Palette.accent-background.with-alpha(72%);
+    }
+}
+
 component SettingsGroupLabel inherits Text {
     in property <string> value;
     text: value;
@@ -367,9 +383,12 @@ component SettingsRow inherits Rectangle {
     in property <int> badge-tone: 0;
     in property <string> action-label: "";
     in property <bool> action-enabled: true;
+    in property <bool> progress-visible: false;
+    in property <string> progress-label: "";
+    in property <float> progress-fraction: 0.0;
     callback action-requested();
 
-    min-height: 66px;
+    min-height: root.progress-visible ? 88px : 66px;
     background: #00000000;
 
     HorizontalLayout {
@@ -393,6 +412,19 @@ component SettingsRow inherits Rectangle {
                 color: Palette.foreground.with-alpha(60%);
                 font-size: 9pt;
                 wrap: word-wrap;
+            }
+            if root.progress-visible : VerticalLayout {
+                spacing: 4px;
+
+                Text {
+                    text: root.progress-label;
+                    color: Palette.foreground.with-alpha(62%);
+                    font-size: 8.5pt;
+                    overflow: elide;
+                }
+                InlineProgressBar {
+                    fraction: root.progress-fraction;
+                }
             }
         }
 
@@ -493,6 +525,9 @@ export component SettingsWindow inherits Window {
     in-out property <int> semantic-profile-index: -1;
     in-out property <bool> semantic-busy: false;
     in-out property <string> semantic-action-label;
+    in-out property <bool> semantic-progress-visible: false;
+    in-out property <string> semantic-progress-label;
+    in-out property <float> semantic-progress-fraction: 0.0;
     in-out property <bool> explain-search: false;
     in-out property <bool> offline-search: true;
     in-out property <int> open-context-seconds: 3;
@@ -681,7 +716,7 @@ export component SettingsWindow inherits Window {
                     }
 
                     SettingsCard {
-                        min-height: 342px;
+                        min-height: 368px;
 
                         VerticalLayout {
                             padding: 14px;
@@ -737,6 +772,9 @@ export component SettingsWindow inherits Window {
                                 badge-tone: root.semantic-status-tone;
                                 action-label: root.semantic-busy ? "Working" : root.semantic-action-label;
                                 action-enabled: !root.semantic-busy && root.semantic-action-label != "";
+                                progress-visible: root.semantic-progress-visible;
+                                progress-label: root.semantic-progress-label;
+                                progress-fraction: root.semantic-progress-fraction;
                                 action-requested => {
                                     root.setup-semantic-index();
                                 }
@@ -2024,6 +2062,9 @@ export component AppWindow inherits Window {
     in-out property <int> semantic-status-tone: 0;
     in-out property <string> semantic-action-label;
     in-out property <bool> semantic-busy: false;
+    in-out property <bool> semantic-progress-visible: false;
+    in-out property <string> semantic-progress-label;
+    in-out property <float> semantic-progress-fraction: 0.0;
     in-out property <string> local-llm-status: "Checking";
     in-out property <string> local-llm-provider: "Ollama";
     in-out property <string> local-llm-model: "qwen3:4b-instruct";

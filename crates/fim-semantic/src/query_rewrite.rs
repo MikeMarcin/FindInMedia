@@ -1,7 +1,7 @@
 use anyhow::Result;
 use fim_query::{plan_query, QueryPlan, QueryPlannerOptions};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct QueryRewrite {
     pub original_query: String,
     pub semantic_query: String,
@@ -35,8 +35,11 @@ impl QueryRewriteProvider for HeuristicQueryRewriteProvider {
         let plan = plan_query(query, &QueryPlannerOptions::default())
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         let terms_query = plan
-            .fts_all_terms_query
+            .focus_fts_all_terms_query
             .clone()
+            .or_else(|| plan.focus_fts_any_terms_query.clone())
+            .or_else(|| plan.context_fts_all_terms_query.clone())
+            .or_else(|| plan.fts_all_terms_query.clone())
             .or_else(|| plan.fts_any_terms_query.clone())
             .unwrap_or_default();
 
@@ -69,10 +72,7 @@ mod tests {
             rewrite.generated_keywords,
             vec!["that", "rollback", "prediction"]
         );
-        assert_eq!(
-            rewrite.terms_query,
-            "\"that\" AND \"rollback\" AND \"prediction\""
-        );
+        assert_eq!(rewrite.terms_query, "\"rollback\" AND \"prediction\"");
         assert!(rewrite.phrase_probes.is_empty());
         assert!(rewrite
             .query_plan

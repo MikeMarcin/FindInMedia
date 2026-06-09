@@ -132,6 +132,13 @@ pub struct SemanticSetupResponse {
 }
 
 #[derive(Debug, Clone)]
+pub struct SemanticSetupProgress {
+    pub label: String,
+    pub completed: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone)]
 pub struct ImportRequest {
     pub input: String,
     pub title: Option<String>,
@@ -582,15 +589,27 @@ pub fn semantic_status() -> Result<SemanticStatusResponse> {
 }
 
 #[cfg(feature = "semantic")]
+#[allow(dead_code)]
 pub fn setup_semantic_index() -> Result<SemanticSetupResponse> {
+    setup_semantic_index_with_progress(&mut |_| {})
+}
+
+#[cfg(feature = "semantic")]
+pub fn setup_semantic_index_with_progress(
+    progress: &mut dyn FnMut(SemanticSetupProgress),
+) -> Result<SemanticSetupResponse> {
     let _guard = semantic_setup_lock().lock().expect("semantic setup lock");
+    emit_semantic_progress(progress, "Preparing semantic setup", 0, 0);
     let data_dir = resolve_data_dir()?;
     fs::create_dir_all(&data_dir)
         .with_context(|| format!("creating data directory {}", data_dir.display()))?;
+    emit_semantic_progress(progress, "Checking semantic model files", 0, 0);
     let model_dir = download_curated_semantic_model(&data_dir)?;
+    emit_semantic_progress(progress, "Semantic model files are ready", 1, 1);
     let metadata_json = curated_semantic_metadata_json()?;
     let mut database = Database::open(&db_path(&data_dir))?;
 
+    emit_semantic_progress(progress, "Registering semantic model", 0, 0);
     database.import_semantic_embedding_model(&fim_db::SemanticModelImportOptions {
         model_key: CURATED_SEMANTIC_MODEL_KEY.to_string(),
         provider: "fastembed-local".to_string(),
@@ -618,7 +637,7 @@ pub fn setup_semantic_index() -> Result<SemanticSetupResponse> {
     })?;
     database.set_default_semantic_profile(CURATED_SEMANTIC_PROFILE_KEY)?;
 
-    index_semantic_profile(&mut database, CURATED_SEMANTIC_PROFILE_KEY)
+    index_semantic_profile_with_progress(&mut database, CURATED_SEMANTIC_PROFILE_KEY, progress)
 }
 
 #[cfg(not(feature = "semantic"))]
@@ -626,12 +645,30 @@ pub fn setup_semantic_index() -> Result<SemanticSetupResponse> {
     bail!("semantic indexing is not compiled into this desktop build")
 }
 
+#[cfg(not(feature = "semantic"))]
+pub fn setup_semantic_index_with_progress(
+    _progress: &mut dyn FnMut(SemanticSetupProgress),
+) -> Result<SemanticSetupResponse> {
+    setup_semantic_index()
+}
+
 #[cfg(feature = "semantic")]
+#[allow(dead_code)]
 pub fn import_local_semantic_model(onnx_path: &str) -> Result<SemanticSetupResponse> {
+    import_local_semantic_model_with_progress(onnx_path, &mut |_| {})
+}
+
+#[cfg(feature = "semantic")]
+pub fn import_local_semantic_model_with_progress(
+    onnx_path: &str,
+    progress: &mut dyn FnMut(SemanticSetupProgress),
+) -> Result<SemanticSetupResponse> {
     let _guard = semantic_setup_lock().lock().expect("semantic setup lock");
+    emit_semantic_progress(progress, "Reading local semantic model", 0, 0);
     let model = infer_local_semantic_model(Path::new(onnx_path))?;
     let mut database = open_database()?;
 
+    emit_semantic_progress(progress, "Registering local semantic model", 0, 0);
     database.import_semantic_embedding_model(&fim_db::SemanticModelImportOptions {
         model_key: model.model_key.clone(),
         provider: "fastembed-local".to_string(),
@@ -659,7 +696,7 @@ pub fn import_local_semantic_model(onnx_path: &str) -> Result<SemanticSetupRespo
     })?;
     database.set_default_semantic_profile(&model.profile_key)?;
 
-    index_semantic_profile(&mut database, &model.profile_key)
+    index_semantic_profile_with_progress(&mut database, &model.profile_key, progress)
 }
 
 #[cfg(not(feature = "semantic"))]
@@ -667,21 +704,45 @@ pub fn import_local_semantic_model(_onnx_path: &str) -> Result<SemanticSetupResp
     bail!("semantic indexing is not compiled into this desktop build")
 }
 
+#[cfg(not(feature = "semantic"))]
+pub fn import_local_semantic_model_with_progress(
+    _onnx_path: &str,
+    _progress: &mut dyn FnMut(SemanticSetupProgress),
+) -> Result<SemanticSetupResponse> {
+    import_local_semantic_model(_onnx_path)
+}
+
 #[cfg(feature = "semantic")]
+#[allow(dead_code)]
 pub fn refresh_semantic_index_if_configured() -> Result<Option<SemanticSetupResponse>> {
+    refresh_semantic_index_if_configured_with_progress(&mut |_| {})
+}
+
+#[cfg(feature = "semantic")]
+pub fn refresh_semantic_index_if_configured_with_progress(
+    progress: &mut dyn FnMut(SemanticSetupProgress),
+) -> Result<Option<SemanticSetupResponse>> {
     let _guard = semantic_setup_lock().lock().expect("semantic setup lock");
+    emit_semantic_progress(progress, "Checking semantic profile", 0, 0);
     let mut database = open_database()?;
     let status = database.semantic_index_status(None)?;
     let Some(profile_key) = status.profile_key else {
         return Ok(None);
     };
 
-    index_semantic_profile(&mut database, &profile_key).map(Some)
+    index_semantic_profile_with_progress(&mut database, &profile_key, progress).map(Some)
 }
 
 #[cfg(not(feature = "semantic"))]
 pub fn refresh_semantic_index_if_configured() -> Result<Option<SemanticSetupResponse>> {
     Ok(None)
+}
+
+#[cfg(not(feature = "semantic"))]
+pub fn refresh_semantic_index_if_configured_with_progress(
+    _progress: &mut dyn FnMut(SemanticSetupProgress),
+) -> Result<Option<SemanticSetupResponse>> {
+    refresh_semantic_index_if_configured()
 }
 
 pub fn local_llm_status() -> Result<LocalLlmStatusResponse> {
@@ -2243,11 +2304,19 @@ fn slugify_semantic_key(value: &str) -> String {
 }
 
 #[cfg(feature = "semantic")]
-fn index_semantic_profile(
+fn index_semantic_profile_with_progress(
     database: &mut Database,
     profile_key: &str,
+    progress: &mut dyn FnMut(SemanticSetupProgress),
 ) -> Result<SemanticSetupResponse> {
+    emit_semantic_progress(progress, "Building retrieval docs", 0, 0);
     let docs = database.build_retrieval_docs(profile_key, None)?;
+    emit_semantic_progress(
+        progress,
+        format!("Built {} retrieval docs", docs.segments_seen),
+        docs.segments_seen,
+        docs.segments_seen,
+    );
     let profile = database
         .list_semantic_profiles()?
         .into_iter()
@@ -2263,7 +2332,14 @@ fn index_semantic_profile(
                     .try_into()
                     .context("invalid embedding dimensions")?,
             );
-            database.write_semantic_embeddings(profile_key, None, &mut provider)?
+            database.write_semantic_embeddings_with_progress(
+                profile_key,
+                None,
+                &mut provider,
+                &mut |embedding_progress| {
+                    emit_embedding_progress(progress, &embedding_progress);
+                },
+            )?
         }
         "fastembed-local" => {
             let model = database
@@ -2295,11 +2371,25 @@ fn index_semantic_profile(
                     fim_semantic::DistanceMetric::parse(&profile.distance_metric)?,
                     &layout,
                 )?;
-            database.write_semantic_embeddings(profile_key, None, &mut provider)?
+            database.write_semantic_embeddings_with_progress(
+                profile_key,
+                None,
+                &mut provider,
+                &mut |embedding_progress| {
+                    emit_embedding_progress(progress, &embedding_progress);
+                },
+            )?
         }
         other => bail!("provider {other} is not available for desktop semantic indexing"),
     };
+    emit_semantic_progress(progress, "Building vector index", 0, 0);
     let vectors = database.rebuild_semantic_vector_index(profile_key)?;
+    emit_semantic_progress(
+        progress,
+        format!("Indexed {} vector rows", vectors.vector_rows_indexed),
+        vectors.vector_rows_indexed,
+        vectors.vector_rows_indexed,
+    );
 
     Ok(SemanticSetupResponse {
         profile_key: profile.profile_key,
@@ -2310,6 +2400,45 @@ fn index_semantic_profile(
         embeddings_failed: embeddings.embeddings_failed,
         vector_rows_indexed: vectors.vector_rows_indexed,
     })
+}
+
+#[cfg(feature = "semantic")]
+fn emit_embedding_progress(
+    progress: &mut dyn FnMut(SemanticSetupProgress),
+    embedding_progress: &fim_db::SemanticEmbeddingIndexProgress,
+) {
+    let detail = if embedding_progress.docs_seen == 0 {
+        "No retrieval docs need embedding".to_string()
+    } else {
+        format!(
+            "Embedding docs {}/{} · {} written, {} skipped, {} failed",
+            embedding_progress.docs_processed,
+            embedding_progress.docs_seen,
+            embedding_progress.embeddings_written,
+            embedding_progress.embeddings_skipped,
+            embedding_progress.embeddings_failed
+        )
+    };
+    emit_semantic_progress(
+        progress,
+        detail,
+        embedding_progress.docs_processed,
+        embedding_progress.docs_seen,
+    );
+}
+
+#[cfg(feature = "semantic")]
+fn emit_semantic_progress(
+    progress: &mut dyn FnMut(SemanticSetupProgress),
+    label: impl Into<String>,
+    completed: usize,
+    total: usize,
+) {
+    progress(SemanticSetupProgress {
+        label: label.into(),
+        completed,
+        total,
+    });
 }
 
 fn open_database() -> Result<Database> {

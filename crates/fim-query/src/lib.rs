@@ -31,12 +31,41 @@ pub enum QueryError {
     NoSearchableTerms,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryTermRole {
+    Focus,
+    RequiredFocus,
+    SpeakerConstraint,
+    SourceConstraint,
+    Context,
+    Dropped,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueryTermIntent {
+    pub original: String,
+    pub normalized: String,
+    pub role: QueryTermRole,
+    pub confidence: f32,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct QueryPlan {
     pub original_query: String,
     pub semantic_query: String,
     pub quoted_phrases: Vec<String>,
     pub phrase_probes: Vec<String>,
+    pub focus_terms: Vec<String>,
+    pub required_focus_terms: Vec<String>,
+    pub speaker_constraints: Vec<String>,
+    pub source_constraints: Vec<String>,
+    pub context_terms: Vec<String>,
+    pub focus_fts_all_terms_query: Option<String>,
+    pub focus_fts_any_terms_query: Option<String>,
+    pub focus_fts_singleton_queries: Vec<String>,
+    pub context_fts_all_terms_query: Option<String>,
+    pub term_intents: Vec<QueryTermIntent>,
     pub important_terms: Vec<String>,
     pub optional_terms: Vec<String>,
     pub dropped_terms: Vec<String>,
@@ -107,8 +136,21 @@ pub fn plan_query(query: &str, options: &QueryPlannerOptions) -> Result<QueryPla
 
     let max_terms = options.max_terms.max(1);
     let max_phrase_probes = options.max_phrase_probes.max(1);
+    let tokens = query_tokens(original_query);
+    let normalized_tokens = tokens
+        .iter()
+        .map(|token| normalize_token(&token.text, options.preserve_case_terms))
+        .collect::<Vec<_>>();
+    let role_assignments = infer_term_roles(&tokens, &normalized_tokens);
+    let has_role_grammar = role_assignments.iter().any(Option::is_some);
     let quoted_phrases = quoted_phrases(original_query);
     let mut phrase_probes = Vec::new();
+    let mut focus_terms = Vec::new();
+    let mut required_focus_terms = Vec::new();
+    let mut speaker_constraints = Vec::new();
+    let mut source_constraints = Vec::new();
+    let mut context_terms = Vec::new();
+    let mut term_intents = Vec::new();
     let mut important_terms = Vec::new();
     let mut optional_terms = Vec::new();
     let mut dropped_terms = Vec::new();
@@ -125,21 +167,73 @@ pub fn plan_query(query: &str, options: &QueryPlannerOptions) -> Result<QueryPla
         ));
     }
 
-    for token in query_tokens(original_query) {
-        let normalized = normalize_token(&token.text, options.preserve_case_terms);
+    for (index, token) in tokens.iter().enumerate() {
+        let normalized = normalized_tokens[index].clone();
         if normalized.is_empty() {
             continue;
         }
 
         if is_filler_term(&normalized) {
-            push_unique(&mut dropped_terms, normalized);
+            push_unique(&mut dropped_terms, normalized.clone());
+            term_intents.push(QueryTermIntent {
+                original: token.text.clone(),
+                normalized,
+                role: QueryTermRole::Dropped,
+                confidence: 1.0,
+                reason: "filler/search-intent term".to_string(),
+            });
             continue;
         }
 
-        let important = is_important_token(&token);
+        let important = is_important_token(token);
+        let assignment = role_assignments[index].clone();
+        let role = assignment
+            .as_ref()
+            .map(|assignment| assignment.role)
+            .unwrap_or_else(|| {
+                if important && has_role_grammar {
+                    QueryTermRole::Context
+                } else if important {
+                    QueryTermRole::Focus
+                } else {
+                    QueryTermRole::Context
+                }
+            });
+        let reason = assignment
+            .as_ref()
+            .map(|assignment| assignment.reason.to_string())
+            .unwrap_or_else(|| match role {
+                QueryTermRole::Focus => "default searchable focus term".to_string(),
+                QueryTermRole::Context => "unassigned contextual term".to_string(),
+                _ => "query grammar".to_string(),
+            });
+        let confidence = assignment
+            .as_ref()
+            .map(|assignment| assignment.confidence)
+            .unwrap_or(match role {
+                QueryTermRole::Focus => 0.65,
+                QueryTermRole::Context => 0.45,
+                _ => 0.5,
+            });
+
         if important {
             if important_terms.len() < max_terms {
                 push_unique(&mut important_terms, normalized.clone());
+                match role {
+                    QueryTermRole::Focus => push_unique(&mut focus_terms, normalized.clone()),
+                    QueryTermRole::RequiredFocus => {
+                        push_unique(&mut focus_terms, normalized.clone());
+                        push_unique(&mut required_focus_terms, normalized.clone());
+                    }
+                    QueryTermRole::SpeakerConstraint => {
+                        push_unique(&mut speaker_constraints, normalized.clone())
+                    }
+                    QueryTermRole::SourceConstraint => {
+                        push_unique(&mut source_constraints, normalized.clone())
+                    }
+                    QueryTermRole::Context => push_unique(&mut context_terms, normalized.clone()),
+                    QueryTermRole::Dropped => push_unique(&mut dropped_terms, normalized.clone()),
+                }
             } else {
                 push_unique(&mut dropped_terms, normalized.clone());
                 warnings.push(format!(
@@ -150,6 +244,14 @@ pub fn plan_query(query: &str, options: &QueryPlannerOptions) -> Result<QueryPla
             push_unique(&mut optional_terms, normalized.clone());
         }
 
+        term_intents.push(QueryTermIntent {
+            original: token.text.clone(),
+            normalized: normalized.clone(),
+            role,
+            confidence,
+            reason,
+        });
+
         if token.capitalized || token.technical || token.text.chars().count() >= 5 {
             push_unique(&mut capitalized_or_rare_terms, normalized);
         }
@@ -159,6 +261,34 @@ pub fn plan_query(query: &str, options: &QueryPlannerOptions) -> Result<QueryPla
         return Err(QueryError::NoSearchableTerms);
     }
 
+    if focus_terms.is_empty()
+        && !important_terms.is_empty()
+        && speaker_constraints.is_empty()
+        && source_constraints.is_empty()
+    {
+        for term in &important_terms {
+            push_unique(&mut focus_terms, term.clone());
+        }
+    }
+
+    let focus_rare_terms = capitalized_or_rare_terms
+        .iter()
+        .filter(|term| focus_terms.contains(*term))
+        .cloned()
+        .collect::<Vec<_>>();
+    let focus_fts_all_terms_query =
+        (!focus_terms.is_empty()).then(|| join_fts_terms(&focus_terms, " AND "));
+    let focus_fts_any_terms_query =
+        (!focus_terms.is_empty()).then(|| join_fts_terms(&focus_terms, " OR "));
+    let focus_fts_singleton_queries = singleton_terms(&focus_terms, &focus_rare_terms)
+        .into_iter()
+        .map(|term| quote_fts_term(&term))
+        .collect();
+    let context_fts_all_terms_query = (!focus_terms.is_empty()
+        && (!speaker_constraints.is_empty()
+            || !source_constraints.is_empty()
+            || !context_terms.is_empty()))
+    .then(|| join_fts_terms(&important_terms, " AND "));
     let fts_all_terms_query = Some(join_fts_terms(&important_terms, " AND "));
     let fts_any_terms_query = Some(join_fts_terms(&important_terms, " OR "));
     let fts_singleton_queries = singleton_terms(&important_terms, &capitalized_or_rare_terms)
@@ -176,6 +306,16 @@ pub fn plan_query(query: &str, options: &QueryPlannerOptions) -> Result<QueryPla
         semantic_query,
         quoted_phrases,
         phrase_probes,
+        focus_terms,
+        required_focus_terms,
+        speaker_constraints,
+        source_constraints,
+        context_terms,
+        focus_fts_all_terms_query,
+        focus_fts_any_terms_query,
+        focus_fts_singleton_queries,
+        context_fts_all_terms_query,
+        term_intents,
         important_terms,
         optional_terms,
         dropped_terms,
@@ -184,6 +324,328 @@ pub fn plan_query(query: &str, options: &QueryPlannerOptions) -> Result<QueryPla
         fts_singleton_queries,
         warnings,
     })
+}
+
+#[derive(Debug, Clone)]
+struct TermRoleAssignment {
+    role: QueryTermRole,
+    confidence: f32,
+    reason: &'static str,
+}
+
+fn infer_term_roles(
+    tokens: &[QueryToken],
+    normalized_tokens: &[String],
+) -> Vec<Option<TermRoleAssignment>> {
+    let mut assignments = vec![None; tokens.len()];
+
+    for index in 0..tokens.len() {
+        let normalized = normalized_tokens[index].as_str();
+        if is_talk_relation(normalized) {
+            assign_speaker_before_relation(
+                &mut assignments,
+                normalized_tokens,
+                index,
+                0.9,
+                "speaker before talk relation",
+            );
+            if let Some(preposition_index) =
+                next_object_preposition(normalized_tokens, index + 1, 3)
+            {
+                assign_focus_after(
+                    &mut assignments,
+                    normalized_tokens,
+                    preposition_index + 1,
+                    "focus after about/on/regarding",
+                );
+            }
+            continue;
+        }
+
+        if is_direct_object_relation(normalized) {
+            assign_speaker_before_relation(
+                &mut assignments,
+                normalized_tokens,
+                index,
+                0.88,
+                "speaker before direct-object relation",
+            );
+            let focus_start = next_object_preposition(normalized_tokens, index + 1, 2)
+                .map(|preposition_index| preposition_index + 1)
+                .unwrap_or(index + 1);
+            assign_focus_after(
+                &mut assignments,
+                normalized_tokens,
+                focus_start,
+                "focus after mention/discuss/explain relation",
+            );
+            continue;
+        }
+
+        if is_say_relation(normalized) {
+            assign_speaker_before_relation(
+                &mut assignments,
+                normalized_tokens,
+                index,
+                0.82,
+                "speaker before say relation",
+            );
+            assign_focus_after(
+                &mut assignments,
+                normalized_tokens,
+                index + 1,
+                "focus after say relation",
+            );
+            continue;
+        }
+
+        if is_object_preposition(normalized) {
+            assign_focus_after(
+                &mut assignments,
+                normalized_tokens,
+                index + 1,
+                "focus after about/on/regarding",
+            );
+            assign_possessive_video_speaker(
+                &mut assignments,
+                normalized_tokens,
+                index,
+                "speaker's video about focus",
+            );
+            continue;
+        }
+
+        if normalized == "by" {
+            assign_focus_before_by(
+                &mut assignments,
+                normalized_tokens,
+                index,
+                "focus before by-source relation",
+            );
+            assign_source_after_by(
+                &mut assignments,
+                normalized_tokens,
+                index + 1,
+                "source after by-source relation",
+            );
+        }
+    }
+
+    assignments
+}
+
+fn assign_speaker_before_relation(
+    assignments: &mut [Option<TermRoleAssignment>],
+    normalized_tokens: &[String],
+    relation_index: usize,
+    confidence: f32,
+    reason: &'static str,
+) {
+    for index in previous_searchable_phrase(normalized_tokens, relation_index) {
+        assignments[index] = Some(TermRoleAssignment {
+            role: QueryTermRole::SpeakerConstraint,
+            confidence,
+            reason,
+        });
+    }
+}
+
+fn assign_focus_after(
+    assignments: &mut [Option<TermRoleAssignment>],
+    normalized_tokens: &[String],
+    start_index: usize,
+    reason: &'static str,
+) {
+    for index in next_searchable_phrase(normalized_tokens, start_index) {
+        assignments[index] = Some(TermRoleAssignment {
+            role: QueryTermRole::RequiredFocus,
+            confidence: 0.93,
+            reason,
+        });
+    }
+}
+
+fn assign_focus_before_by(
+    assignments: &mut [Option<TermRoleAssignment>],
+    normalized_tokens: &[String],
+    by_index: usize,
+    reason: &'static str,
+) {
+    for index in previous_searchable_phrase(normalized_tokens, by_index) {
+        assignments[index] = Some(TermRoleAssignment {
+            role: QueryTermRole::RequiredFocus,
+            confidence: 0.82,
+            reason,
+        });
+    }
+}
+
+fn assign_source_after_by(
+    assignments: &mut [Option<TermRoleAssignment>],
+    normalized_tokens: &[String],
+    start_index: usize,
+    reason: &'static str,
+) {
+    for index in next_searchable_phrase(normalized_tokens, start_index) {
+        assignments[index] = Some(TermRoleAssignment {
+            role: QueryTermRole::SourceConstraint,
+            confidence: 0.82,
+            reason,
+        });
+    }
+}
+
+fn assign_possessive_video_speaker(
+    assignments: &mut [Option<TermRoleAssignment>],
+    normalized_tokens: &[String],
+    preposition_index: usize,
+    reason: &'static str,
+) {
+    if preposition_index < 2 || normalized_tokens[preposition_index - 1] != "video" {
+        return;
+    }
+    let speaker_index = preposition_index - 2;
+    if normalized_tokens[speaker_index].is_empty()
+        || is_filler_term(&normalized_tokens[speaker_index])
+    {
+        return;
+    }
+    assignments[speaker_index] = Some(TermRoleAssignment {
+        role: QueryTermRole::SpeakerConstraint,
+        confidence: 0.76,
+        reason,
+    });
+}
+
+fn previous_searchable_phrase(normalized_tokens: &[String], before_index: usize) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for index in (0..before_index).rev() {
+        let term = normalized_tokens[index].as_str();
+        if term.is_empty() {
+            continue;
+        }
+        if is_boundary_before_subject(term) {
+            if !indices.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if is_filler_term(term) {
+            if !indices.is_empty() {
+                break;
+            }
+            continue;
+        }
+        indices.push(index);
+        if indices.len() >= 3 {
+            break;
+        }
+    }
+    indices.reverse();
+    indices
+}
+
+fn next_searchable_phrase(normalized_tokens: &[String], start_index: usize) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for (index, term) in normalized_tokens.iter().enumerate().skip(start_index) {
+        let term = term.as_str();
+        if term.is_empty() {
+            continue;
+        }
+        if term == "by" && !indices.is_empty() {
+            break;
+        }
+        if is_relation_term(term) || is_boundary_after_object(term) {
+            if !indices.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if is_filler_term(term) {
+            if !indices.is_empty() {
+                continue;
+            }
+            continue;
+        }
+        indices.push(index);
+        if indices.len() >= 6 {
+            break;
+        }
+    }
+    indices
+}
+
+fn next_object_preposition(
+    normalized_tokens: &[String],
+    start_index: usize,
+    max_distance: usize,
+) -> Option<usize> {
+    normalized_tokens
+        .iter()
+        .enumerate()
+        .skip(start_index)
+        .take(max_distance)
+        .find_map(|(index, term)| is_object_preposition(term).then_some(index))
+}
+
+fn is_talk_relation(term: &str) -> bool {
+    matches!(term, "talk" | "talks" | "talked" | "talking")
+}
+
+fn is_direct_object_relation(term: &str) -> bool {
+    matches!(
+        term,
+        "mention"
+            | "mentions"
+            | "mentioned"
+            | "discuss"
+            | "discusses"
+            | "discussed"
+            | "explain"
+            | "explains"
+            | "explained"
+    )
+}
+
+fn is_say_relation(term: &str) -> bool {
+    matches!(term, "say" | "says" | "said")
+}
+
+fn is_relation_term(term: &str) -> bool {
+    is_talk_relation(term) || is_direct_object_relation(term) || is_say_relation(term)
+}
+
+fn is_object_preposition(term: &str) -> bool {
+    matches!(term, "about" | "on" | "regarding")
+}
+
+fn is_boundary_before_subject(term: &str) -> bool {
+    matches!(
+        term,
+        "where"
+            | "when"
+            | "video"
+            | "clip"
+            | "part"
+            | "bit"
+            | "there"
+            | "was"
+            | "were"
+            | "is"
+            | "are"
+            | "did"
+            | "do"
+            | "does"
+            | "find"
+            | "remember"
+    )
+}
+
+fn is_boundary_after_object(term: &str) -> bool {
+    matches!(
+        term,
+        "where" | "when" | "video" | "clip" | "part" | "bit" | "did" | "do" | "does"
+    )
 }
 
 fn quoted_phrases(query: &str) -> Vec<String> {
@@ -240,6 +702,10 @@ fn query_tokens(query: &str) -> Vec<QueryToken> {
 
 fn normalize_token(token: &str, preserve_case: bool) -> String {
     let token = token.trim_matches('\'').trim_matches('_');
+    let token = token
+        .strip_suffix("'s")
+        .or_else(|| token.strip_suffix("'S"))
+        .unwrap_or(token);
     if preserve_case {
         token.to_string()
     } else {
@@ -322,19 +788,34 @@ const FILLER_TERMS: &[&str] = &[
     "when",
     "someone",
     "somebody",
+    "talk",
     "talks",
     "talked",
     "talking",
     "about",
+    "on",
+    "regarding",
+    "mention",
+    "mentions",
+    "mentioned",
+    "discuss",
+    "discusses",
+    "discussed",
+    "explain",
+    "explains",
+    "explained",
     "find",
     "remember",
     "remembered",
     "said",
     "says",
     "say",
+    "by",
     "did",
     "do",
     "does",
+    "and",
+    "or",
     "me",
     "my",
     "one",
@@ -412,10 +893,22 @@ mod tests {
         )
         .unwrap();
 
+        assert_eq!(plan.focus_terms, vec!["bjarne"]);
+        assert_eq!(plan.required_focus_terms, vec!["bjarne"]);
+        assert_eq!(plan.speaker_constraints, vec!["alex"]);
         assert_eq!(plan.important_terms, vec!["alex", "bjarne"]);
         for dropped in ["there", "was", "a", "video", "where", "talks", "about"] {
             assert!(plan.dropped_terms.contains(&dropped.to_string()));
         }
+        assert_eq!(
+            plan.focus_fts_any_terms_query.as_deref(),
+            Some("\"bjarne\"")
+        );
+        assert!(!plan
+            .focus_fts_all_terms_query
+            .as_deref()
+            .unwrap()
+            .contains("alex"));
         assert_eq!(
             plan.fts_all_terms_query.as_deref(),
             Some("\"alex\" AND \"bjarne\"")
@@ -433,6 +926,48 @@ mod tests {
             .unwrap()
             .contains("there"));
         assert_eq!(plan.semantic_query, "alex bjarne");
+    }
+
+    #[test]
+    fn plans_talks_about_as_speaker_and_focus() {
+        let plan = plan_query("alex talks about bjarne", &QueryPlannerOptions::default()).unwrap();
+
+        assert_eq!(plan.focus_terms, vec!["bjarne"]);
+        assert_eq!(plan.speaker_constraints, vec!["alex"]);
+        assert_eq!(
+            plan.focus_fts_any_terms_query.as_deref(),
+            Some("\"bjarne\"")
+        );
+        assert!(!plan
+            .focus_fts_any_terms_query
+            .as_deref()
+            .unwrap()
+            .contains("alex"));
+    }
+
+    #[test]
+    fn plans_reverse_talks_about_query() {
+        let plan = plan_query("bjarne talks about alex", &QueryPlannerOptions::default()).unwrap();
+
+        assert_eq!(plan.focus_terms, vec!["alex"]);
+        assert_eq!(plan.speaker_constraints, vec!["bjarne"]);
+    }
+
+    #[test]
+    fn single_entity_without_relation_stays_focus() {
+        let plan = plan_query("alex", &QueryPlannerOptions::default()).unwrap();
+
+        assert_eq!(plan.focus_terms, vec!["alex"]);
+        assert!(plan.speaker_constraints.is_empty());
+    }
+
+    #[test]
+    fn quoted_entity_phrase_stays_focus_phrase() {
+        let plan = plan_query("\"Bjarne Stroustrup\"", &QueryPlannerOptions::default()).unwrap();
+
+        assert!(plan.focus_terms.contains(&"bjarne".to_string()));
+        assert!(plan.focus_terms.contains(&"stroustrup".to_string()));
+        assert_eq!(plan.phrase_probes, vec!["Bjarne Stroustrup"]);
     }
 
     #[test]
