@@ -8,10 +8,10 @@ use fim_export::{
     TranscriptFormat,
 };
 use fim_ingest::{
-    import_local_caption, import_local_media, import_youtube_playlist, import_youtube_video,
-    is_supported_media_path, is_supported_youtube_playlist_url, is_supported_youtube_url,
-    resolve_tool_program, ImportCaptionOptions, ImportLocalMediaOptions, YoutubeImportOptions,
-    YoutubePlaylistImportOptions,
+    import_local_caption, import_local_media, import_youtube_playlist_with_progress,
+    import_youtube_video, is_supported_media_path, is_supported_youtube_playlist_url,
+    is_supported_youtube_url, resolve_tool_program, ImportCaptionOptions, ImportLocalMediaOptions,
+    YoutubeImportOptions, YoutubePlaylistImportOptions, YoutubePlaylistImportProgress,
 };
 use fim_query::{QueryMode, SearchOptions};
 #[cfg(feature = "semantic")]
@@ -648,7 +648,14 @@ fn import(cli: &Cli, args: &ImportArgs) -> Result<()> {
             .with_context(|| format!("creating data directory {}", data_dir.display()))?;
         let db_path = resolve_db_path(cli, &data_dir);
         let mut database = Database::open(&db_path)?;
-        let summary = import_youtube_playlist(
+        let mut progress = |update: YoutubePlaylistImportProgress| {
+            if update.total == 0 {
+                eprintln!("{}", update.label);
+            } else {
+                eprintln!("{} ({}/{})", update.label, update.completed, update.total);
+            }
+        };
+        let summary = import_youtube_playlist_with_progress(
             &mut database,
             &data_dir,
             YoutubePlaylistImportOptions {
@@ -657,6 +664,7 @@ fn import(cli: &Cli, args: &ImportArgs) -> Result<()> {
                 refresh: args.refresh,
                 limit: args.limit,
             },
+            &mut progress,
         )?;
 
         println!("Imported collection: {}", summary.collection_id);

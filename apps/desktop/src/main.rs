@@ -435,6 +435,13 @@ fn sync_video_embed_deferred(app: &AppWindow, controller: Rc<RefCell<VideoEmbedC
     });
 }
 
+fn reset_video_host_geometry(app: &AppWindow) {
+    app.set_video_host_x(-1.0);
+    app.set_video_host_y(-1.0);
+    app.set_video_host_width(0.0);
+    app.set_video_host_height(0.0);
+}
+
 fn clear_selected_result(app: &AppWindow) {
     app.set_selected_segment_id(0);
     app.set_selected_media_id(0);
@@ -447,6 +454,8 @@ fn clear_selected_result(app: &AppWindow) {
     app.set_selected_chapter_url(SharedString::new());
     app.set_selected_snippet(SharedString::new());
     app.set_expanded_result_index(-1);
+    app.set_expanded_answer_detail_row_index(-1);
+    app.set_expanded_answer_detail_segment_id(0);
     app.set_active_embed_url(SharedString::new());
     app.set_transcript_busy(false);
     app.set_transcript_rows(model(Vec::<TranscriptRowData>::new()));
@@ -463,6 +472,10 @@ fn clear_library_answer(app: &AppWindow) {
     app.set_library_answer_weak_evidence(false);
     app.set_library_answer_citation_summary(SharedString::new());
     app.set_library_answer_citations(model(Vec::<AnswerCitationRowData>::new()));
+    app.set_library_answer_detail_rows(model(Vec::<AnswerDetailRowData>::new()));
+    app.set_expanded_answer_detail_row_index(-1);
+    app.set_expanded_answer_detail_segment_id(0);
+    app.set_answer_detail_viewport_y(0.0);
 }
 
 #[cfg(target_os = "macos")]
@@ -1113,6 +1126,8 @@ fn wire_callbacks(
                 app.set_selected_chapter_url(chapter_url);
                 app.set_selected_snippet(snippet);
                 app.set_expanded_result_index(index);
+                app.set_expanded_answer_detail_row_index(-1);
+                app.set_expanded_answer_detail_segment_id(0);
                 app.set_active_embed_url(embed_url);
                 load_transcript_context(
                     weak.clone(),
@@ -1204,6 +1219,50 @@ fn wire_callbacks(
             copy_selected_url(&app);
         }
     });
+
+    let weak = app.as_weak();
+    let controller_for_detail = video_controller.clone();
+    app.on_toggle_answer_detail_row(
+        move |row_index,
+              segment_id,
+              media_id,
+              start_ms,
+              end_ms,
+              title,
+              timestamp,
+              open_url,
+              embed_url| {
+            if let Some(app) = weak.upgrade() {
+                if app.get_expanded_answer_detail_row_index() == row_index {
+                    app.set_expanded_answer_detail_row_index(-1);
+                    app.set_expanded_answer_detail_segment_id(0);
+                    app.set_active_embed_url(SharedString::new());
+                    reset_video_host_geometry(&app);
+                    sync_video_embed_deferred(&app, controller_for_detail.clone());
+                    return;
+                }
+
+                app.set_result_tab_index(0);
+                app.set_expanded_answer_detail_row_index(row_index);
+                app.set_expanded_answer_detail_segment_id(segment_id);
+                app.set_expanded_result_index(-1);
+                app.set_selected_segment_id(segment_id);
+                app.set_selected_media_id(media_id);
+                app.set_selected_title(title);
+                app.set_selected_timestamp(timestamp.clone());
+                app.set_selected_open_timestamp(timestamp);
+                app.set_selected_url(open_url);
+                app.set_selected_chapter_title(SharedString::new());
+                app.set_selected_chapter_timestamp(SharedString::new());
+                app.set_selected_chapter_url(SharedString::new());
+                app.set_selected_snippet(SharedString::new());
+                app.set_active_embed_url(embed_url);
+                reset_video_host_geometry(&app);
+                let _ = (start_ms, end_ms);
+                sync_video_embed_deferred(&app, controller_for_detail.clone());
+            }
+        },
+    );
 
     let weak = app.as_weak();
     let state_for_citation = state.clone();
@@ -2366,6 +2425,12 @@ fn run_debug_search(
 
         match response {
             Ok(results) => {
+                let answer_limit = if results.is_empty() {
+                    0
+                } else {
+                    results.len().min(5)
+                };
+                let answer_snapshot = snapshot.clone();
                 let rows = result_rows(&results, open_context_seconds);
                 let first = config.expand_first.then(|| rows.first().cloned()).flatten();
                 let state_for_search = state.clone();
@@ -2374,6 +2439,7 @@ fn run_debug_search(
                         return;
                     }
                     app.set_results(model(rows));
+                    app.set_result_tab_index(0);
                     app.set_search_busy(false);
                     app.set_status_message(SharedString::new());
                     app.set_error_message(SharedString::new());
@@ -2428,6 +2494,15 @@ fn run_debug_search(
                         });
                     }
                 });
+                if answer_limit > 0 {
+                    load_library_answer(
+                        weak.clone(),
+                        state.clone(),
+                        answer_snapshot,
+                        generation,
+                        answer_limit,
+                    );
+                }
             }
             Err(error) => {
                 let message = format!("{error:#}");
@@ -2573,8 +2648,22 @@ fn run_import(
         app.set_error_message(SharedString::new());
     }
 
+    let progress_weak = weak.clone();
+    let progress_state = state.clone();
     thread::spawn(move || {
-        let response = backend::import_source_with_cancel(request, cancel_requested.clone());
+        let mut progress = move |update| {
+            publish_import_progress(
+                progress_weak.clone(),
+                progress_state.clone(),
+                generation,
+                update,
+            );
+        };
+        let response = backend::import_source_with_cancel_and_progress(
+            request,
+            cancel_requested.clone(),
+            &mut progress,
+        );
         if state.import_generation.load(Ordering::SeqCst) != generation {
             diagnostics::diagnostic(
                 "import",
@@ -2706,6 +2795,32 @@ fn run_import(
     });
 }
 
+fn publish_import_progress(
+    weak: Weak<AppWindow>,
+    state: Arc<AppState>,
+    generation: u64,
+    update: backend::ImportProgress,
+) {
+    if state.import_generation.load(Ordering::SeqCst) != generation {
+        return;
+    }
+    let label = format_import_progress(&update);
+    let _ = weak.upgrade_in_event_loop(move |app| {
+        if state.import_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        app.set_status_message(label.into());
+    });
+}
+
+fn format_import_progress(update: &backend::ImportProgress) -> String {
+    if update.total == 0 {
+        update.label.clone()
+    } else {
+        format!("{} ({}/{})", update.label, update.completed, update.total)
+    }
+}
+
 fn request_cancel_import(weak: Weak<AppWindow>, state: Arc<AppState>) {
     let requested = {
         let slot = state
@@ -2745,6 +2860,7 @@ fn schedule_search(
             .fetch_add(1, Ordering::SeqCst);
         if let Some(app) = weak.upgrade() {
             app.set_results(model(Vec::<ResultRowData>::new()));
+            app.set_result_tab_index(0);
             app.set_search_busy(false);
             app.set_status_message(SharedString::new());
             app.set_error_message(SharedString::new());
@@ -2755,6 +2871,10 @@ fn schedule_search(
     }
 
     if let Some(app) = weak.upgrade() {
+        app.set_result_tab_index(0);
+        app.set_expanded_answer_detail_row_index(-1);
+        app.set_expanded_answer_detail_segment_id(0);
+        app.set_answer_detail_viewport_y(0.0);
         app.set_search_busy(true);
         app.set_status_message("Searching".into());
         app.set_error_message(SharedString::new());
@@ -2846,6 +2966,7 @@ fn schedule_search(
                         return;
                     }
                     app.set_results(model(rows));
+                    app.set_result_tab_index(0);
                     app.set_search_busy(false);
                     app.set_status_message(SharedString::new());
                     app.set_error_message(SharedString::new());
@@ -2912,6 +3033,10 @@ fn load_library_answer(
         app.set_library_answer_weak_evidence(false);
         app.set_library_answer_citation_summary(SharedString::new());
         app.set_library_answer_citations(model(Vec::<AnswerCitationRowData>::new()));
+        app.set_library_answer_detail_rows(model(Vec::<AnswerDetailRowData>::new()));
+        app.set_expanded_answer_detail_row_index(-1);
+        app.set_expanded_answer_detail_segment_id(0);
+        app.set_answer_detail_viewport_y(0.0);
     });
 
     diagnostics::info(
@@ -2994,6 +3119,7 @@ fn load_library_answer(
                 );
                 let citations = response.citations.clone();
                 let citation_rows = answer_citation_rows(&citations, open_context_seconds);
+                let detail_rows = answer_detail_rows(&response, open_context_seconds);
                 *state.library_answer_citations.lock().unwrap() = citations;
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     if state.search_generation.load(Ordering::SeqCst) != search_generation
@@ -3007,6 +3133,10 @@ fn load_library_answer(
                     app.set_library_answer_weak_evidence(response.weak_evidence);
                     app.set_library_answer_citation_summary(response.citation_summary.into());
                     app.set_library_answer_citations(model(citation_rows));
+                    app.set_library_answer_detail_rows(model(detail_rows));
+                    app.set_expanded_answer_detail_row_index(-1);
+                    app.set_expanded_answer_detail_segment_id(0);
+                    app.set_answer_detail_viewport_y(0.0);
                     app.set_library_answer_busy(false);
                 });
             }
@@ -3028,11 +3158,16 @@ fn load_library_answer(
                     {
                         return;
                     }
-                    app.set_library_answer(message.into());
+                    app.set_library_answer(message.clone().into());
                     app.set_library_answer_model("Top evidence".into());
                     app.set_library_answer_weak_evidence(true);
                     app.set_library_answer_citation_summary(SharedString::new());
                     app.set_library_answer_citations(model(Vec::<AnswerCitationRowData>::new()));
+                    app.set_library_answer_detail_rows(model(answer_detail_rows_from_message(
+                        &message,
+                    )));
+                    app.set_expanded_answer_detail_row_index(-1);
+                    app.set_expanded_answer_detail_segment_id(0);
                     app.set_library_answer_busy(false);
                 });
             }
@@ -3717,6 +3852,200 @@ fn answer_citation_rows(
         .collect()
 }
 
+fn answer_detail_rows(
+    response: &backend::LibraryAskResponse,
+    open_context_seconds: i32,
+) -> Vec<AnswerDetailRowData> {
+    let mut rows = Vec::new();
+    let evidence_text_by_id = response
+        .evidence
+        .iter()
+        .map(|evidence| {
+            (
+                evidence.evidence_id.clone(),
+                plain_evidence_text(&evidence.snippet),
+            )
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let citation_index_by_id = response
+        .citations
+        .iter()
+        .enumerate()
+        .map(|(index, citation)| (citation.evidence_id.clone(), index))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut inserted_evidence_ids = Vec::<String>::new();
+
+    for paragraph in answer_paragraphs(&response.answer) {
+        push_answer_paragraph_row(&mut rows, paragraph.clone());
+        for evidence_id in referenced_evidence_ids(&paragraph) {
+            if inserted_evidence_ids
+                .iter()
+                .any(|seen| seen == &evidence_id)
+            {
+                continue;
+            }
+            let Some(citation_index) = citation_index_by_id.get(&evidence_id).copied() else {
+                continue;
+            };
+            push_answer_evidence_row(
+                &mut rows,
+                citation_index,
+                &response.citations[citation_index],
+                evidence_text_by_id.get(&evidence_id).map(String::as_str),
+                open_context_seconds,
+            );
+            inserted_evidence_ids.push(evidence_id);
+        }
+    }
+
+    for (citation_index, citation) in response.citations.iter().enumerate() {
+        if inserted_evidence_ids
+            .iter()
+            .any(|seen| seen == &citation.evidence_id)
+        {
+            continue;
+        }
+        push_answer_evidence_row(
+            &mut rows,
+            citation_index,
+            citation,
+            evidence_text_by_id
+                .get(&citation.evidence_id)
+                .map(String::as_str),
+            open_context_seconds,
+        );
+    }
+
+    rows
+}
+
+fn answer_detail_rows_from_message(message: &str) -> Vec<AnswerDetailRowData> {
+    let mut rows = Vec::new();
+    for paragraph in answer_paragraphs(message) {
+        push_answer_paragraph_row(&mut rows, paragraph);
+    }
+    rows
+}
+
+fn push_answer_paragraph_row(rows: &mut Vec<AnswerDetailRowData>, text: String) {
+    if text.trim().is_empty() {
+        return;
+    }
+    rows.push(AnswerDetailRowData {
+        row_index: slint_int(rows.len() as i64),
+        kind: 0,
+        citation_index: -1,
+        evidence_id: SharedString::new(),
+        text: text.into(),
+        title: SharedString::new(),
+        timestamp: SharedString::new(),
+        segment_id: 0,
+        media_id: 0,
+        start_ms: 0,
+        end_ms: 0,
+        open_url: SharedString::new(),
+        embed_url: SharedString::new(),
+        has_embed: false,
+    });
+}
+
+fn push_answer_evidence_row(
+    rows: &mut Vec<AnswerDetailRowData>,
+    citation_index: usize,
+    citation: &backend::LibraryAnswerCitation,
+    evidence_text: Option<&str>,
+    open_context_seconds: i32,
+) {
+    let open_timestamp = citation_open_timestamp(citation, open_context_seconds);
+    let open_url = citation_open_url(citation, open_context_seconds);
+    let embed_url = youtube_embed_url(&open_url, open_timestamp).unwrap_or_default();
+    rows.push(AnswerDetailRowData {
+        row_index: slint_int(rows.len() as i64),
+        kind: 1,
+        citation_index: slint_int(citation_index as i64),
+        evidence_id: citation.evidence_id.clone().into(),
+        text: evidence_text.unwrap_or("").to_string().into(),
+        title: citation.title.clone().into(),
+        timestamp: citation.timestamp.clone().into(),
+        segment_id: slint_int(citation.segment_id),
+        media_id: slint_int(citation.media_id),
+        start_ms: slint_int(citation.start_ms),
+        end_ms: slint_int(citation.end_ms),
+        open_url: open_url.into(),
+        has_embed: !embed_url.is_empty(),
+        embed_url: embed_url.into(),
+    });
+}
+
+fn answer_paragraphs(answer: &str) -> Vec<String> {
+    answer
+        .split("\n\n")
+        .flat_map(split_answer_block)
+        .map(|paragraph| paragraph.trim().to_string())
+        .filter(|paragraph| !paragraph.is_empty())
+        .collect()
+}
+
+fn split_answer_block(block: &str) -> Vec<String> {
+    let trimmed = block.trim();
+    if trimmed.chars().count() <= 240 {
+        return vec![trimmed.to_string()];
+    }
+
+    let mut paragraphs = Vec::new();
+    let mut start = 0;
+    for (index, ch) in trimmed.char_indices() {
+        if index.saturating_sub(start) < 190 || !matches!(ch, '.' | '!' | '?') {
+            continue;
+        }
+        let end = index + ch.len_utf8();
+        paragraphs.push(trimmed[start..end].trim().to_string());
+        start = end;
+        while trimmed[start..].starts_with(' ') {
+            start += 1;
+        }
+    }
+    if start < trimmed.len() {
+        paragraphs.push(trimmed[start..].trim().to_string());
+    }
+    paragraphs
+}
+
+fn referenced_evidence_ids(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut ids = Vec::new();
+    let mut index = 0;
+    while index + 3 < bytes.len() {
+        if bytes[index] != b'[' || !matches!(bytes[index + 1], b'E' | b'e') {
+            index += 1;
+            continue;
+        }
+        let mut digit_end = index + 2;
+        while digit_end < bytes.len() && bytes[digit_end].is_ascii_digit() {
+            digit_end += 1;
+        }
+        if digit_end > index + 2 && digit_end < bytes.len() && bytes[digit_end] == b']' {
+            let id = format!("E{}", &text[index + 2..digit_end]);
+            if !ids.iter().any(|seen| seen == &id) {
+                ids.push(id);
+            }
+            index = digit_end + 1;
+        } else {
+            index += 1;
+        }
+    }
+    ids
+}
+
+fn plain_evidence_text(snippet: &str) -> String {
+    snippet
+        .replace("[[", "")
+        .replace("]]", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn citation_open_timestamp(
     citation: &backend::LibraryAnswerCitation,
     open_context_seconds: i32,
@@ -4229,6 +4558,26 @@ mod tests {
     }
 
     #[test]
+    fn import_progress_format_handles_indeterminate_and_counted_updates() {
+        assert_eq!(
+            format_import_progress(&backend::ImportProgress {
+                label: "Reading YouTube collection".to_string(),
+                completed: 0,
+                total: 0,
+            }),
+            "Reading YouTube collection"
+        );
+        assert_eq!(
+            format_import_progress(&backend::ImportProgress {
+                label: "Importing YouTube videos".to_string(),
+                completed: 37,
+                total: 103,
+            }),
+            "Importing YouTube videos (37/103)"
+        );
+    }
+
+    #[test]
     fn semantic_progress_fraction_handles_indeterminate_and_clamps() {
         fn progress(completed: usize, total: usize) -> backend::SemanticSetupProgress {
             backend::SemanticSetupProgress {
@@ -4548,6 +4897,128 @@ mod tests {
             "https://www.youtube.com/watch?v=k-meLQaYP5Y&t=1908s"
         );
         assert_eq!(citation_open_timestamp(&citation, 30), TimeMs(1_894_230));
+    }
+
+    fn answer_response(answer: &str) -> backend::LibraryAskResponse {
+        backend::LibraryAskResponse {
+            answer: answer.to_string(),
+            model_key: "test-model".to_string(),
+            weak_evidence: false,
+            citations: vec![answer_citation("E1", 52), answer_citation("E2", 53)],
+            evidence: vec![
+                answer_evidence("E1", 52, "one [[selected]] parent"),
+                answer_evidence("E2", 53, "two [[selected]] parent"),
+            ],
+            citation_summary: String::new(),
+            search_warnings: Vec::new(),
+            degraded: false,
+            session_id: None,
+        }
+    }
+
+    fn answer_citation(evidence_id: &str, segment_id: i64) -> backend::LibraryAnswerCitation {
+        backend::LibraryAnswerCitation {
+            evidence_id: evidence_id.to_string(),
+            segment_id,
+            media_id: 1,
+            title: format!("Lecture {segment_id}"),
+            timestamp: "02:30".to_string(),
+            start_ms: 150_000,
+            end_ms: 153_000,
+            context_start_ms: 120_000,
+            open_url: Some("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=150s".to_string()),
+        }
+    }
+
+    fn answer_evidence(
+        evidence_id: &str,
+        segment_id: i64,
+        snippet: &str,
+    ) -> backend::LibraryAnswerEvidence {
+        backend::LibraryAnswerEvidence {
+            evidence_id: evidence_id.to_string(),
+            segment_id,
+            media_id: 1,
+            title: format!("Lecture {segment_id}"),
+            timestamp: "02:30".to_string(),
+            start_ms: 150_000,
+            end_ms: 153_000,
+            open_url: Some("https://www.youtube.com/watch?v=k-meLQaYP5Y&t=150s".to_string()),
+            snippet: snippet.to_string(),
+        }
+    }
+
+    #[test]
+    fn answer_detail_rows_interleave_cited_evidence_after_paragraphs() {
+        let rows = answer_detail_rows(
+            &answer_response("First cited paragraph [E1].\n\nSecond cited paragraph [E2]."),
+            3,
+        );
+
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].kind, 0);
+        assert_eq!(rows[1].kind, 1);
+        assert_eq!(rows[1].evidence_id, SharedString::from("E1"));
+        assert_eq!(rows[1].citation_index, 0);
+        assert_eq!(rows[2].kind, 0);
+        assert_eq!(rows[3].kind, 1);
+        assert_eq!(rows[3].evidence_id, SharedString::from("E2"));
+        assert_eq!(rows[3].citation_index, 1);
+    }
+
+    #[test]
+    fn answer_detail_rows_append_evidence_when_answer_has_no_markers() {
+        let rows = answer_detail_rows(&answer_response("Answer without evidence markers."), 3);
+
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].kind, 0);
+        assert_eq!(rows[1].evidence_id, SharedString::from("E1"));
+        assert_eq!(rows[2].evidence_id, SharedString::from("E2"));
+    }
+
+    #[test]
+    fn answer_detail_rows_do_not_duplicate_repeated_markers() {
+        let rows = answer_detail_rows(
+            &answer_response("Repeated marker [E1], then [E1] again."),
+            3,
+        );
+        let e1_count = rows
+            .iter()
+            .filter(|row| row.evidence_id == SharedString::from("E1"))
+            .count();
+
+        assert_eq!(e1_count, 1);
+        assert_eq!(rows[1].citation_index, 0);
+    }
+
+    #[test]
+    fn answer_detail_rows_append_known_evidence_after_missing_marker() {
+        let rows = answer_detail_rows(
+            &answer_response("The model cited a missing marker [E9]."),
+            3,
+        );
+
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].evidence_id, SharedString::from("E1"));
+        assert_eq!(rows[2].evidence_id, SharedString::from("E2"));
+    }
+
+    #[test]
+    fn answer_detail_rows_strip_hit_markup_and_build_embed_url() {
+        let rows = answer_detail_rows(&answer_response("Cited [E1]."), 3);
+        let evidence = rows
+            .iter()
+            .find(|row| row.evidence_id == SharedString::from("E1"))
+            .unwrap();
+
+        assert_eq!(evidence.text, SharedString::from("one selected parent"));
+        assert!(evidence.has_embed);
+        assert_eq!(
+            evidence.embed_url,
+            SharedString::from(
+                "https://www.youtube-nocookie.com/embed/k-meLQaYP5Y?start=147&rel=0&playsinline=1&origin=https%3A%2F%2Fcom.findinmedia.findinmedia"
+            )
+        );
     }
 
     #[test]

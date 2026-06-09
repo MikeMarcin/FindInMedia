@@ -65,6 +65,23 @@ export struct AnswerCitationRowData {
     open-url: string,
 }
 
+export struct AnswerDetailRowData {
+    row-index: int,
+    kind: int,
+    citation-index: int,
+    evidence-id: string,
+    text: string,
+    title: string,
+    timestamp: string,
+    segment-id: int,
+    media-id: int,
+    start-ms: int,
+    end-ms: int,
+    open-url: string,
+    embed-url: string,
+    has-embed: bool,
+}
+
 component SectionLabel inherits Text {
     in property <string> value;
     text: value;
@@ -1394,25 +1411,304 @@ component ConversationPreview inherits Rectangle {
     }
 }
 
-component LibraryAnswerCard inherits Rectangle {
-    in property <bool> busy;
-    in property <string> answer;
-    in property <string> model;
-    in property <bool> weak-evidence;
-    in property <string> citation-summary;
-    in property <[AnswerCitationRowData]> citations;
+component ResultTabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 28px;
+    width: max(74px, label-text.preferred-width + 24px);
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: root.active ? Palette.accent-background.with-alpha(82%) : Palette.border.with-alpha(36%);
+    background: root.active ? Palette.selection-background.with-alpha(24%) : #00000000;
+
+    label-text := Text {
+        text: root.label;
+        color: root.active ? Palette.foreground : Palette.foreground.with-alpha(70%);
+        font-size: 10pt;
+        font-weight: 760;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component AnswerParagraphRow inherits Rectangle {
+    in property <AnswerDetailRowData> data;
+    in property <int> edit-action: 0;
+    in property <int> edit-sequence: 0;
+    callback focus-changed(bool);
+
+    height: 48px;
+    background: #00000000;
+
+    EditTextEdit {
+        edit-action: root.edit-action;
+        edit-sequence: root.edit-sequence;
+        focus-changed(focused) => {
+            root.focus-changed(focused);
+        }
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        text: root.data.text;
+        read-only: true;
+        wrap: word-wrap;
+        font-size: 9pt;
+    }
+}
+
+component EvidenceDisclosure inherits Rectangle {
+    in property <string> label;
+    in property <bool> expanded;
+    callback clicked();
+
+    height: 22px;
+    background: #00000000;
+
+    HorizontalLayout {
+        spacing: 7px;
+        alignment: start;
+
+        Text {
+            text: root.expanded ? "v" : ">";
+            color: Palette.foreground.with-alpha(62%);
+            font-size: 8.5pt;
+            font-weight: 760;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            width: 14px;
+        }
+
+        Text {
+            text: root.label;
+            color: Palette.foreground.with-alpha(58%);
+            font-size: 8.5pt;
+            font-weight: 680;
+            vertical-alignment: center;
+        }
+    }
+
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component InlineVideoHost inherits Rectangle {
+    in property <bool> has-embed;
+    in property <string> title;
+    callback geometry-changed(float, float, float, float);
+
+    public function report-geometry() {
+        root.geometry-changed(root.absolute-position.x / 1px, root.absolute-position.y / 1px, root.width / 1px, root.height / 1px);
+    }
+
+    changed width => {
+        root.report-geometry();
+    }
+
+    changed height => {
+        root.report-geometry();
+    }
+
+    background: root.has-embed ? #050505 : Palette.control-background;
+    border-width: 1px;
+    border-color: root.has-embed ? Palette.border.with-alpha(68%) : Palette.border.with-alpha(42%);
+    border-radius: 4px;
+
+    if root.has-embed : Text {
+        text: root.title;
+        color: Palette.foreground.with-alpha(34%);
+        font-size: 10pt;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        width: parent.width - 36px;
+        x: 18px;
+    }
+
+    if !root.has-embed : Text {
+        text: "External playback";
+        color: Palette.foreground.with-alpha(54%);
+        font-size: 10pt;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component EvidenceResultRow inherits Rectangle {
+    in property <AnswerDetailRowData> data;
+    in property <bool> expanded;
+    in property <float> video-width;
+    in property <float> video-height;
+    in property <int> edit-action: 0;
+    in property <int> edit-sequence: 0;
+    callback toggled(int, int, int, int, int, string, string, string, string);
     callback open-citation(int);
     callback copy-citation-url(int);
+    callback video-host-geometry-changed(int, int, float, float, float, float);
+    callback focus-changed(bool);
 
-    private property <length> citation-row-height: 28px;
-    private property <length> citation-row-spacing: 4px;
-    private property <length> citation-content-height: root.citations.length > 0 ? root.citations.length * root.citation-row-height + (root.citations.length - 1) * root.citation-row-spacing : 0px;
-    private property <length> citation-scroll-height: min(root.citation-content-height, 108px);
-    private property <length> answer-text-height: root.citations.length > 0 ? 64px : 78px;
+    height: root.expanded ? 264px : 64px;
+    background: #00000000;
 
-    height: root.busy ? 66px : root.answer != "" ? (root.citations.length > 0 ? 150px + root.citation-scroll-height : 150px) : 0px;
-    background: root.busy || root.answer != "" ? Palette.background : #00000000;
-    border-width: root.busy || root.answer != "" ? 1px : 0px;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        height: 34px;
+        width: parent.width;
+        background: Palette.selection-background.with-alpha(30%);
+        border-width: 1px;
+        border-color: Palette.accent-background.with-alpha(68%);
+        border-radius: 7px;
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 12px;
+
+            Text {
+                text: root.data.evidence-id;
+                color: Palette.foreground;
+                font-size: 9pt;
+                font-weight: 780;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.data.timestamp;
+                color: Palette.foreground.with-alpha(88%);
+                font-size: 9pt;
+                font-weight: 720;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.data.title;
+                color: Palette.foreground.with-alpha(94%);
+                font-size: 9pt;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            CitationActionButton {
+                label: "Open";
+                enabled: root.data.open-url != "";
+                clicked => {
+                    root.open-citation(root.data.citation-index);
+                }
+            }
+            CitationActionButton {
+                label: "Copy";
+                enabled: root.data.open-url != "";
+                clicked => {
+                    root.copy-citation-url(root.data.citation-index);
+                }
+            }
+        }
+
+        TouchArea {
+            width: parent.width - 204px;
+            height: parent.height;
+            clicked => {
+                root.toggled(root.data.row-index, root.data.segment-id, root.data.media-id, root.data.start-ms, root.data.end-ms, root.data.title, root.data.timestamp, root.data.open-url, root.data.embed-url);
+            }
+        }
+    }
+
+    EvidenceDisclosure {
+        x: 4px;
+        y: 38px;
+        width: parent.width - 8px;
+        expanded: root.expanded;
+        label: root.data.evidence-id + " evidence";
+        clicked => {
+            root.toggled(root.data.row-index, root.data.segment-id, root.data.media-id, root.data.start-ms, root.data.end-ms, root.data.title, root.data.timestamp, root.data.open-url, root.data.embed-url);
+        }
+    }
+
+    if root.expanded : Rectangle {
+        x: 0px;
+        y: 68px;
+        width: parent.width;
+        height: 188px;
+        background: Palette.background.with-alpha(42%);
+        border-width: 1px;
+        border-color: Palette.border.with-alpha(34%);
+        border-radius: 7px;
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 14px;
+
+            InlineVideoHost {
+                has-embed: root.data.has-embed;
+                title: root.data.title;
+                min-width: root.video-width * 1px;
+                max-width: root.video-width * 1px;
+                min-height: root.video-height * 1px;
+                max-height: root.video-height * 1px;
+                geometry-changed(x, y, width, height) => {
+                    root.video-host-geometry-changed(root.data.row-index, root.data.segment-id, x, y, width, height);
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+
+                Text {
+                    text: root.data.evidence-id + " evidence";
+                    color: Palette.foreground.with-alpha(64%);
+                    font-size: 8.5pt;
+                    font-weight: 760;
+                }
+
+                Text {
+                    text: root.data.text;
+                    wrap: word-wrap;
+                    font-size: 9pt;
+                    color: Palette.foreground.with-alpha(90%);
+                    vertical-stretch: 1;
+                }
+            }
+        }
+    }
+}
+
+component LibraryAnswerFeed inherits Rectangle {
+    in property <bool> busy;
+    in property <string> model;
+    in property <bool> weak-evidence;
+    in property <[AnswerDetailRowData]> rows;
+    in property <int> expanded-row-index;
+    in property <float> video-width;
+    in property <float> video-height;
+    in property <int> edit-action: 0;
+    in property <int> edit-sequence: 0;
+    in-out property <length> viewport-y: 0px;
+    callback toggle-row(int, int, int, int, int, string, string, string, string);
+    callback open-citation(int);
+    callback copy-citation-url(int);
+    callback video-host-geometry-changed(int, int, float, float, float, float);
+    callback focus-changed(bool);
+    callback scrolled();
+
+    private property <length> feed-height: max(160px, root.rows.length * 76px + (root.expanded-row-index >= 0 ? 204px : 0) + 42px);
+
+    background: Palette.background;
+    border-width: 1px;
     border-color: root.busy ? Palette.accent-background.with-alpha(68%) : Palette.border.with-alpha(58%);
     border-radius: 8px;
 
@@ -1449,113 +1745,76 @@ component LibraryAnswerCard inherits Rectangle {
         }
     }
 
-    if !root.busy && root.answer != "" : VerticalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        padding-top: 12px;
-        padding-bottom: 12px;
-        spacing: 8px;
-
-        HorizontalLayout {
-            height: 18px;
-            spacing: 8px;
-
-            Text {
-                text: "Answer";
-                color: Palette.foreground.with-alpha(70%);
-                font-size: 9pt;
-                font-weight: 760;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-            }
-            Text {
-                text: root.model == "" ? (root.weak-evidence ? "weak evidence" : "") : (root.weak-evidence ? root.model + " · weak evidence" : root.model);
-                color: Palette.foreground.with-alpha(56%);
-                font-size: 8pt;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-        }
+    if !root.busy : VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 12px;
 
         Text {
-            text: root.answer;
-            color: Palette.foreground;
-            font-size: 11pt;
-            font-weight: 640;
-            wrap: word-wrap;
-            height: root.answer-text-height;
-        }
-
-        Text {
-            text: root.citation-summary;
-            color: Palette.foreground.with-alpha(66%);
-            font-size: 9pt;
+            text: root.model == "" ? (root.weak-evidence ? "weak evidence" : "") : (root.weak-evidence ? root.model + " · weak evidence" : root.model);
+            color: Palette.foreground.with-alpha(56%);
+            font-size: 8pt;
             overflow: elide;
         }
 
-        if root.citations.length > 0 : ScrollView {
-            height: root.citation-scroll-height;
+        if root.rows.length == 0 : Text {
+            text: "No detailed answer";
+            color: Palette.foreground.with-alpha(48%);
+            font-size: 10pt;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            vertical-stretch: 1;
+        }
+
+        if root.rows.length > 0 : ScrollView {
+            vertical-stretch: 1;
             viewport-width: self.visible-width;
-            viewport-height: root.citation-content-height;
+            viewport-height: root.feed-height;
+            viewport-y <=> root.viewport-y;
+            scrolled => {
+                root.scrolled();
+            }
 
             VerticalLayout {
-                width: parent.visible-width - 2px;
-                spacing: root.citation-row-spacing;
+                width: parent.visible-width - 4px;
+                spacing: 10px;
 
-                for citation[index] in root.citations : Rectangle {
-                    height: root.citation-row-height;
-                    background: Palette.selection-background.with-alpha(18%);
-                    border-width: 1px;
-                    border-color: Palette.border.with-alpha(36%);
-                    border-radius: 6px;
+                for row in root.rows : Rectangle {
+                    height: row.kind == 0 ? 48px : (row.row-index == root.expanded-row-index ? 264px : 64px);
+                    background: #00000000;
 
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 6px;
-                        spacing: 8px;
-
-                        Text {
-                            text: citation.evidence-id;
-                            color: Palette.foreground.with-alpha(78%);
-                            font-size: 8pt;
-                            font-weight: 760;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: citation.timestamp;
-                            color: Palette.foreground.with-alpha(74%);
-                            font-size: 8pt;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: citation.title;
-                            color: Palette.foreground.with-alpha(94%);
-                            font-size: 9pt;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                            vertical-alignment: center;
-                        }
-                        CitationActionButton {
-                            label: "Open";
-                            enabled: citation.open-url != "";
-                            clicked => {
-                                root.open-citation(index);
-                            }
-                        }
-                        CitationActionButton {
-                            label: "Copy";
-                            enabled: citation.open-url != "";
-                            clicked => {
-                                root.copy-citation-url(index);
-                            }
+                    if row.kind == 0 : AnswerParagraphRow {
+                        data: row;
+                        edit-action: root.edit-action;
+                        edit-sequence: root.edit-sequence;
+                        focus-changed(focused) => {
+                            root.focus-changed(focused);
                         }
                     }
 
-                    TouchArea {
-                        width: parent.width - 108px;
-                        height: parent.height;
-                        clicked => {
+                    if row.kind == 1 : EvidenceResultRow {
+                        data: row;
+                        expanded: row.row-index == root.expanded-row-index;
+                        video-width: root.video-width;
+                        video-height: root.video-height;
+                        edit-action: root.edit-action;
+                        edit-sequence: root.edit-sequence;
+                        toggled(row-index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-url, embed-url) => {
+                            root.toggle-row(row-index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-url, embed-url);
+                        }
+                        open-citation(index) => {
                             root.open-citation(index);
+                        }
+                        copy-citation-url(index) => {
+                            root.copy-citation-url(index);
+                        }
+                        video-host-geometry-changed(row-index, segment-id, x, y, width, height) => {
+                            root.video-host-geometry-changed(row-index, segment-id, x, y, width, height);
+                        }
+                        focus-changed(focused) => {
+                            root.focus-changed(focused);
                         }
                     }
                 }
@@ -2082,8 +2341,13 @@ export component AppWindow inherits Window {
     in-out property <bool> library-answer-weak-evidence: false;
     in-out property <string> library-answer-citation-summary;
     in-out property <[AnswerCitationRowData]> library-answer-citations;
+    in-out property <[AnswerDetailRowData]> library-answer-detail-rows;
+    in-out property <int> result-tab-index: 0;
+    in-out property <int> expanded-answer-detail-row-index: -1;
+    in-out property <int> expanded-answer-detail-segment-id: 0;
     in-out property <int> expanded-result-index: -1;
     in-out property <string> active-embed-url;
+    in-out property <length> answer-detail-viewport-y: 0px;
     in-out property <length> results-viewport-y: 0px;
     private property <length> result-turn-height: 124px;
     private property <length> result-turn-expanded-height: 326px;
@@ -2100,7 +2364,7 @@ export component AppWindow inherits Window {
     out property <float> results-viewport-window-y: 0;
     out property <float> results-viewport-window-width: 0;
     out property <float> results-viewport-window-height: 0;
-    out property <bool> video-host-active: root.active-view == 0 && root.selected-segment-id > 0 && root.active-embed-url != "" && root.expanded-result-index >= 0 && root.video-host-width > 1 && root.video-host-height > 1;
+    out property <bool> video-host-active: root.active-view == 0 && root.active-embed-url != "" && root.video-host-width > 1 && root.video-host-height > 1 && ((root.result-tab-index == 1 && root.selected-segment-id > 0 && root.expanded-result-index >= 0) || (root.result-tab-index == 0 && root.expanded-answer-detail-row-index >= 0 && root.expanded-answer-detail-segment-id == root.selected-segment-id));
     in-out property <[MediaRowData]> media;
     in-out property <[CollectionRowData]> collections;
     in-out property <bool> library-busy: false;
@@ -2167,6 +2431,7 @@ export component AppWindow inherits Window {
     callback open-selected();
     callback open-selected-chapter();
     callback copy-selected-url();
+    callback toggle-answer-detail-row(int, int, int, int, int, string, string, string, string);
     callback open-library-answer-citation(int);
     callback copy-library-answer-citation-url(int);
     callback open-media(int);
@@ -2176,6 +2441,16 @@ export component AppWindow inherits Window {
 
     function update-video-host-geometry(segment-id: int, x: float, y: float, width: float, height: float) {
         if segment-id == root.selected-segment-id {
+            root.video-host-x = x;
+            root.video-host-y = y;
+            root.video-host-width = width;
+            root.video-host-height = height;
+            root.video-host-changed();
+        }
+    }
+
+    function update-detail-video-host-geometry(row-index: int, segment-id: int, x: float, y: float, width: float, height: float) {
+        if row-index == root.expanded-answer-detail-row-index && segment-id == root.selected-segment-id {
             root.video-host-x = x;
             root.video-host-y = y;
             root.video-host-width = width;
@@ -2216,6 +2491,14 @@ export component AppWindow inherits Window {
         root.video-host-changed();
     }
 
+    changed expanded-answer-detail-row-index => {
+        root.video-host-changed();
+    }
+
+    changed result-tab-index => {
+        root.video-host-changed();
+    }
+
     changed selected-segment-id => {
         root.reset-video-host-geometry();
     }
@@ -2225,6 +2508,10 @@ export component AppWindow inherits Window {
     }
 
     changed results-viewport-y => {
+        root.video-host-changed();
+    }
+
+    changed answer-detail-viewport-y => {
         root.video-host-changed();
     }
 
@@ -2388,36 +2675,31 @@ export component AppWindow inherits Window {
                             spacing: 10px;
 
                             HorizontalLayout {
-                                height: 32px;
+                                height: 30px;
                                 spacing: 8px;
 
-                                Text {
-                                    text: "Results";
-                                    font-size: 15pt;
-                                    font-weight: 820;
-                                    horizontal-stretch: 1;
-                                    vertical-alignment: center;
+                                ResultTabButton {
+                                    label: "Detailed";
+                                    active: root.result-tab-index == 0;
+                                    clicked => {
+                                        root.result-tab-index = 0;
+                                    }
                                 }
+                                ResultTabButton {
+                                    label: "Simple";
+                                    active: root.result-tab-index == 1;
+                                    clicked => {
+                                        root.result-tab-index = 1;
+                                    }
+                                }
+
+                                Rectangle { horizontal-stretch: 1; }
+
                                 Text {
                                     text: "\{root.results.length}";
                                     color: Palette.foreground.with-alpha(52%);
                                     font-size: 11pt;
                                     vertical-alignment: center;
-                                }
-                            }
-
-                            LibraryAnswerCard {
-                                busy: root.library-answer-busy;
-                                answer: root.library-answer;
-                                model: root.library-answer-model;
-                                weak-evidence: root.library-answer-weak-evidence;
-                                citation-summary: root.library-answer-citation-summary;
-                                citations: root.library-answer-citations;
-                                open-citation(index) => {
-                                    root.open-library-answer-citation(index);
-                                }
-                                copy-citation-url(index) => {
-                                    root.copy-library-answer-citation-url(index);
                                 }
                             }
 
@@ -2432,7 +2714,40 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                results_scroll := ScrollView {
+                                if root.result-tab-index == 0 : LibraryAnswerFeed {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    busy: root.library-answer-busy;
+                                    model: root.library-answer-model;
+                                    weak-evidence: root.library-answer-weak-evidence;
+                                    rows: root.library-answer-detail-rows;
+                                    expanded-row-index: root.expanded-answer-detail-row-index;
+                                    video-width: 288;
+                                    video-height: 162;
+                                    edit-action: root.edit-command-action;
+                                    edit-sequence: root.edit-command-sequence;
+                                    viewport-y <=> root.answer-detail-viewport-y;
+                                    toggle-row(row-index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-url, embed-url) => {
+                                        root.toggle-answer-detail-row(row-index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-url, embed-url);
+                                    }
+                                    open-citation(index) => {
+                                        root.open-library-answer-citation(index);
+                                    }
+                                    copy-citation-url(index) => {
+                                        root.copy-library-answer-citation-url(index);
+                                    }
+                                    video-host-geometry-changed(row-index, segment-id, x, y, width, height) => {
+                                        root.update-detail-video-host-geometry(row-index, segment-id, x, y, width, height);
+                                    }
+                                    focus-changed(focused) => {
+                                        root.text-input-focused = focused;
+                                    }
+                                    scrolled => {
+                                        root.video-host-changed();
+                                    }
+                                }
+
+                                if root.result-tab-index == 1 : results_scroll := ScrollView {
                                     width: parent.width;
                                     height: parent.height;
                                     viewport-width: self.visible-width;

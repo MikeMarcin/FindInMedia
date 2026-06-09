@@ -5,7 +5,7 @@ use fim_core::{CollectionId, MediaId, TimeMs, TrackId};
 use fim_db::{Database, NewCollection, NewMediaItem, NewTextTrack};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use url::Url;
@@ -48,6 +48,13 @@ pub struct YoutubePlaylistImportSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YoutubePlaylistImportProgress {
+    pub label: String,
+    pub completed: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaylistVideoImportStatus {
     pub position: usize,
     pub url: String,
@@ -82,6 +89,12 @@ struct YoutubePlaylistMetadata {
 struct YoutubePlaylistEntry {
     id: Option<String>,
     url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum YoutubePlaylistImportTarget {
+    Video(YoutubePlaylistEntry),
+    FailedExpansion { url: String, error: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,7 +137,48 @@ pub fn is_supported_youtube_playlist_url(input: &str) -> bool {
     let has_video = url
         .query_pairs()
         .any(|(key, value)| key == "v" && !value.is_empty());
-    has_list && (url.path() == "/playlist" || (url.path() == "/watch" && !has_video))
+    let is_playlist_url =
+        has_list && (url.path() == "/playlist" || (url.path() == "/watch" && !has_video));
+    is_playlist_url || is_youtube_courses_tab_url(&url)
+}
+
+fn is_youtube_courses_tab_url(url: &Url) -> bool {
+    let Some(mut segments) = url.path_segments() else {
+        return false;
+    };
+    let segments = segments
+        .by_ref()
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
+    segments.len() >= 2 && segments.last().is_some_and(|segment| *segment == "courses")
+}
+
+fn youtube_collection_kind(url: &str) -> &'static str {
+    Url::parse(url)
+        .ok()
+        .filter(is_youtube_courses_tab_url)
+        .map(|_| "youtube_channel")
+        .unwrap_or("youtube_playlist")
+}
+
+fn youtube_collection_source_id(metadata: &YoutubePlaylistMetadata, url: &str) -> String {
+    let Ok(url) = Url::parse(url) else {
+        return metadata.id.clone();
+    };
+    if !is_youtube_courses_tab_url(&url) {
+        return metadata.id.clone();
+    }
+
+    let tab = url
+        .path_segments()
+        .and_then(|segments| {
+            segments
+                .filter(|segment| !segment.is_empty())
+                .next_back()
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "courses".to_string());
+    format!("{}:{tab}", metadata.id)
 }
 
 pub fn import_youtube_video(
@@ -143,11 +197,42 @@ pub fn import_youtube_playlist(
     import_youtube_playlist_with_runner(database, data_dir, &ExternalToolRunner, options)
 }
 
+pub fn import_youtube_playlist_with_progress(
+    database: &mut Database,
+    data_dir: &Path,
+    options: YoutubePlaylistImportOptions,
+    progress: &mut dyn FnMut(YoutubePlaylistImportProgress),
+) -> Result<YoutubePlaylistImportSummary> {
+    import_youtube_playlist_with_runner_and_progress(
+        database,
+        data_dir,
+        &ExternalToolRunner,
+        options,
+        progress,
+    )
+}
+
 pub fn import_youtube_playlist_with_runner<R: ToolRunner>(
     database: &mut Database,
     data_dir: &Path,
     runner: &R,
     options: YoutubePlaylistImportOptions,
+) -> Result<YoutubePlaylistImportSummary> {
+    import_youtube_playlist_with_runner_and_progress(
+        database,
+        data_dir,
+        runner,
+        options,
+        &mut |_| {},
+    )
+}
+
+pub fn import_youtube_playlist_with_runner_and_progress<R: ToolRunner>(
+    database: &mut Database,
+    data_dir: &Path,
+    runner: &R,
+    options: YoutubePlaylistImportOptions,
+    progress: &mut dyn FnMut(YoutubePlaylistImportProgress),
 ) -> Result<YoutubePlaylistImportSummary> {
     if !is_supported_youtube_playlist_url(&options.url) {
         bail!("not a supported YouTube playlist URL: {}", options.url);
@@ -165,11 +250,8 @@ pub fn import_youtube_playlist_with_runner<R: ToolRunner>(
     fs::create_dir_all(&incoming_dir)
         .with_context(|| format!("creating {}", incoming_dir.display()))?;
 
-    let args = yt_dlp_playlist_args(&options.url);
-    let output = runner
-        .run("yt-dlp", &args, Some(&incoming_dir))
-        .context("yt-dlp failed while importing YouTube playlist metadata")?;
-    let metadata = parse_playlist_metadata(&output.stdout)?;
+    emit_playlist_progress(progress, "Reading YouTube collection", 0, 0);
+    let metadata = fetch_playlist_metadata(runner, &options.url, &incoming_dir)?;
     let playlist_dir = data_dir
         .join("artifacts")
         .join("youtube")
@@ -185,8 +267,8 @@ pub fn import_youtube_playlist_with_runner<R: ToolRunner>(
     .with_context(|| format!("writing {}", metadata_artifact_path.display()))?;
 
     let collection_id = database.upsert_collection(&NewCollection {
-        kind: "youtube_playlist".to_string(),
-        source_id: Some(metadata.id.clone()),
+        kind: youtube_collection_kind(&options.url).to_string(),
+        source_id: Some(youtube_collection_source_id(&metadata, &options.url)),
         source_url: metadata
             .webpage_url
             .clone()
@@ -196,69 +278,43 @@ pub fn import_youtube_playlist_with_runner<R: ToolRunner>(
         metadata_json: metadata.raw.to_string(),
     })?;
 
-    let mut statuses = Vec::new();
-    for (position, entry) in metadata
-        .entries
-        .iter()
-        .take(options.limit.unwrap_or(usize::MAX))
-        .enumerate()
-    {
-        if !options.refresh {
-            if let Some(entry_id) = &entry.id {
-                if let Some(media_id) = database.find_media_by_source("youtube", entry_id)? {
-                    database.link_collection_item(
-                        collection_id,
-                        media_id,
-                        Some(position as i64),
-                    )?;
-                    statuses.push(PlaylistVideoImportStatus {
-                        position,
-                        url: entry.url.clone(),
-                        media_id: Some(media_id),
-                        indexed: true,
-                        skipped: true,
-                        error: None,
-                    });
-                    continue;
-                }
-            }
-        }
+    let mut targets = Vec::new();
+    let mut expanded_collection_urls = HashSet::new();
+    emit_playlist_progress(
+        progress,
+        "Expanding YouTube collection",
+        0,
+        metadata.entries.len(),
+    );
+    collect_playlist_import_targets(
+        runner,
+        &incoming_dir,
+        &options,
+        &metadata.entries,
+        &mut targets,
+        &mut expanded_collection_urls,
+        progress,
+        0,
+    )?;
 
-        match import_youtube_video_with_runner(
+    let mut statuses = Vec::new();
+    emit_playlist_progress(progress, "Importing YouTube videos", 0, targets.len());
+    for target in &targets {
+        import_playlist_target(
             database,
             data_dir,
             runner,
-            YoutubeImportOptions {
-                url: entry.url.clone(),
-                language: options.language.clone(),
-                refresh: options.refresh,
-            },
-        ) {
-            Ok(summary) => {
-                database.link_collection_item(
-                    collection_id,
-                    summary.media_id,
-                    Some(position as i64),
-                )?;
-                statuses.push(PlaylistVideoImportStatus {
-                    position,
-                    url: entry.url.clone(),
-                    media_id: Some(summary.media_id),
-                    indexed: summary.indexed,
-                    skipped: false,
-                    error: None,
-                });
-            }
-            Err(error) if is_canceled_import(&error) => return Err(error),
-            Err(error) => statuses.push(PlaylistVideoImportStatus {
-                position,
-                url: entry.url.clone(),
-                media_id: None,
-                indexed: false,
-                skipped: false,
-                error: Some(format!("{error:#}")),
-            }),
-        }
+            &options,
+            collection_id,
+            target,
+            &mut statuses,
+        )?;
+        emit_playlist_progress(
+            progress,
+            "Importing YouTube videos",
+            statuses.len(),
+            targets.len(),
+        );
     }
 
     let imported_count = statuses
@@ -280,6 +336,171 @@ pub fn import_youtube_playlist_with_runner<R: ToolRunner>(
         videos: statuses,
         metadata_artifact_path: metadata_artifact_path.to_string_lossy().into_owned(),
     })
+}
+
+fn fetch_playlist_metadata<R: ToolRunner>(
+    runner: &R,
+    url: &str,
+    incoming_dir: &Path,
+) -> Result<YoutubePlaylistMetadata> {
+    let args = yt_dlp_playlist_args(url);
+    let output = runner
+        .run("yt-dlp", &args, Some(incoming_dir))
+        .with_context(|| {
+            format!("yt-dlp failed while importing YouTube playlist metadata for {url}")
+        })?;
+    parse_playlist_metadata(&output.stdout)
+}
+
+fn emit_playlist_progress(
+    progress: &mut dyn FnMut(YoutubePlaylistImportProgress),
+    label: &str,
+    completed: usize,
+    total: usize,
+) {
+    progress(YoutubePlaylistImportProgress {
+        label: label.to_string(),
+        completed,
+        total,
+    });
+}
+
+fn collect_playlist_import_targets<R: ToolRunner>(
+    runner: &R,
+    incoming_dir: &Path,
+    options: &YoutubePlaylistImportOptions,
+    entries: &[YoutubePlaylistEntry],
+    targets: &mut Vec<YoutubePlaylistImportTarget>,
+    expanded_collection_urls: &mut HashSet<String>,
+    progress: &mut dyn FnMut(YoutubePlaylistImportProgress),
+    depth: usize,
+) -> Result<()> {
+    const MAX_NESTED_PLAYLIST_DEPTH: usize = 3;
+
+    for entry in entries {
+        if options.limit.is_some_and(|limit| targets.len() >= limit) {
+            break;
+        }
+
+        if is_supported_youtube_playlist_url(&entry.url) && depth < MAX_NESTED_PLAYLIST_DEPTH {
+            if !expanded_collection_urls.insert(entry.url.clone()) {
+                continue;
+            }
+
+            emit_playlist_progress(
+                progress,
+                "Expanding nested YouTube collection",
+                expanded_collection_urls.len(),
+                0,
+            );
+
+            match fetch_playlist_metadata(runner, &entry.url, incoming_dir) {
+                Ok(metadata) => {
+                    collect_playlist_import_targets(
+                        runner,
+                        incoming_dir,
+                        options,
+                        &metadata.entries,
+                        targets,
+                        expanded_collection_urls,
+                        progress,
+                        depth + 1,
+                    )?;
+                }
+                Err(error) if is_canceled_import(&error) => return Err(error),
+                Err(error) => targets.push(YoutubePlaylistImportTarget::FailedExpansion {
+                    url: entry.url.clone(),
+                    error: format!("{error:#}"),
+                }),
+            }
+            continue;
+        }
+
+        targets.push(YoutubePlaylistImportTarget::Video(entry.clone()));
+    }
+
+    Ok(())
+}
+
+fn import_playlist_target<R: ToolRunner>(
+    database: &mut Database,
+    data_dir: &Path,
+    runner: &R,
+    options: &YoutubePlaylistImportOptions,
+    collection_id: CollectionId,
+    target: &YoutubePlaylistImportTarget,
+    statuses: &mut Vec<PlaylistVideoImportStatus>,
+) -> Result<()> {
+    let position = statuses.len();
+    let entry = match target {
+        YoutubePlaylistImportTarget::Video(entry) => entry,
+        YoutubePlaylistImportTarget::FailedExpansion { url, error } => {
+            statuses.push(PlaylistVideoImportStatus {
+                position,
+                url: url.clone(),
+                media_id: None,
+                indexed: false,
+                skipped: false,
+                error: Some(error.clone()),
+            });
+            return Ok(());
+        }
+    };
+
+    if !options.refresh {
+        if let Some(entry_id) = &entry.id {
+            if let Some(media_id) = database.find_media_by_source("youtube", entry_id)? {
+                database.link_collection_item(collection_id, media_id, Some(position as i64))?;
+                statuses.push(PlaylistVideoImportStatus {
+                    position,
+                    url: entry.url.clone(),
+                    media_id: Some(media_id),
+                    indexed: true,
+                    skipped: true,
+                    error: None,
+                });
+                return Ok(());
+            }
+        }
+    }
+
+    match import_youtube_video_with_runner(
+        database,
+        data_dir,
+        runner,
+        YoutubeImportOptions {
+            url: entry.url.clone(),
+            language: options.language.clone(),
+            refresh: options.refresh,
+        },
+    ) {
+        Ok(summary) => {
+            database.link_collection_item(
+                collection_id,
+                summary.media_id,
+                Some(position as i64),
+            )?;
+            statuses.push(PlaylistVideoImportStatus {
+                position,
+                url: entry.url.clone(),
+                media_id: Some(summary.media_id),
+                indexed: summary.indexed,
+                skipped: false,
+                error: None,
+            });
+        }
+        Err(error) if is_canceled_import(&error) => return Err(error),
+        Err(error) => statuses.push(PlaylistVideoImportStatus {
+            position,
+            url: entry.url.clone(),
+            media_id: None,
+            indexed: false,
+            skipped: false,
+            error: Some(format!("{error:#}")),
+        }),
+    }
+
+    Ok(())
 }
 
 fn is_canceled_import(error: &anyhow::Error) -> bool {
@@ -680,17 +901,28 @@ fn parse_playlist_entry(entry: &Value) -> Option<YoutubePlaylistEntry> {
                 .filter(|url| !url.starts_with("http"))
         })
         .map(str::to_string);
-    let url = entry
+    let explicit_url = entry
         .get("webpage_url")
         .or_else(|| entry.get("original_url"))
         .and_then(Value::as_str)
-        .map(str::to_string)
         .or_else(|| {
-            id.as_ref()
-                .map(|id| format!("https://www.youtube.com/watch?v={id}"))
-        })?;
+            entry
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|url| url.starts_with("http"))
+        })
+        .map(str::to_string);
+    let url = explicit_url.or_else(|| id.as_deref().map(youtube_entry_url_from_id))?;
 
     Some(YoutubePlaylistEntry { id, url })
+}
+
+fn youtube_entry_url_from_id(id: &str) -> String {
+    if id.to_ascii_uppercase().starts_with("PL") {
+        format!("https://www.youtube.com/playlist?list={id}")
+    } else {
+        format!("https://www.youtube.com/watch?v={id}")
+    }
 }
 
 fn discover_caption_candidates(
@@ -1089,6 +1321,9 @@ mod tests {
         assert!(is_supported_youtube_playlist_url(
             "https://www.youtube.com/watch?list=PL123"
         ));
+        assert!(is_supported_youtube_playlist_url(
+            "https://www.youtube.com/@A9Videos/courses"
+        ));
         assert!(!is_supported_youtube_playlist_url(
             "https://www.youtube.com/watch?v=abc123&list=PL123"
         ));
@@ -1416,6 +1651,112 @@ mod tests {
         assert!(scoped[0]
             .collection_titles
             .contains(&"Netcode Playlist".to_string()));
+    }
+
+    #[test]
+    fn imports_channel_courses_by_expanding_nested_playlists() {
+        let mut database = Database::open_in_memory().unwrap();
+        let data_dir = tempfile::tempdir().unwrap();
+        let courses_metadata = serde_json::json!({
+            "id": "UC123",
+            "title": "Example Channel - Courses",
+            "webpage_url": "https://www.youtube.com/@Example/courses",
+            "entries": [
+                {
+                    "id": "PLCOURSE1",
+                    "title": "Course One",
+                    "url": "https://www.youtube.com/playlist?list=PLCOURSE1",
+                    "ie_key": "YoutubeTab"
+                }
+            ]
+        });
+        let course_metadata = serde_json::json!({
+            "id": "PLCOURSE1",
+            "title": "Course One",
+            "webpage_url": "https://www.youtube.com/playlist?list=PLCOURSE1",
+            "entries": [
+                {
+                    "id": "video1",
+                    "title": "Course One Part 1",
+                    "url": "https://www.youtube.com/watch?v=video1",
+                    "ie_key": "Youtube"
+                }
+            ]
+        });
+        let video_metadata = serde_json::json!({
+            "id": "video1",
+            "title": "Course One Part 1",
+            "webpage_url": "https://www.youtube.com/watch?v=video1",
+            "subtitles": {"en": [{"ext": "vtt"}]}
+        });
+        let runner = SequentialFakeRunner {
+            calls: RefCell::new(Vec::new()),
+            responses: RefCell::new(VecDeque::from(vec![
+                FakeResponse {
+                    stdout: courses_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: course_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: video_metadata.to_string(),
+                    caption_name: None,
+                    caption_body: String::new(),
+                },
+                FakeResponse {
+                    stdout: String::new(),
+                    caption_name: Some("video1.en.vtt".to_string()),
+                    caption_body: "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\ncourse material.\n"
+                        .to_string(),
+                },
+            ])),
+        };
+
+        let mut progress_updates = Vec::new();
+        let summary = import_youtube_playlist_with_runner_and_progress(
+            &mut database,
+            data_dir.path(),
+            &runner,
+            YoutubePlaylistImportOptions {
+                url: "https://www.youtube.com/@Example/courses".to_string(),
+                language: "en".to_string(),
+                refresh: false,
+                limit: None,
+            },
+            &mut |progress| progress_updates.push(progress),
+        )
+        .unwrap();
+
+        assert_eq!(summary.title, "Example Channel - Courses");
+        assert_eq!(summary.imported_count, 1);
+        assert_eq!(summary.failed_count, 0);
+        assert_eq!(
+            summary.videos[0].url,
+            "https://www.youtube.com/watch?v=video1"
+        );
+        assert_eq!(
+            database.list_collections().unwrap()[0].kind,
+            "youtube_channel"
+        );
+        assert_eq!(runner.calls.borrow().len(), 4);
+        assert_eq!(
+            runner.calls.borrow()[1].last().unwrap(),
+            "https://www.youtube.com/playlist?list=PLCOURSE1"
+        );
+        assert!(progress_updates.contains(&YoutubePlaylistImportProgress {
+            label: "Importing YouTube videos".to_string(),
+            completed: 0,
+            total: 1,
+        }));
+        assert!(progress_updates.contains(&YoutubePlaylistImportProgress {
+            label: "Importing YouTube videos".to_string(),
+            completed: 1,
+            total: 1,
+        }));
     }
 
     #[test]

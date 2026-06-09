@@ -12,11 +12,12 @@ use fim_export::{
 };
 use fim_ingest::external_tool::{sanitize_args, tool_search_summary};
 use fim_ingest::{
-    import_local_caption, import_local_media_with_runner, import_youtube_playlist_with_runner,
-    import_youtube_video_with_runner, is_supported_media_path, is_supported_youtube_playlist_url,
-    is_supported_youtube_url, resolve_tool_program, ExternalToolError, ExternalToolRunner,
-    ImportCaptionOptions, ImportLocalMediaOptions, ToolOutput, ToolRunner, YoutubeImportOptions,
-    YoutubeImportSummary, YoutubePlaylistImportOptions, YoutubePlaylistImportSummary,
+    import_local_caption, import_local_media_with_runner,
+    import_youtube_playlist_with_runner_and_progress, import_youtube_video_with_runner,
+    is_supported_media_path, is_supported_youtube_playlist_url, is_supported_youtube_url,
+    resolve_tool_program, ExternalToolError, ExternalToolRunner, ImportCaptionOptions,
+    ImportLocalMediaOptions, ToolOutput, ToolRunner, YoutubeImportOptions, YoutubeImportSummary,
+    YoutubePlaylistImportOptions, YoutubePlaylistImportProgress, YoutubePlaylistImportSummary,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -151,6 +152,13 @@ pub struct ImportRequest {
     pub whisper_model: Option<String>,
     pub whisper_command: Option<String>,
     pub ffmpeg_command: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportProgress {
+    pub label: String,
+    pub completed: usize,
+    pub total: usize,
 }
 
 struct CancellableToolRunner {
@@ -1166,15 +1174,32 @@ fn load_library_training_documents(
 
 #[allow(dead_code)]
 pub fn import_source(request: ImportRequest) -> Result<ImportResponse> {
-    import_source_with_runner(request, &ExternalToolRunner)
+    import_source_with_progress(request, &mut |_| {})
 }
 
+pub fn import_source_with_progress(
+    request: ImportRequest,
+    progress: &mut dyn FnMut(ImportProgress),
+) -> Result<ImportResponse> {
+    import_source_with_runner(request, &ExternalToolRunner, progress)
+}
+
+#[allow(dead_code)]
 pub fn import_source_with_cancel(
     request: ImportRequest,
     cancel_requested: Arc<AtomicBool>,
 ) -> Result<ImportResponse> {
     let runner = CancellableToolRunner { cancel_requested };
-    import_source_with_runner(request, &runner)
+    import_source_with_runner(request, &runner, &mut |_| {})
+}
+
+pub fn import_source_with_cancel_and_progress(
+    request: ImportRequest,
+    cancel_requested: Arc<AtomicBool>,
+    progress: &mut dyn FnMut(ImportProgress),
+) -> Result<ImportResponse> {
+    let runner = CancellableToolRunner { cancel_requested };
+    import_source_with_runner(request, &runner, progress)
 }
 
 pub fn is_import_canceled(error: &anyhow::Error) -> bool {
@@ -1188,6 +1213,7 @@ pub fn is_import_canceled(error: &anyhow::Error) -> bool {
 fn import_source_with_runner<R: ToolRunner>(
     request: ImportRequest,
     runner: &R,
+    progress: &mut dyn FnMut(ImportProgress),
 ) -> Result<ImportResponse> {
     let data_dir = resolve_data_dir()?;
     fs::create_dir_all(&data_dir)
@@ -1197,7 +1223,14 @@ fn import_source_with_runner<R: ToolRunner>(
     let refresh = request.refresh.unwrap_or(false);
 
     if is_supported_youtube_playlist_url(&request.input) {
-        return playlist_response(import_youtube_playlist_with_runner(
+        let mut youtube_progress = |update: YoutubePlaylistImportProgress| {
+            progress(ImportProgress {
+                label: update.label,
+                completed: update.completed,
+                total: update.total,
+            });
+        };
+        return playlist_response(import_youtube_playlist_with_runner_and_progress(
             &mut database,
             &data_dir,
             runner,
@@ -1207,6 +1240,7 @@ fn import_source_with_runner<R: ToolRunner>(
                 refresh,
                 limit: request.limit,
             },
+            &mut youtube_progress,
         )?);
     }
 
