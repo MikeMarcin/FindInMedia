@@ -99,11 +99,17 @@ pub struct LocalLlmStatusResponse {
     pub current: bool,
     pub provider: String,
     pub model_key: Option<String>,
+    pub model_options: Vec<String>,
     pub running: bool,
     pub model_installed: bool,
     pub ready: bool,
     pub summary: String,
     pub diagnostic: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
+struct DesktopLocalAiSettings {
+    ollama_model: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -692,7 +698,7 @@ pub fn local_llm_status() -> Result<LocalLlmStatusResponse> {
             .zip(current_fingerprint.as_ref())
             .map(|(manifest_sha, current_fingerprint)| manifest_sha == &current_fingerprint.sha256)
             .unwrap_or(false);
-        let config = fim_semantic::LocalAnswerRuntimeConfig::from_env(manifest.as_ref());
+        let config = local_answer_runtime_config(manifest.as_ref());
         let mut status = local_ai_runtime_status(&config, true);
         status.trained = manifest.is_some();
         status.current = current;
@@ -713,6 +719,7 @@ pub fn local_llm_status() -> Result<LocalLlmStatusResponse> {
             current: false,
             provider: "Evidence-only".to_string(),
             model_key: None,
+            model_options: Vec::new(),
             running: false,
             model_installed: false,
             ready: true,
@@ -723,6 +730,17 @@ pub fn local_llm_status() -> Result<LocalLlmStatusResponse> {
             ),
         })
     }
+}
+
+pub fn set_local_llm_model(model: &str) -> Result<LocalLlmStatusResponse> {
+    let model = model.trim();
+    if model.is_empty() {
+        bail!("local AI response model cannot be empty");
+    }
+    let mut settings = load_desktop_local_ai_settings()?;
+    settings.ollama_model = Some(model.to_string());
+    save_desktop_local_ai_settings(&settings)?;
+    local_llm_status()
 }
 
 pub fn export_local_llm_training_data() -> Result<LocalLlmTrainingExportResponse> {
@@ -772,7 +790,7 @@ pub fn export_local_llm_training_data() -> Result<LocalLlmTrainingExportResponse
 #[cfg(feature = "local-llm")]
 pub fn setup_local_ai() -> Result<LocalLlmStatusResponse> {
     let (manifest, manifest_diagnostic) = local_llm_training_manifest_for_status()?;
-    let config = fim_semantic::LocalAnswerRuntimeConfig::from_env(manifest.as_ref());
+    let config = local_answer_runtime_config(manifest.as_ref());
 
     if config.backend != fim_semantic::LocalAnswerBackend::Ollama {
         let mut status = local_ai_runtime_status(&config, true);
@@ -834,6 +852,25 @@ pub fn setup_local_ai() -> Result<LocalLlmStatusResponse> {
 }
 
 #[cfg(feature = "local-llm")]
+fn local_answer_runtime_config(
+    manifest: Option<&fim_semantic::LocalLlmTrainingManifest>,
+) -> fim_semantic::LocalAnswerRuntimeConfig {
+    let mut config = fim_semantic::LocalAnswerRuntimeConfig::from_env(manifest);
+    if config.backend == fim_semantic::LocalAnswerBackend::Ollama {
+        if let Ok(settings) = load_desktop_local_ai_settings() {
+            if let Some(model) = settings
+                .ollama_model
+                .map(|model| model.trim().to_string())
+                .filter(|model| !model.is_empty())
+            {
+                config.ollama_model = model;
+            }
+        }
+    }
+    config
+}
+
+#[cfg(feature = "local-llm")]
 fn local_ai_runtime_status(
     config: &fim_semantic::LocalAnswerRuntimeConfig,
     check_advanced_health: bool,
@@ -845,6 +882,7 @@ fn local_ai_runtime_status(
             current: false,
             provider: "Evidence-only".to_string(),
             model_key: None,
+            model_options: Vec::new(),
             running: true,
             model_installed: true,
             ready: true,
@@ -858,12 +896,14 @@ fn local_ai_runtime_status(
                     let model_installed = models
                         .iter()
                         .any(|model| model.eq_ignore_ascii_case(&config.ollama_model));
+                    let model_options = local_ai_model_options(&config.ollama_model, &models);
                     LocalLlmStatusResponse {
                         compiled: true,
                         trained: false,
                         current: false,
                         provider: "Ollama".to_string(),
                         model_key: Some(config.ollama_model.clone()),
+                        model_options,
                         running: true,
                         model_installed,
                         ready: model_installed,
@@ -881,6 +921,7 @@ fn local_ai_runtime_status(
                     current: false,
                     provider: "Ollama".to_string(),
                     model_key: Some(config.ollama_model.clone()),
+                    model_options: local_ai_model_options(&config.ollama_model, &[]),
                     running: false,
                     model_installed: false,
                     ready: false,
@@ -921,6 +962,11 @@ fn local_ai_runtime_status(
                 current: false,
                 provider: "OpenAI-compatible".to_string(),
                 model_key: config.advanced_model_key.clone(),
+                model_options: config
+                    .advanced_model_key
+                    .clone()
+                    .map(|model| vec![model])
+                    .unwrap_or_default(),
                 running: ready,
                 model_installed: ready,
                 ready,
@@ -1526,7 +1572,7 @@ fn now_timestamp() -> String {
 fn local_llm_answer_provider() -> std::result::Result<AnswerProviderSelection, LocalAiProviderError>
 {
     let manifest = trusted_local_llm_training_manifest();
-    let config = fim_semantic::LocalAnswerRuntimeConfig::from_env(manifest.as_ref());
+    let config = local_answer_runtime_config(manifest.as_ref());
 
     match config.backend {
         fim_semantic::LocalAnswerBackend::EvidenceOnly => {
@@ -2273,6 +2319,61 @@ fn open_database() -> Result<Database> {
     Database::open(&db_path(&data_dir))
 }
 
+fn load_desktop_local_ai_settings() -> Result<DesktopLocalAiSettings> {
+    let path = desktop_local_ai_settings_path()?;
+    if !path.is_file() {
+        return Ok(DesktopLocalAiSettings::default());
+    }
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("reading local AI settings {}", path.display()))?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("parsing local AI settings {}", path.display()))
+}
+
+fn save_desktop_local_ai_settings(settings: &DesktopLocalAiSettings) -> Result<()> {
+    let path = desktop_local_ai_settings_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| {
+            format!("creating local AI settings directory {}", parent.display())
+        })?;
+    }
+    fs::write(
+        &path,
+        serde_json::to_string_pretty(settings).context("serializing local AI settings")?,
+    )
+    .with_context(|| format!("writing local AI settings {}", path.display()))
+}
+
+fn desktop_local_ai_settings_path() -> Result<PathBuf> {
+    Ok(resolve_data_dir()?.join("local-ai-settings.json"))
+}
+
+#[cfg(feature = "local-llm")]
+fn local_ai_model_options(selected_model: &str, installed_models: &[String]) -> Vec<String> {
+    let mut options = Vec::new();
+    push_unique_model_option(&mut options, selected_model);
+    push_unique_model_option(&mut options, fim_semantic::DEFAULT_OLLAMA_MODEL);
+    let mut installed = installed_models.to_vec();
+    installed.sort_by_key(|model| model.to_ascii_lowercase());
+    for model in installed {
+        push_unique_model_option(&mut options, &model);
+    }
+    options
+}
+
+#[cfg(feature = "local-llm")]
+fn push_unique_model_option(options: &mut Vec<String>, model: &str) {
+    let model = model.trim();
+    if model.is_empty()
+        || options
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(model))
+    {
+        return;
+    }
+    options.push(model.to_string());
+}
+
 fn resolve_data_dir() -> Result<PathBuf> {
     #[cfg(test)]
     if let Some(path) = std::env::var_os("FINDINMEDIA_TEST_DATA_DIR") {
@@ -2968,6 +3069,27 @@ mod tests {
         assert!(status.summary.contains("library tuning metadata"));
         assert!(!status.summary.contains("8080"));
         assert!(!status.summary.contains("/v1/chat/completions"));
+    }
+
+    #[cfg(feature = "local-llm")]
+    #[test]
+    fn selected_response_model_is_loaded_from_desktop_settings() {
+        let env = TestBackendEnv::new();
+        std::env::set_var("FINDINMEDIA_OLLAMA_BASE_URL", "http://127.0.0.1:1");
+
+        let status = set_local_llm_model("llama3.2:3b").unwrap();
+        let saved = fs::read_to_string(env.data_dir().join("local-ai-settings.json")).unwrap();
+
+        assert_eq!(status.model_key.as_deref(), Some("llama3.2:3b"));
+        assert!(status
+            .model_options
+            .iter()
+            .any(|model| model == "llama3.2:3b"));
+        assert!(status
+            .model_options
+            .iter()
+            .any(|model| model == fim_semantic::DEFAULT_OLLAMA_MODEL));
+        assert!(saved.contains("llama3.2:3b"));
     }
 
     #[cfg(feature = "local-llm")]

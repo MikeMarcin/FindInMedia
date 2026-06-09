@@ -941,6 +941,12 @@ fn wire_callbacks(
 
     let app_weak = app.as_weak();
     let settings_weak = settings.as_weak();
+    settings.on_select_local_llm_model(move |model| {
+        select_local_llm_model(app_weak.clone(), settings_weak.clone(), model.to_string());
+    });
+
+    let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
     let state_for_semantic = state.clone();
     settings.on_setup_semantic_index(move || {
         setup_semantic_index(
@@ -1359,13 +1365,23 @@ fn apply_semantic_status_to_app(app: &AppWindow, status: &backend::SemanticStatu
 fn apply_local_llm_status_to_app(app: &AppWindow, status: &backend::LocalLlmStatusResponse) {
     app.set_local_llm_status(local_llm_summary(status).into());
     app.set_local_llm_provider(status.provider.clone().into());
-    app.set_local_llm_model(
-        status
-            .model_key
-            .clone()
-            .unwrap_or_else(|| "None".to_string())
-            .into(),
-    );
+    let selected_model = status
+        .model_key
+        .clone()
+        .unwrap_or_else(|| "None".to_string());
+    app.set_local_llm_model(selected_model.clone().into());
+    let model_options = status
+        .model_options
+        .iter()
+        .map(|model| SharedString::from(model.clone()))
+        .collect::<Vec<_>>();
+    let selected_index = model_options
+        .iter()
+        .position(|model| model.as_str().eq_ignore_ascii_case(&selected_model))
+        .map(|index| index as i32)
+        .unwrap_or(-1);
+    app.set_local_llm_model_options(model(model_options));
+    app.set_local_llm_model_index(selected_index);
     app.set_local_llm_running(status.running);
     app.set_local_llm_model_installed(status.model_installed);
     app.set_local_llm_ready(status.ready);
@@ -1777,6 +1793,97 @@ fn setup_local_ai(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>) {
                     app.set_error_message(message.into());
                     if let Some(settings) = settings_weak.upgrade() {
                         settings.set_settings_message("Local AI setup failed".into());
+                        settings.set_settings_message_is_error(true);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn select_local_llm_model(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    model: String,
+) {
+    let model = model.trim().to_string();
+    if model.is_empty() {
+        return;
+    }
+    diagnostics::info(
+        "localAi",
+        "localAi.modelSelectionStarted",
+        diagnostics::fields([("model", LogField::public_string(model.clone()))]),
+    );
+    if let Some(app) = weak.upgrade() {
+        app.set_local_llm_busy(true);
+        app.set_status_message(format!("Selecting response model {model}").into());
+        if let Some(settings) = settings_weak.upgrade() {
+            settings.set_local_llm_busy(true);
+            settings.set_settings_message(format!("Selecting {model}").into());
+            settings.set_settings_message_is_error(false);
+        }
+    }
+
+    thread::spawn(move || {
+        let response = backend::set_local_llm_model(&model);
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            app.set_local_llm_busy(false);
+            if let Some(settings) = settings_weak.upgrade() {
+                settings.set_local_llm_busy(false);
+            }
+            match response {
+                Ok(status) => {
+                    diagnostics::info(
+                        "localAi",
+                        "localAi.modelSelectionFinished",
+                        diagnostics::fields([
+                            ("model", LogField::public_string(model.clone())),
+                            ("ready", LogField::public_bool(status.ready)),
+                            (
+                                "modelInstalled",
+                                LogField::public_bool(status.model_installed),
+                            ),
+                        ]),
+                    );
+                    let ready = status.ready;
+                    apply_local_llm_status_to_app(&app, &status);
+                    app.set_status_message(
+                        if ready {
+                            format!("Response model selected: {model}")
+                        } else {
+                            format!("Response model selected: {model}; install it to use Local AI")
+                        }
+                        .into(),
+                    );
+                    app.set_error_message(SharedString::new());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        sync_settings_from_app(&app, &settings);
+                        settings.set_settings_message(
+                            if ready {
+                                format!("Response model selected: {model}")
+                            } else {
+                                format!("{model} needs installation")
+                            }
+                            .into(),
+                        );
+                        settings.set_settings_message_is_error(false);
+                    }
+                }
+                Err(error) => {
+                    let message = format!("Response model selection failed: {error:#}");
+                    diagnostics::warning(
+                        "localAi",
+                        "localAi.modelSelectionFailed",
+                        diagnostics::fields([
+                            ("model", LogField::public_string(model.clone())),
+                            ("error", LogField::error(format!("{error:#}"))),
+                        ]),
+                    );
+                    app.set_status_message(message.clone().into());
+                    app.set_error_message(message.clone().into());
+                    if let Some(settings) = settings_weak.upgrade() {
+                        settings.set_settings_message(message.into());
                         settings.set_settings_message_is_error(true);
                     }
                 }
@@ -3374,6 +3481,8 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_local_llm_status(app.get_local_llm_status());
     settings.set_local_llm_provider(app.get_local_llm_provider());
     settings.set_local_llm_model(app.get_local_llm_model());
+    settings.set_local_llm_model_options(app.get_local_llm_model_options());
+    settings.set_local_llm_model_index(app.get_local_llm_model_index());
     settings.set_local_llm_running(app.get_local_llm_running());
     settings.set_local_llm_model_installed(app.get_local_llm_model_installed());
     settings.set_local_llm_ready(app.get_local_llm_ready());
@@ -3395,6 +3504,8 @@ fn apply_settings_to_app(app: &AppWindow, settings: &SettingsWindow) {
     app.set_cleanup_command(settings.get_cleanup_command());
     app.set_cleanup_args(settings.get_cleanup_args());
     app.set_cleanup_model(settings.get_cleanup_model());
+    app.set_local_llm_model(settings.get_local_llm_model());
+    app.set_local_llm_model_index(settings.get_local_llm_model_index());
 }
 
 fn library_update(media: &[MediaSummary], collections: &[CollectionSummary]) -> LibraryUpdate {
@@ -3992,6 +4103,7 @@ mod tests {
                 current: false,
                 provider: provider.to_string(),
                 model_key: Some("qwen3:4b-instruct".to_string()),
+                model_options: vec!["qwen3:4b-instruct".to_string()],
                 running,
                 model_installed,
                 ready,
@@ -4027,6 +4139,7 @@ mod tests {
                 current: false,
                 provider: "Evidence-only".to_string(),
                 model_key: None,
+                model_options: Vec::new(),
                 running: false,
                 model_installed: false,
                 ready: true,

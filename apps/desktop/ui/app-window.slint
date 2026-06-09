@@ -416,6 +416,8 @@ export component SettingsWindow inherits Window {
     in-out property <string> local-llm-status: "Checking";
     in-out property <string> local-llm-provider: "Ollama";
     in-out property <string> local-llm-model: "qwen3:4b-instruct";
+    in-out property <[string]> local-llm-model-options: ["qwen3:4b-instruct"];
+    in-out property <int> local-llm-model-index: 0;
     in-out property <bool> local-llm-running: false;
     in-out property <bool> local-llm-model-installed: false;
     in-out property <bool> local-llm-ready: false;
@@ -435,6 +437,7 @@ export component SettingsWindow inherits Window {
     callback setup-dependency-tool(string);
     callback refresh-local-llm-status();
     callback setup-local-ai();
+    callback select-local-llm-model(string);
     callback setup-semantic-index();
     callback add-local-semantic-model();
     callback export-local-llm-training();
@@ -821,6 +824,15 @@ export component SettingsWindow inherits Window {
                                 badge: root.local-llm-model-installed ? "Installed" : "Needed";
                                 badge-tone: root.local-llm-model-installed ? 1 : 2;
                             }
+                            if root.local-llm-model-options.length > 0 : ComboBox {
+                                model: root.local-llm-model-options;
+                                current-index <=> root.local-llm-model-index;
+                                enabled: !root.local-llm-busy;
+                                selected(value) => {
+                                    root.local-llm-model = value;
+                                    root.select-local-llm-model(value);
+                                }
+                            }
                             Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
                             SettingsRow {
                                 label: "Status";
@@ -839,7 +851,7 @@ export component SettingsWindow inherits Window {
                                     }
                                 }
                                 Button {
-                                    text: root.local-llm-running && !root.local-llm-model-installed ? "Install Recommended Model" : "Setup Local AI";
+                                    text: root.local-llm-running && !root.local-llm-model-installed ? "Install Selected Model" : "Setup Local AI";
                                     enabled: !root.local-llm-busy;
                                     clicked => {
                                         root.setup-local-ai();
@@ -1892,6 +1904,8 @@ export component AppWindow inherits Window {
     in-out property <string> local-llm-status: "Checking";
     in-out property <string> local-llm-provider: "Ollama";
     in-out property <string> local-llm-model: "qwen3:4b-instruct";
+    in-out property <[string]> local-llm-model-options: ["qwen3:4b-instruct"];
+    in-out property <int> local-llm-model-index: 0;
     in-out property <bool> local-llm-running: false;
     in-out property <bool> local-llm-model-installed: false;
     in-out property <bool> local-llm-ready: false;
