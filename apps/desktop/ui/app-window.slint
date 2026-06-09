@@ -376,6 +376,34 @@ component StatusBadge inherits Rectangle {
     }
 }
 
+component CitationActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    width: 58px;
+    height: 26px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.enabled ? Palette.border.with-alpha(78%) : Palette.border.with-alpha(30%);
+    background: root.enabled ? Palette.control-background : Palette.control-background.with-alpha(52%);
+
+    Text {
+        text: root.label;
+        color: root.enabled ? Palette.foreground.with-alpha(94%) : Palette.foreground.with-alpha(42%);
+        font-size: 9pt;
+        font-weight: 740;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if root.enabled : TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 component SettingsRow inherits Rectangle {
     in property <string> label;
     in property <string> detail;
@@ -1507,15 +1535,15 @@ component LibraryAnswerCard inherits Rectangle {
                             horizontal-stretch: 1;
                             vertical-alignment: center;
                         }
-                        Button {
-                            text: "Open";
+                        CitationActionButton {
+                            label: "Open";
                             enabled: citation.open-url != "";
                             clicked => {
                                 root.open-citation(index);
                             }
                         }
-                        Button {
-                            text: "Copy";
+                        CitationActionButton {
+                            label: "Copy";
                             enabled: citation.open-url != "";
                             clicked => {
                                 root.copy-citation-url(index);
