@@ -1380,27 +1380,53 @@ component LibraryAnswerCard inherits Rectangle {
     private property <length> citation-row-spacing: 4px;
     private property <length> citation-content-height: root.citations.length > 0 ? root.citations.length * root.citation-row-height + (root.citations.length - 1) * root.citation-row-spacing : 0px;
     private property <length> citation-scroll-height: min(root.citation-content-height, 108px);
+    private property <length> answer-text-height: root.citations.length > 0 ? 64px : 78px;
 
-    height: root.busy ? 54px : root.answer != "" ? (root.citations.length > 0 ? 118px + root.citation-scroll-height : 118px) : 0px;
-    background: root.busy || root.answer != "" ? Palette.control-background : #00000000;
+    height: root.busy ? 66px : root.answer != "" ? (root.citations.length > 0 ? 150px + root.citation-scroll-height : 150px) : 0px;
+    background: root.busy || root.answer != "" ? Palette.background : #00000000;
     border-width: root.busy || root.answer != "" ? 1px : 0px;
-    border-color: Palette.border.with-alpha(44%);
+    border-color: root.busy ? Palette.accent-background.with-alpha(68%) : Palette.border.with-alpha(58%);
     border-radius: 8px;
 
-    if root.busy : Text {
-        text: "Answering from retrieved evidence...";
-        color: Palette.foreground.with-alpha(58%);
-        font-size: 10pt;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    if root.busy : HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 10px;
+        alignment: center;
+
+        Spinner {
+            width: 18px;
+            height: 18px;
+        }
+
+        VerticalLayout {
+            spacing: 3px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: "Preparing detailed result";
+                color: Palette.foreground.with-alpha(88%);
+                font-size: 10.5pt;
+                font-weight: 740;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "Checking the top retrieved evidence";
+                color: Palette.foreground.with-alpha(58%);
+                font-size: 8.5pt;
+                overflow: elide;
+            }
+        }
     }
 
     if !root.busy && root.answer != "" : VerticalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-top: 10px;
-        padding-bottom: 10px;
-        spacing: 6px;
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
 
         HorizontalLayout {
             height: 18px;
@@ -1408,7 +1434,7 @@ component LibraryAnswerCard inherits Rectangle {
 
             Text {
                 text: "Answer";
-                color: Palette.foreground.with-alpha(62%);
+                color: Palette.foreground.with-alpha(70%);
                 font-size: 9pt;
                 font-weight: 760;
                 horizontal-stretch: 1;
@@ -1416,7 +1442,7 @@ component LibraryAnswerCard inherits Rectangle {
             }
             Text {
                 text: root.model == "" ? (root.weak-evidence ? "weak evidence" : "") : (root.weak-evidence ? root.model + " · weak evidence" : root.model);
-                color: Palette.foreground.with-alpha(46%);
+                color: Palette.foreground.with-alpha(56%);
                 font-size: 8pt;
                 overflow: elide;
                 vertical-alignment: center;
@@ -1426,16 +1452,16 @@ component LibraryAnswerCard inherits Rectangle {
         Text {
             text: root.answer;
             color: Palette.foreground;
-            font-size: 10.5pt;
-            font-weight: 560;
+            font-size: 11pt;
+            font-weight: 640;
             wrap: word-wrap;
-            height: 42px;
+            height: root.answer-text-height;
         }
 
         Text {
             text: root.citation-summary;
-            color: Palette.foreground.with-alpha(52%);
-            font-size: 8.5pt;
+            color: Palette.foreground.with-alpha(66%);
+            font-size: 9pt;
             overflow: elide;
         }
 
@@ -1450,9 +1476,9 @@ component LibraryAnswerCard inherits Rectangle {
 
                 for citation[index] in root.citations : Rectangle {
                     height: root.citation-row-height;
-                    background: Palette.control-background.with-alpha(52%);
+                    background: Palette.selection-background.with-alpha(18%);
                     border-width: 1px;
-                    border-color: Palette.border.with-alpha(28%);
+                    border-color: Palette.border.with-alpha(36%);
                     border-radius: 6px;
 
                     HorizontalLayout {
@@ -1462,21 +1488,21 @@ component LibraryAnswerCard inherits Rectangle {
 
                         Text {
                             text: citation.evidence-id;
-                            color: Palette.foreground.with-alpha(60%);
+                            color: Palette.foreground.with-alpha(78%);
                             font-size: 8pt;
                             font-weight: 760;
                             vertical-alignment: center;
                         }
                         Text {
                             text: citation.timestamp;
-                            color: Palette.foreground.with-alpha(60%);
+                            color: Palette.foreground.with-alpha(74%);
                             font-size: 8pt;
                             vertical-alignment: center;
                         }
                         Text {
                             text: citation.title;
-                            color: Palette.foreground.with-alpha(82%);
-                            font-size: 8.5pt;
+                            color: Palette.foreground.with-alpha(94%);
+                            font-size: 9pt;
                             overflow: elide;
                             horizontal-stretch: 1;
                             vertical-alignment: center;
@@ -1570,14 +1596,6 @@ component VideoHost inherits Rectangle {
         root.geometry-changed(root.absolute-position.x / 1px, root.absolute-position.y / 1px, root.width / 1px, root.height / 1px);
     }
 
-    init => {
-        root.report-geometry();
-    }
-
-    changed absolute-position => {
-        root.report-geometry();
-    }
-
     changed width => {
         root.report-geometry();
     }
@@ -1617,14 +1635,6 @@ component GeometryProbe inherits Rectangle {
 
     public function report-geometry() {
         root.geometry-changed(root.absolute-position.x / 1px, root.absolute-position.y / 1px, root.width / 1px, root.height / 1px);
-    }
-
-    init => {
-        root.report-geometry();
-    }
-
-    changed absolute-position => {
-        root.report-geometry();
     }
 
     changed width => {
@@ -2709,7 +2719,7 @@ export component AppWindow inherits Window {
                     alignment: start;
 
                     Text {
-                        text: root.error-message != "" ? root.error-message : root.status-message != "" ? root.status-message + " • " + root.media-count : root.search-busy ? "Searching • " + root.media-count : root.results.length == 1 ? "1 result • " + root.media-count : root.results.length > 1 ? "\{root.results.length} results • " + root.media-count : root.media-count;
+                        text: root.error-message != "" ? root.error-message : root.status-message != "" ? root.status-message + " • " + root.media-count : root.search-busy ? "Searching • " + root.media-count : root.library-answer-busy ? "Preparing detailed result • " + root.media-count : root.results.length == 1 ? "1 result • " + root.media-count : root.results.length > 1 ? "\{root.results.length} results • " + root.media-count : root.media-count;
                         color: root.error-message != "" ? #d4483b : Palette.foreground.with-alpha(56%);
                         font-size: 10pt;
                         font-weight: 600;

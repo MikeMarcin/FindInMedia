@@ -2894,15 +2894,25 @@ fn load_library_answer(
         .fetch_add(1, Ordering::SeqCst)
         + 1;
 
-    if let Some(app) = weak.upgrade() {
+    state.library_answer_citations.lock().unwrap().clear();
+
+    let state_for_busy = state.clone();
+    let _ = weak.upgrade_in_event_loop(move |app| {
+        if state_for_busy.search_generation.load(Ordering::SeqCst) != search_generation
+            || state_for_busy
+                .library_answer_generation
+                .load(Ordering::SeqCst)
+                != answer_generation
+        {
+            return;
+        }
         app.set_library_answer_busy(true);
         app.set_library_answer(SharedString::new());
         app.set_library_answer_model(SharedString::new());
         app.set_library_answer_weak_evidence(false);
         app.set_library_answer_citation_summary(SharedString::new());
         app.set_library_answer_citations(model(Vec::<AnswerCitationRowData>::new()));
-    }
-    state.library_answer_citations.lock().unwrap().clear();
+    });
 
     diagnostics::info(
         "answer",
