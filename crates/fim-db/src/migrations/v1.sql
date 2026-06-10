@@ -115,6 +115,117 @@ CREATE INDEX IF NOT EXISTS idx_segment_media_time
 CREATE INDEX IF NOT EXISTS idx_segment_track_time
   ON segment(track_id, start_ms, end_ms);
 
+CREATE TABLE IF NOT EXISTS speaker (
+  id INTEGER PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  canonical_name TEXT,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS speaker_alias (
+  id INTEGER PRIMARY KEY,
+  speaker_id INTEGER NOT NULL REFERENCES speaker(id) ON DELETE CASCADE,
+  alias TEXT NOT NULL,
+  normalized_alias TEXT NOT NULL,
+  scope_kind TEXT NOT NULL CHECK(scope_kind IN ('global', 'collection', 'media', 'channel')),
+  scope_id TEXT,
+  confidence REAL NOT NULL DEFAULT 1.0,
+  source TEXT NOT NULL CHECK(source IN ('user', 'metadata', 'vtt', 'diarization', 'inference')),
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_speaker_alias_scope_unique
+  ON speaker_alias(normalized_alias, scope_kind, COALESCE(scope_id, ''));
+
+CREATE INDEX IF NOT EXISTS idx_speaker_alias_normalized
+  ON speaker_alias(normalized_alias);
+
+CREATE TABLE IF NOT EXISTS media_speaker_hint (
+  id INTEGER PRIMARY KEY,
+  media_id INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+  speaker_id INTEGER NOT NULL REFERENCES speaker(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK(role IN ('primary_speaker', 'host', 'guest', 'speaker', 'source', 'unknown')),
+  confidence REAL NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('user', 'metadata', 'vtt', 'diarization', 'inference')),
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE(media_id, speaker_id, role, source)
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_speaker_hint_media
+  ON media_speaker_hint(media_id);
+
+CREATE INDEX IF NOT EXISTS idx_media_speaker_hint_speaker
+  ON media_speaker_hint(speaker_id);
+
+CREATE TABLE IF NOT EXISTS collection_speaker_hint (
+  id INTEGER PRIMARY KEY,
+  collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+  speaker_id INTEGER NOT NULL REFERENCES speaker(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK(role IN ('primary_speaker', 'host', 'guest', 'speaker', 'source', 'unknown')),
+  confidence REAL NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('user', 'metadata', 'vtt', 'diarization', 'inference')),
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE(collection_id, speaker_id, role, source)
+);
+
+CREATE INDEX IF NOT EXISTS idx_collection_speaker_hint_collection
+  ON collection_speaker_hint(collection_id);
+
+CREATE INDEX IF NOT EXISTS idx_collection_speaker_hint_speaker
+  ON collection_speaker_hint(speaker_id);
+
+CREATE TABLE IF NOT EXISTS speaker_turn (
+  id INTEGER PRIMARY KEY,
+  media_id INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+  track_id INTEGER REFERENCES text_track(id) ON DELETE CASCADE,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  local_speaker_label TEXT NOT NULL,
+  speaker_id INTEGER REFERENCES speaker(id) ON DELETE SET NULL,
+  confidence REAL NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('vtt_voice_tag', 'diarization', 'manual', 'metadata')),
+  model_key TEXT,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  CHECK(end_ms > start_ms)
+);
+
+CREATE INDEX IF NOT EXISTS idx_speaker_turn_media_time
+  ON speaker_turn(media_id, start_ms, end_ms);
+
+CREATE INDEX IF NOT EXISTS idx_speaker_turn_speaker
+  ON speaker_turn(speaker_id);
+
+CREATE TABLE IF NOT EXISTS cue_speaker_assignment (
+  cue_id INTEGER NOT NULL REFERENCES cue(id) ON DELETE CASCADE,
+  speaker_turn_id INTEGER NOT NULL REFERENCES speaker_turn(id) ON DELETE CASCADE,
+  speaker_id INTEGER REFERENCES speaker(id) ON DELETE SET NULL,
+  overlap_ms INTEGER NOT NULL,
+  confidence REAL NOT NULL,
+  PRIMARY KEY(cue_id, speaker_turn_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cue_speaker_assignment_speaker
+  ON cue_speaker_assignment(speaker_id);
+
+CREATE TABLE IF NOT EXISTS segment_speaker_summary (
+  segment_id INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+  primary_speaker_id INTEGER REFERENCES speaker(id) ON DELETE SET NULL,
+  primary_local_speaker_label TEXT,
+  speaker_count INTEGER NOT NULL,
+  confidence REAL NOT NULL,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_segment_speaker_summary_primary
+  ON segment_speaker_summary(primary_speaker_id);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS segment_fts USING fts5(
   normalized_text,
   content='segment',

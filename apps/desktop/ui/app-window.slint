@@ -502,11 +502,16 @@ component GeneralSettingsRow inherits Rectangle {
     in property <string> secondary-action-label: "";
     in property <bool> primary-action-enabled: true;
     in property <bool> secondary-action-enabled: true;
+    in property <length> row-height: 50px;
+    in property <bool> detail-wrap: false;
+    in property <bool> progress-visible: false;
+    in property <string> progress-label: "";
+    in property <float> progress-fraction: 0.0;
     callback primary-action-requested();
     callback secondary-action-requested();
 
-    min-height: 50px;
-    max-height: 50px;
+    min-height: root.row-height;
+    max-height: root.row-height;
     background: #00000000;
     private property <length> row-padding: 14px;
     private property <length> control-gap: 8px;
@@ -518,12 +523,13 @@ component GeneralSettingsRow inherits Rectangle {
     private property <length> secondary-button-x: root.control-width - root.secondary-button-width;
     private property <length> primary-button-x: root.secondary-action-label != "" ? root.secondary-button-x - root.control-gap - root.button-width : root.control-width - root.button-width;
     private property <length> badge-x: root.primary-action-label != "" ? root.primary-button-x - root.control-gap - root.badge-width : root.control-width - root.badge-width;
+    private property <length> text-width: max(20px, root.control-x - root.row-padding - 12px);
 
     Text {
         text: root.label;
         x: root.row-padding;
         y: 7px;
-        width: max(20px, root.control-x - root.row-padding - 12px);
+        width: root.text-width;
         font-size: 10pt;
         font-weight: 720;
         color: Palette.foreground.with-alpha(88%);
@@ -533,15 +539,58 @@ component GeneralSettingsRow inherits Rectangle {
         text: root.detail;
         x: root.row-padding;
         y: 25px;
-        width: max(20px, root.control-x - root.row-padding - 12px);
+        height: root.progress-visible ? 34px : max(16px, root.row-height - 31px);
+        width: root.text-width;
         color: Palette.foreground.with-alpha(60%);
         font-size: 9pt;
-        overflow: elide;
+        wrap: root.detail-wrap ? word-wrap : no-wrap;
+        overflow: root.detail-wrap ? clip : elide;
+    }
+
+    if root.progress-visible && root.progress-fraction <= 0 : HorizontalLayout {
+        x: root.row-padding;
+        y: root.row-height - 28px;
+        width: root.text-width;
+        height: 18px;
+        spacing: 6px;
+        alignment: center;
+
+        Spinner {
+            width: 14px;
+            height: 14px;
+            indeterminate: true;
+        }
+        Text {
+            text: root.progress-label;
+            color: Palette.foreground.with-alpha(66%);
+            font-size: 8.5pt;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.progress-visible && root.progress-fraction > 0 : VerticalLayout {
+        x: root.row-padding;
+        y: root.row-height - 31px;
+        width: root.text-width;
+        height: 24px;
+        spacing: 4px;
+
+        Text {
+            text: root.progress-label;
+            color: Palette.foreground.with-alpha(66%);
+            font-size: 8.5pt;
+            overflow: elide;
+        }
+        InlineProgressBar {
+            fraction: root.progress-fraction;
+        }
     }
 
     Rectangle {
         x: root.control-x;
-        y: 11px;
+        y: (root.row-height - 28px) / 2;
         width: root.control-width;
         height: 28px;
         background: #00000000;
@@ -578,6 +627,88 @@ component GeneralSettingsRow inherits Rectangle {
     }
 }
 
+component SetupSuggestionBanner inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> primary-label: "Install";
+    in property <string> dismiss-label: "Not Now";
+    in property <bool> enabled: true;
+    callback primary-action-requested();
+    callback dismiss-requested();
+
+    height: 68px;
+    background: Palette.control-background;
+    border-width: 1px;
+    border-color: Palette.border.with-alpha(36%);
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 12px;
+        alignment: center;
+
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: 6px;
+            background: Palette.alternate-background;
+            border-width: 1px;
+            border-color: Palette.border.with-alpha(42%);
+
+            Text {
+                text: "S";
+                color: Palette.foreground.with-alpha(72%);
+                font-size: 10pt;
+                font-weight: 780;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+
+            Text {
+                text: root.title;
+                color: Palette.foreground.with-alpha(90%);
+                font-size: 10.5pt;
+                font-weight: 760;
+                overflow: elide;
+            }
+            Text {
+                text: root.detail;
+                color: Palette.foreground.with-alpha(62%);
+                font-size: 9pt;
+                wrap: word-wrap;
+                max-height: 32px;
+            }
+        }
+
+        Button {
+            text: root.primary-label;
+            enabled: root.enabled;
+            min-width: 82px;
+            max-height: 30px;
+            clicked => {
+                root.primary-action-requested();
+            }
+        }
+
+        Button {
+            text: root.dismiss-label;
+            enabled: root.enabled;
+            min-width: 92px;
+            max-height: 30px;
+            clicked => {
+                root.dismiss-requested();
+            }
+        }
+    }
+}
+
 export component SettingsWindow inherits Window {
     title: "Settings";
     icon: @image-url("../assets/FindInMedia.png");
@@ -606,8 +737,11 @@ export component SettingsWindow inherits Window {
     in-out property <string> cleanup-args;
     in-out property <string> cleanup-model;
     in-out property <string> database-path: "Loading";
+    in-out property <string> database-display-path: "Loading";
     in-out property <string> data-dir: "Loading";
+    in-out property <string> data-dir-display-path: "Loading";
     in-out property <string> diagnostic-log-dir: "Loading";
+    in-out property <string> diagnostic-log-display-path: "Loading";
     in-out property <string> ytdlp-status: "Checking";
     in-out property <bool> ytdlp-available: false;
     in-out property <string> ffmpeg-status: "Checking";
@@ -615,6 +749,9 @@ export component SettingsWindow inherits Window {
     in-out property <string> semantic-status: "Checking";
     in-out property <string> semantic-status-badge: "Checking";
     in-out property <int> semantic-status-tone: 0;
+    in-out property <string> speaker-source-status: "Checking";
+    in-out property <string> speaker-source-status-badge: "Checking";
+    in-out property <int> speaker-source-status-tone: 0;
     in-out property <string> local-llm-status: "Checking";
     in-out property <string> local-llm-provider: "Ollama";
     in-out property <string> local-llm-model: "qwen3:4b-instruct";
@@ -630,7 +767,7 @@ export component SettingsWindow inherits Window {
     in-out property <string> settings-message;
     in-out property <bool> settings-message-is-error: false;
     private property <length> settings-content-height:
-        root.active-section == 0 ? 430px
+        root.active-section == 0 ? (root.semantic-progress-visible ? 554px : 530px)
         : root.active-section == 1 ? 166px
         : root.active-section == 2 ? 340px
         : root.active-section == 3 ? 330px
@@ -744,7 +881,7 @@ export component SettingsWindow inherits Window {
                                 spacing: 0px;
 
                                 SettingsCard {
-                                    min-height: 426px;
+                                    min-height: root.semantic-progress-visible ? 550px : 526px;
 
                                     VerticalLayout {
                                         padding-top: 10px;
@@ -753,7 +890,7 @@ export component SettingsWindow inherits Window {
 
                                         GeneralSettingsRow {
                                             label: "Database";
-                                            detail: root.database-path;
+                                            detail: root.database-display-path;
                                             primary-action-label: "Copy";
                                             secondary-action-label: "Reveal";
                                             primary-action-requested => {
@@ -766,7 +903,7 @@ export component SettingsWindow inherits Window {
                                         Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
                                         GeneralSettingsRow {
                                             label: "Data directory";
-                                            detail: root.data-dir;
+                                            detail: root.data-dir-display-path;
                                             primary-action-label: "Copy";
                                             secondary-action-label: "Reveal";
                                             primary-action-requested => {
@@ -779,7 +916,7 @@ export component SettingsWindow inherits Window {
                                         Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
                                         GeneralSettingsRow {
                                             label: "Diagnostic logs";
-                                            detail: root.diagnostic-log-dir;
+                                            detail: root.diagnostic-log-display-path;
                                             primary-action-label: "Copy";
                                             secondary-action-label: "Reveal";
                                             primary-action-requested => {
@@ -827,6 +964,11 @@ export component SettingsWindow inherits Window {
                                         GeneralSettingsRow {
                                             label: "Semantic";
                                             detail: root.semantic-status;
+                                            row-height: root.semantic-progress-visible ? 98px : 74px;
+                                            detail-wrap: true;
+                                            progress-visible: root.semantic-progress-visible;
+                                            progress-label: root.semantic-progress-label;
+                                            progress-fraction: root.semantic-progress-fraction;
                                             badge: root.semantic-status-badge;
                                             badge-tone: root.semantic-status-tone;
                                             primary-action-label: root.semantic-busy ? "Working" : root.semantic-action-label;
@@ -834,6 +976,15 @@ export component SettingsWindow inherits Window {
                                             primary-action-requested => {
                                                 root.setup-semantic-index();
                                             }
+                                        }
+                                        Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
+                                        GeneralSettingsRow {
+                                            label: "Speaker/source evidence";
+                                            detail: root.speaker-source-status;
+                                            row-height: 74px;
+                                            detail-wrap: true;
+                                            badge: root.speaker-source-status-badge;
+                                            badge-tone: root.speaker-source-status-tone;
                                         }
                                         Rectangle { height: 1px; background: Palette.border.with-alpha(20%); }
                                         GeneralSettingsRow {
@@ -2406,6 +2557,11 @@ export component AppWindow inherits Window {
     in-out property <bool> semantic-progress-visible: false;
     in-out property <string> semantic-progress-label;
     in-out property <float> semantic-progress-fraction: 0.0;
+    in-out property <bool> semantic-setup-suggestion-visible: false;
+    in-out property <bool> semantic-setup-suggestion-dismissed: false;
+    in-out property <string> speaker-source-status: "Checking";
+    in-out property <string> speaker-source-status-badge: "Checking";
+    in-out property <int> speaker-source-status-tone: 0;
     in-out property <string> local-llm-status: "Checking";
     in-out property <string> local-llm-provider: "Ollama";
     in-out property <string> local-llm-model: "qwen3:4b-instruct";
@@ -2459,6 +2615,8 @@ export component AppWindow inherits Window {
     callback open-media(int);
     callback export-selected();
     callback open-settings();
+    callback setup-semantic-index();
+    callback dismiss-semantic-setup-suggestion();
     callback quit-requested();
 
     function update-video-host-geometry(segment-id: int, x: float, y: float, width: float, height: float) {
@@ -2652,6 +2810,20 @@ export component AppWindow inherits Window {
                         background: Palette.border.with-alpha(22%);
                     }
 
+                    if root.semantic-setup-suggestion-visible && !root.semantic-busy : SetupSuggestionBanner {
+                        title: "Semantic search";
+                        detail: "Install the local semantic index to improve recall for natural language searches.";
+                        primary-label: "Install";
+                        dismiss-label: "Not Now";
+                        enabled: !root.semantic-busy;
+                        primary-action-requested => {
+                            root.setup-semantic-index();
+                        }
+                        dismiss-requested => {
+                            root.dismiss-semantic-setup-suggestion();
+                        }
+                    }
+
                     if root.error-message != "" : Rectangle {
                         height: 34px;
                         background: #8b1f1f28;
@@ -2666,150 +2838,159 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if root.results.length == 0 : Rectangle {
+                    results_area := Rectangle {
                         vertical-stretch: 1;
                         background: Palette.alternate-background;
 
-                        if root.search-query != "" || root.search-busy : Text {
-                            text: root.search-busy ? "Searching" : "No results";
-                            color: Palette.foreground.with-alpha(48%);
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            font-size: 11pt;
+                        GeometryProbe {
+                            x: root.results.length > 0 ? 14px : 0px;
+                            y: root.results.length > 0 ? 54px : 0px;
+                            width: root.results.length > 0 ? parent.width - 28px : parent.width;
+                            height: root.results.length > 0 ? parent.height - 68px : parent.height;
+                            geometry-changed(x, y, width, height) => {
+                                root.update-results-viewport-geometry(x, y, width, height);
+                            }
                         }
 
-                        if root.search-query == "" && !root.search-busy : Text {
-                            text: "Search spoken media";
-                            color: Palette.foreground.with-alpha(54%);
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            font-size: 16pt;
-                            font-weight: 760;
-                        }
-                    }
+                        if root.results.length == 0 : Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            background: #00000000;
 
-                    if root.results.length > 0 : Rectangle {
-                        vertical-stretch: 1;
-                        background: Palette.alternate-background;
-
-                        VerticalLayout {
-                            padding: 14px;
-                            spacing: 10px;
-
-                            HorizontalLayout {
-                                height: 30px;
-                                spacing: 8px;
-
-                                ResultTabButton {
-                                    label: "Detailed";
-                                    active: root.result-tab-index == 0;
-                                    clicked => {
-                                        root.result-tab-index = 0;
-                                    }
-                                }
-                                ResultTabButton {
-                                    label: "Simple";
-                                    active: root.result-tab-index == 1;
-                                    clicked => {
-                                        root.result-tab-index = 1;
-                                    }
-                                }
-
-                                Rectangle { horizontal-stretch: 1; }
-
-                                Text {
-                                    text: "\{root.results.length}";
-                                    color: Palette.foreground.with-alpha(52%);
-                                    font-size: 11pt;
-                                    vertical-alignment: center;
-                                }
+                            if root.search-query != "" || root.search-busy : Text {
+                                text: root.search-busy ? "Searching" : "No results";
+                                color: Palette.foreground.with-alpha(48%);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                font-size: 11pt;
                             }
 
-                            results_viewport := Rectangle {
-                                vertical-stretch: 1;
+                            if root.search-query == "" && !root.search-busy : Text {
+                                text: "Search spoken media";
+                                color: Palette.foreground.with-alpha(54%);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                font-size: 16pt;
+                                font-weight: 760;
+                            }
+                        }
 
-                                GeometryProbe {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    geometry-changed(x, y, width, height) => {
-                                        root.update-results-viewport-geometry(x, y, width, height);
+                        if root.results.length > 0 : Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            background: #00000000;
+
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+
+                                HorizontalLayout {
+                                    height: 30px;
+                                    spacing: 8px;
+
+                                    ResultTabButton {
+                                        label: "Detailed";
+                                        active: root.result-tab-index == 0;
+                                        clicked => {
+                                            root.result-tab-index = 0;
+                                        }
+                                    }
+                                    ResultTabButton {
+                                        label: "Simple";
+                                        active: root.result-tab-index == 1;
+                                        clicked => {
+                                            root.result-tab-index = 1;
+                                        }
+                                    }
+
+                                    Rectangle { horizontal-stretch: 1; }
+
+                                    Text {
+                                        text: "\{root.results.length}";
+                                        color: Palette.foreground.with-alpha(52%);
+                                        font-size: 11pt;
+                                        vertical-alignment: center;
                                     }
                                 }
 
-                                if root.result-tab-index == 0 : LibraryAnswerFeed {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    busy: root.library-answer-busy;
-                                    model: root.library-answer-model;
-                                    weak-evidence: root.library-answer-weak-evidence;
-                                    rows: root.library-answer-detail-rows;
-                                    expanded-row-index: root.expanded-answer-detail-row-index;
-                                    video-width: 288;
-                                    video-height: 162;
-                                    edit-action: root.edit-command-action;
-                                    edit-sequence: root.edit-command-sequence;
-                                    viewport-y <=> root.answer-detail-viewport-y;
-                                    toggle-row(row-index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-url, embed-url) => {
-                                        root.toggle-answer-detail-row(row-index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-url, embed-url);
-                                    }
-                                    open-citation(index) => {
-                                        root.open-library-answer-citation(index);
-                                    }
-                                    copy-citation-url(index) => {
-                                        root.copy-library-answer-citation-url(index);
-                                    }
-                                    video-host-geometry-changed(row-index, segment-id, x, y, width, height) => {
-                                        root.update-detail-video-host-geometry(row-index, segment-id, x, y, width, height);
-                                    }
-                                    focus-changed(focused) => {
-                                        root.text-input-focused = focused;
-                                    }
-                                    scrolled => {
-                                        root.video-host-changed();
-                                    }
-                                }
+                                results_viewport := Rectangle {
+                                    vertical-stretch: 1;
 
-                                if root.result-tab-index == 1 : results_scroll := ScrollView {
-                                    width: parent.width;
-                                    height: parent.height;
-                                    viewport-width: self.visible-width;
-                                    viewport-height: root.results-feed-height;
-                                    viewport-y <=> root.results-viewport-y;
-                                    scrolled => {
-                                        root.video-host-changed();
+                                    if root.result-tab-index == 0 : LibraryAnswerFeed {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        busy: root.library-answer-busy;
+                                        model: root.library-answer-model;
+                                        weak-evidence: root.library-answer-weak-evidence;
+                                        rows: root.library-answer-detail-rows;
+                                        expanded-row-index: root.expanded-answer-detail-row-index;
+                                        video-width: 288;
+                                        video-height: 162;
+                                        edit-action: root.edit-command-action;
+                                        edit-sequence: root.edit-command-sequence;
+                                        viewport-y <=> root.answer-detail-viewport-y;
+                                        toggle-row(row-index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-url, embed-url) => {
+                                            root.toggle-answer-detail-row(row-index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-url, embed-url);
+                                        }
+                                        open-citation(index) => {
+                                            root.open-library-answer-citation(index);
+                                        }
+                                        copy-citation-url(index) => {
+                                            root.copy-library-answer-citation-url(index);
+                                        }
+                                        video-host-geometry-changed(row-index, segment-id, x, y, width, height) => {
+                                            root.update-detail-video-host-geometry(row-index, segment-id, x, y, width, height);
+                                        }
+                                        focus-changed(focused) => {
+                                            root.text-input-focused = focused;
+                                        }
+                                        scrolled => {
+                                            root.video-host-changed();
+                                        }
                                     }
 
-                                    VerticalLayout {
-                                        width: results_scroll.visible-width - 4px;
-                                        spacing: root.result-turn-spacing;
+                                    if root.result-tab-index == 1 : results_scroll := ScrollView {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        viewport-width: self.visible-width;
+                                        viewport-height: root.results-feed-height;
+                                        viewport-y <=> root.results-viewport-y;
+                                        scrolled => {
+                                            root.video-host-changed();
+                                        }
 
-                                        for result in root.results : ConversationResult {
-                                            data: result;
-                                            active-segment-id: root.selected-segment-id;
-                                            video-width: root.video-well-width;
-                                            video-height: root.video-well-height;
-                                            transcript-rows: root.transcript-rows;
-                                            transcript-busy: root.transcript-busy;
-                                            clip-context-busy: root.clip-context-busy;
-                                            clip-context-answer: root.clip-context-answer;
-                                            clip-context-model: root.clip-context-model;
-                                            chosen(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url) => {
-                                                root.select-result(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url);
-                                            }
-                                            collapse => {
-                                                root.collapse-result();
-                                            }
-                                            open-time => {
-                                                root.open-selected();
-                                            }
-                                            open-chapter => {
-                                                root.open-selected-chapter();
-                                            }
-                                            copy-url => {
-                                                root.copy-selected-url();
-                                            }
-                                            video-host-geometry-changed(segment-id, x, y, width, height) => {
-                                                root.update-video-host-geometry(segment-id, x, y, width, height);
+                                        VerticalLayout {
+                                            width: results_scroll.visible-width - 4px;
+                                            spacing: root.result-turn-spacing;
+
+                                            for result in root.results : ConversationResult {
+                                                data: result;
+                                                active-segment-id: root.selected-segment-id;
+                                                video-width: root.video-well-width;
+                                                video-height: root.video-well-height;
+                                                transcript-rows: root.transcript-rows;
+                                                transcript-busy: root.transcript-busy;
+                                                clip-context-busy: root.clip-context-busy;
+                                                clip-context-answer: root.clip-context-answer;
+                                                clip-context-model: root.clip-context-model;
+                                                chosen(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url) => {
+                                                    root.select-result(index, segment-id, media-id, start-ms, end-ms, title, timestamp, open-timestamp, url, chapter-title, chapter-timestamp, chapter-url, snippet, embed-url);
+                                                }
+                                                collapse => {
+                                                    root.collapse-result();
+                                                }
+                                                open-time => {
+                                                    root.open-selected();
+                                                }
+                                                open-chapter => {
+                                                    root.open-selected-chapter();
+                                                }
+                                                copy-url => {
+                                                    root.copy-selected-url();
+                                                }
+                                                video-host-geometry-changed(segment-id, x, y, width, height) => {
+                                                    root.update-video-host-geometry(segment-id, x, y, width, height);
+                                                }
                                             }
                                         }
                                     }
@@ -3073,6 +3254,10 @@ export component AppWindow inherits Window {
                 background: Palette.border.with-alpha(26%);
             }
 
+            if root.semantic-busy && root.semantic-progress-visible && root.semantic-progress-fraction > 0 : InlineProgressBar {
+                fraction: root.semantic-progress-fraction;
+            }
+
             Rectangle {
                 height: 30px;
                 background: Palette.control-background;
@@ -3081,10 +3266,16 @@ export component AppWindow inherits Window {
                     padding-left: 18px;
                     padding-right: 18px;
                     spacing: 12px;
-                    alignment: start;
+                    alignment: center;
+
+                    if root.error-message == "" && root.semantic-busy && root.semantic-progress-visible && root.semantic-progress-fraction <= 0 : Spinner {
+                        width: 16px;
+                        height: 16px;
+                        indeterminate: true;
+                    }
 
                     Text {
-                        text: root.error-message != "" ? root.error-message : root.status-message != "" ? root.status-message + " • " + root.media-count : root.search-busy ? "Searching • " + root.media-count : root.library-answer-busy ? "Preparing detailed result • " + root.media-count : root.results.length == 1 ? "1 result • " + root.media-count : root.results.length > 1 ? "\{root.results.length} results • " + root.media-count : root.media-count;
+                        text: root.error-message != "" ? root.error-message : root.semantic-busy && root.semantic-progress-visible && root.semantic-progress-label != "" ? root.semantic-progress-label + " • " + root.media-count : root.status-message != "" ? root.status-message + " • " + root.media-count : root.search-busy ? "Searching • " + root.media-count : root.library-answer-busy ? "Preparing detailed result • " + root.media-count : root.results.length == 1 ? "1 result • " + root.media-count : root.results.length > 1 ? "\{root.results.length} results • " + root.media-count : root.media-count;
                         color: root.error-message != "" ? #d4483b : Palette.foreground.with-alpha(56%);
                         font-size: 10pt;
                         font-weight: 600;

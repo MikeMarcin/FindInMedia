@@ -1,7 +1,10 @@
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use directories::ProjectDirs;
-use fim_core::{MediaId, SearchResult, SegmentId, TimeMs};
+use fim_core::{
+    CollectionId, MediaId, NewCollectionSpeakerHint, NewMediaSpeakerHint, NewSpeaker,
+    NewSpeakerAlias, SearchResult, SegmentId, TimeMs,
+};
 use fim_db::Database;
 use fim_export::{
     render_transcript, render_transcript_with_cleanup, CommandTranscriptCleanupProvider,
@@ -61,6 +64,7 @@ enum Commands {
     Open(OpenArgs),
     Transcript(TranscriptArgs),
     List(ListArgs),
+    Speakers(SpeakersArgs),
     Semantic(SemanticArgs),
     Eval(EvalArgs),
 }
@@ -340,6 +344,130 @@ enum ListCommand {
 }
 
 #[derive(Debug, Args)]
+struct SpeakersArgs {
+    #[command(subcommand)]
+    command: SpeakersCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SpeakersCommand {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Upsert {
+        display_name: String,
+
+        #[arg(long)]
+        canonical_name: Option<String>,
+
+        #[arg(long = "alias")]
+        aliases: Vec<String>,
+    },
+    Alias {
+        speaker_id: i64,
+        alias: String,
+
+        #[arg(long, value_enum, default_value_t = SpeakerAliasScope::Global)]
+        scope: SpeakerAliasScope,
+
+        #[arg(long)]
+        scope_id: Option<String>,
+
+        #[arg(long, default_value_t = 1.0)]
+        confidence: f32,
+    },
+    AssignMedia {
+        media_id: i64,
+        speaker_id: i64,
+
+        #[arg(long, value_enum)]
+        role: SpeakerHintRole,
+
+        #[arg(long, default_value_t = 0.95)]
+        confidence: f32,
+    },
+    AssignCollection {
+        collection_id: i64,
+        speaker_id: i64,
+
+        #[arg(long, value_enum)]
+        role: SpeakerHintRole,
+
+        #[arg(long, default_value_t = 0.95)]
+        confidence: f32,
+    },
+    RebuildVtt {
+        #[arg(long)]
+        media: Option<i64>,
+    },
+    ImportTurns {
+        media_id: i64,
+
+        #[arg(long, value_name = "PATH")]
+        json: PathBuf,
+
+        #[arg(long, default_value = "diarization")]
+        source: String,
+
+        #[arg(long)]
+        model_key: Option<String>,
+    },
+    RebuildSummaries {
+        #[arg(long)]
+        media: Option<i64>,
+    },
+    InspectMedia {
+        media_id: i64,
+    },
+    InspectSegment {
+        segment_id: i64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SpeakerAliasScope {
+    Global,
+    Collection,
+    Media,
+    Channel,
+}
+
+impl SpeakerAliasScope {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Collection => "collection",
+            Self::Media => "media",
+            Self::Channel => "channel",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SpeakerHintRole {
+    PrimarySpeaker,
+    Host,
+    Guest,
+    Speaker,
+    Source,
+    Unknown,
+}
+
+impl SpeakerHintRole {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::PrimarySpeaker => "primary_speaker",
+            Self::Host => "host",
+            Self::Guest => "guest",
+            Self::Speaker => "speaker",
+            Self::Source => "source",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Args)]
 struct SemanticArgs {
     #[command(subcommand)]
     command: SemanticCommand,
@@ -390,8 +518,8 @@ enum SemanticProfilesCommand {
         #[arg(long, default_value = "sqlite-vec")]
         vector_backend: String,
 
-        #[arg(long, default_value = "retrieval-doc-v1")]
-        retrieval_doc_version: String,
+        #[arg(long)]
+        retrieval_doc_version: Option<String>,
 
         #[arg(long)]
         document_instruction: Option<String>,
@@ -611,6 +739,7 @@ fn main() -> Result<()> {
         Commands::Open(args) => open_command(&cli, args),
         Commands::Transcript(args) => transcript(&cli, args),
         Commands::List(args) => list(&cli, args),
+        Commands::Speakers(args) => speakers(&cli, args),
         Commands::Semantic(args) => semantic(&cli, args),
         Commands::Eval(args) => eval(&cli, args),
     }
@@ -1287,6 +1416,231 @@ fn list(cli: &Cli, args: &ListArgs) -> Result<()> {
     Ok(())
 }
 
+fn speakers(cli: &Cli, args: &SpeakersArgs) -> Result<()> {
+    let data_dir = resolve_data_dir(cli)?;
+    fs::create_dir_all(&data_dir)
+        .with_context(|| format!("creating data directory {}", data_dir.display()))?;
+    let mut database = Database::open(&resolve_db_path(cli, &data_dir))?;
+
+    match &args.command {
+        SpeakersCommand::List { json } => {
+            let speakers = database.list_speakers()?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&speakers)?);
+            } else if speakers.is_empty() {
+                println!("No speakers.");
+            } else {
+                for speaker in speakers {
+                    let aliases = if speaker.aliases.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" aliases={}", speaker.aliases.join(","))
+                    };
+                    println!("{} {}{}", speaker.id, speaker.display_name, aliases);
+                }
+            }
+        }
+        SpeakersCommand::Upsert {
+            display_name,
+            canonical_name,
+            aliases,
+        } => {
+            let speaker_id = database.upsert_speaker(&NewSpeaker {
+                display_name: display_name.clone(),
+                canonical_name: canonical_name.clone(),
+                metadata_json: "{}".to_string(),
+            })?;
+            for alias in aliases {
+                database.upsert_speaker_alias(&NewSpeakerAlias {
+                    speaker_id,
+                    alias: alias.clone(),
+                    scope_kind: "global".to_string(),
+                    scope_id: None,
+                    confidence: 1.0,
+                    source: "user".to_string(),
+                    metadata_json: "{}".to_string(),
+                })?;
+            }
+            println!("Speaker: {speaker_id}");
+        }
+        SpeakersCommand::Alias {
+            speaker_id,
+            alias,
+            scope,
+            scope_id,
+            confidence,
+        } => {
+            let alias_id = database.upsert_speaker_alias(&NewSpeakerAlias {
+                speaker_id: fim_core::SpeakerId(*speaker_id),
+                alias: alias.clone(),
+                scope_kind: scope.as_str().to_string(),
+                scope_id: scope_id.clone(),
+                confidence: *confidence,
+                source: "user".to_string(),
+                metadata_json: "{}".to_string(),
+            })?;
+            println!("Speaker alias: {alias_id}");
+        }
+        SpeakersCommand::AssignMedia {
+            media_id,
+            speaker_id,
+            role,
+            confidence,
+        } => {
+            let hint_id = database.add_media_speaker_hint(&NewMediaSpeakerHint {
+                media_id: MediaId(*media_id),
+                speaker_id: fim_core::SpeakerId(*speaker_id),
+                role: role.as_str().to_string(),
+                confidence: *confidence,
+                source: "user".to_string(),
+                metadata_json: "{}".to_string(),
+            })?;
+            println!("Media speaker hint: {hint_id}");
+        }
+        SpeakersCommand::AssignCollection {
+            collection_id,
+            speaker_id,
+            role,
+            confidence,
+        } => {
+            let hint_id = database.add_collection_speaker_hint(&NewCollectionSpeakerHint {
+                collection_id: CollectionId(*collection_id),
+                speaker_id: fim_core::SpeakerId(*speaker_id),
+                role: role.as_str().to_string(),
+                confidence: *confidence,
+                source: "user".to_string(),
+                metadata_json: "{}".to_string(),
+            })?;
+            println!("Collection speaker hint: {hint_id}");
+        }
+        SpeakersCommand::RebuildVtt { media } => {
+            let summary = database.rebuild_vtt_speaker_turns(media.map(MediaId))?;
+            print_speaker_rebuild_summary(&summary);
+        }
+        SpeakersCommand::ImportTurns {
+            media_id,
+            json,
+            source,
+            model_key,
+        } => {
+            let text = fs::read_to_string(json)
+                .with_context(|| format!("reading speaker turns {}", json.display()))?;
+            let summary = database.import_speaker_turns_json(
+                MediaId(*media_id),
+                &text,
+                source,
+                model_key.as_deref(),
+            )?;
+            print_speaker_rebuild_summary(&summary);
+        }
+        SpeakersCommand::RebuildSummaries { media } => {
+            let media_ids = if let Some(media_id) = media {
+                vec![MediaId(*media_id)]
+            } else {
+                database
+                    .list_media()?
+                    .into_iter()
+                    .map(|media| media.id)
+                    .collect::<Vec<_>>()
+            };
+            let mut total = fim_core::SpeakerRebuildSummary {
+                media_seen: media_ids.len(),
+                ..fim_core::SpeakerRebuildSummary::default()
+            };
+            for media_id in media_ids {
+                let assignments = database.rebuild_cue_speaker_assignments(media_id)?;
+                total.cue_assignments_deleted += assignments.cue_assignments_deleted;
+                total.cue_assignments_written += assignments.cue_assignments_written;
+                let summaries = database.rebuild_segment_speaker_summaries(media_id)?;
+                total.segment_summaries_deleted += summaries.segment_summaries_deleted;
+                total.segment_summaries_written += summaries.segment_summaries_written;
+            }
+            print_speaker_rebuild_summary(&total);
+        }
+        SpeakersCommand::InspectMedia { media_id } => {
+            let turns = database.speaker_turns_for_media(MediaId(*media_id))?;
+            let diagnostics = database.speaker_diagnostics()?;
+            println!("Media: {media_id}");
+            println!("Speaker turns: {}", turns.len());
+            println!(
+                "Speaker/source evidence indexed: speakers={} aliases={} media_hints={} collection_hints={} summaries={} vtt_voice_tag_cues={}",
+                diagnostics.speaker_count,
+                diagnostics.speaker_alias_count,
+                diagnostics.media_speaker_hint_count,
+                diagnostics.collection_speaker_hint_count,
+                diagnostics.segment_speaker_summary_count,
+                diagnostics.vtt_voice_tag_cue_count
+            );
+            for turn in turns.into_iter().take(20) {
+                println!(
+                    "{} {}-{} {} speaker={} source={} confidence={:.2}",
+                    turn.id,
+                    turn.start_ms.format_display(),
+                    turn.end_ms.format_display(),
+                    turn.local_speaker_label,
+                    turn.speaker_display_name
+                        .as_deref()
+                        .unwrap_or("<unresolved>"),
+                    turn.source,
+                    turn.confidence
+                );
+            }
+        }
+        SpeakersCommand::InspectSegment { segment_id } => {
+            let summary = database.segment_speaker_summary(SegmentId(*segment_id))?;
+            let turns = database.speaker_turns_for_segment(SegmentId(*segment_id))?;
+            println!("Segment: {segment_id}");
+            if let Some(summary) = summary {
+                println!(
+                    "Primary: {} speaker_id={} count={} confidence={:.2}",
+                    summary
+                        .primary_local_speaker_label
+                        .as_deref()
+                        .unwrap_or("<none>"),
+                    summary
+                        .primary_speaker_id
+                        .map(|id| id.to_string())
+                        .unwrap_or_else(|| "<unresolved>".to_string()),
+                    summary.speaker_count,
+                    summary.confidence
+                );
+            } else {
+                println!("Primary: none");
+            }
+            for turn in turns {
+                println!(
+                    "{} {}-{} {} speaker={} source={} confidence={:.2}",
+                    turn.id,
+                    turn.start_ms.format_display(),
+                    turn.end_ms.format_display(),
+                    turn.local_speaker_label,
+                    turn.speaker_display_name
+                        .as_deref()
+                        .unwrap_or("<unresolved>"),
+                    turn.source,
+                    turn.confidence
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn print_speaker_rebuild_summary(summary: &fim_core::SpeakerRebuildSummary) {
+    println!("Media seen: {}", summary.media_seen);
+    println!("Turns deleted: {}", summary.turns_deleted);
+    println!("Turns written: {}", summary.turns_written);
+    println!(
+        "Cue assignments: {} deleted, {} written",
+        summary.cue_assignments_deleted, summary.cue_assignments_written
+    );
+    println!(
+        "Segment summaries: {} deleted, {} written",
+        summary.segment_summaries_deleted, summary.segment_summaries_written
+    );
+}
+
 fn eval(cli: &Cli, args: &EvalArgs) -> Result<()> {
     match &args.command {
         EvalCommand::Cases(cases) => eval_cases(cli, cases),
@@ -1508,7 +1862,9 @@ fn semantic_profiles(cli: &Cli, args: &SemanticProfilesArgs) -> Result<()> {
                     distance_metric: distance_metric.clone(),
                     reranker_model_key: reranker.clone(),
                     vector_backend: vector_backend.clone(),
-                    retrieval_doc_version: retrieval_doc_version.clone(),
+                    retrieval_doc_version: retrieval_doc_version
+                        .clone()
+                        .unwrap_or_else(|| fim_semantic::RETRIEVAL_DOC_VERSION.to_string()),
                     document_instruction: document_instruction.clone(),
                     query_instruction: query_instruction.clone(),
                 })?;

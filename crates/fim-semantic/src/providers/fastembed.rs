@@ -15,6 +15,35 @@ const TOKENIZER_FILE: &str = "tokenizer.json";
 const CONFIG_FILE: &str = "config.json";
 const SPECIAL_TOKENS_FILE: &str = "special_tokens_map.json";
 const TOKENIZER_CONFIG_FILE: &str = "tokenizer_config.json";
+#[cfg(feature = "ort-load-dynamic")]
+const ORT_DYLIB_ENV: &str = "ORT_DYLIB_PATH";
+
+#[cfg(all(feature = "ort-load-dynamic", target_os = "windows"))]
+#[cfg(target_os = "windows")]
+const ORT_DYLIB_NAME: &str = "onnxruntime.dll";
+#[cfg(all(
+    feature = "ort-load-dynamic",
+    any(target_os = "linux", target_os = "android")
+))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const ORT_DYLIB_NAME: &str = "libonnxruntime.so";
+#[cfg(all(
+    feature = "ort-load-dynamic",
+    any(target_os = "macos", target_os = "ios")
+))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+const ORT_DYLIB_NAME: &str = "libonnxruntime.dylib";
+#[cfg(all(
+    feature = "ort-load-dynamic",
+    not(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    ))
+))]
+const ORT_DYLIB_NAME: &str = "libonnxruntime";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FastEmbedModelLayout {
@@ -46,6 +75,23 @@ pub struct FastEmbedRerankerProvider {
     model: TextRerank,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FastEmbedLoadProgress {
+    pub label: String,
+    pub completed: usize,
+    pub total: usize,
+}
+
+impl FastEmbedLoadProgress {
+    fn indeterminate(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            completed: 0,
+            total: 0,
+        }
+    }
+}
+
 impl FastEmbedEmbeddingProvider {
     pub fn from_model_dir(
         model_key: impl Into<String>,
@@ -69,13 +115,44 @@ impl FastEmbedEmbeddingProvider {
         distance_metric: DistanceMetric,
         layout: &FastEmbedModelLayout,
     ) -> Result<Self> {
+        Self::from_model_dir_with_layout_and_progress(
+            model_key,
+            model_dir,
+            dims,
+            distance_metric,
+            layout,
+            &mut |_| {},
+        )
+    }
+
+    pub fn from_model_dir_with_layout_and_progress(
+        model_key: impl Into<String>,
+        model_dir: impl AsRef<Path>,
+        dims: usize,
+        distance_metric: DistanceMetric,
+        layout: &FastEmbedModelLayout,
+        progress: &mut dyn FnMut(FastEmbedLoadProgress),
+    ) -> Result<Self> {
         let model_dir = model_dir.as_ref();
         let files = LocalModelFiles::from_dir_with_layout(model_dir, layout)?;
-        let model = UserDefinedEmbeddingModel::new(
-            fs::read(&files.onnx_path)
-                .with_context(|| format!("reading {}", files.onnx_path.display()))?,
-            files.read_tokenizer_files()?,
-        );
+        progress(FastEmbedLoadProgress::indeterminate(
+            "Checking ONNX Runtime",
+        ));
+        prepare_onnx_runtime_dylib(model_dir)?;
+        progress(FastEmbedLoadProgress::indeterminate(format!(
+            "Reading semantic model file ({})",
+            format_file_size(files.onnx_file_size()?)
+        )));
+        let onnx_file = fs::read(&files.onnx_path)
+            .with_context(|| format!("reading {}", files.onnx_path.display()))?;
+        progress(FastEmbedLoadProgress::indeterminate(
+            "Reading semantic tokenizer files",
+        ));
+        let tokenizer_files = files.read_tokenizer_files()?;
+        progress(FastEmbedLoadProgress::indeterminate(
+            "Initializing ONNX Runtime",
+        ));
+        let model = UserDefinedEmbeddingModel::new(onnx_file, tokenizer_files);
         let model =
             TextEmbedding::try_new_from_user_defined(model, InitOptionsUserDefined::default())
                 .with_context(|| {
@@ -144,6 +221,7 @@ impl FastEmbedRerankerProvider {
     ) -> Result<Self> {
         let model_dir = model_dir.as_ref();
         let files = LocalModelFiles::from_dir_with_layout(model_dir, layout)?;
+        prepare_onnx_runtime_dylib(model_dir)?;
         let model =
             UserDefinedRerankingModel::new(files.onnx_path.clone(), files.read_tokenizer_files()?);
         let model =
@@ -241,6 +319,12 @@ impl LocalModelFiles {
         Ok(())
     }
 
+    fn onnx_file_size(&self) -> Result<u64> {
+        Ok(fs::metadata(&self.onnx_path)
+            .with_context(|| format!("reading metadata for {}", self.onnx_path.display()))?
+            .len())
+    }
+
     fn read_tokenizer_files(&self) -> Result<TokenizerFiles> {
         Ok(TokenizerFiles {
             tokenizer_file: fs::read(&self.tokenizer_path)
@@ -252,6 +336,74 @@ impl LocalModelFiles {
             tokenizer_config_file: fs::read(&self.tokenizer_config_path)
                 .with_context(|| format!("reading {}", self.tokenizer_config_path.display()))?,
         })
+    }
+}
+
+#[cfg(feature = "ort-load-dynamic")]
+fn prepare_onnx_runtime_dylib(model_dir: &Path) -> Result<()> {
+    if let Some(path) = std::env::var_os(ORT_DYLIB_ENV).filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(path);
+        anyhow::ensure!(
+            path.is_file(),
+            "{ORT_DYLIB_ENV} points to a missing ONNX Runtime dylib: {}",
+            path.display()
+        );
+        return Ok(());
+    }
+
+    if let Some(path) = onnx_runtime_dylib_candidates(model_dir)
+        .into_iter()
+        .find(|path| path.is_file())
+    {
+        std::env::set_var(ORT_DYLIB_ENV, &path);
+        return Ok(());
+    }
+
+    let checked = onnx_runtime_dylib_candidates(model_dir)
+        .into_iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    anyhow::bail!(
+        "ONNX Runtime is not available for semantic indexing. Set {ORT_DYLIB_ENV} to {ORT_DYLIB_NAME}, or bundle {ORT_DYLIB_NAME} next to the app binary or in Contents/Frameworks. Checked: {checked}"
+    );
+}
+
+#[cfg(not(feature = "ort-load-dynamic"))]
+fn prepare_onnx_runtime_dylib(_model_dir: &Path) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(feature = "ort-load-dynamic")]
+fn onnx_runtime_dylib_candidates(model_dir: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    candidates.push(model_dir.join(ORT_DYLIB_NAME));
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            candidates.push(exe_dir.join(ORT_DYLIB_NAME));
+            candidates.push(exe_dir.join("../Frameworks").join(ORT_DYLIB_NAME));
+        }
+    }
+    if let Ok(current_dir) = std::env::current_dir() {
+        candidates.push(current_dir.join(ORT_DYLIB_NAME));
+    }
+    candidates
+}
+
+fn format_file_size(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+
+    let bytes_f = bytes as f64;
+    if bytes_f >= GIB {
+        format!("{:.1} GB", bytes_f / GIB)
+    } else if bytes_f >= MIB {
+        format!("{:.1} MB", bytes_f / MIB)
+    } else if bytes_f >= KIB {
+        format!("{:.1} KB", bytes_f / KIB)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -331,6 +483,22 @@ mod tests {
         let error = LocalModelFiles::from_dir_with_layout(dir.path(), &layout).unwrap_err();
 
         assert!(error.to_string().contains("must not escape"));
+    }
+
+    #[test]
+    fn formats_model_file_size_for_progress() {
+        assert_eq!(format_file_size(63 * 1024 * 1024), "63.0 MB");
+        assert_eq!(format_file_size(512), "512 B");
+    }
+
+    #[test]
+    #[cfg(feature = "ort-load-dynamic")]
+    fn onnx_runtime_candidates_include_model_and_app_locations() {
+        let dir = tempfile::tempdir().unwrap();
+        let candidates = onnx_runtime_dylib_candidates(dir.path());
+
+        assert!(candidates.contains(&dir.path().join(ORT_DYLIB_NAME)));
+        assert!(candidates.iter().any(|path| path.ends_with(ORT_DYLIB_NAME)));
     }
 
     fn write_model_files(dir: &Path, onnx_file: &str) {

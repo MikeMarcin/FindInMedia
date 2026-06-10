@@ -30,4 +30,6 @@ id_type!(CollectionId);
 id_type!(CueId);
 id_type!(MediaId);
 id_type!(SegmentId);
+id_type!(SpeakerId);
+id_type!(SpeakerTurnId);
 id_type!(TrackId);

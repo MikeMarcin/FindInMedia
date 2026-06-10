@@ -7,7 +7,9 @@ repository.workspace = true
 
 [features]
 default = []
-semantic = ["dep:fastembed", "dep:rusqlite"]
+semantic = ["dep:fastembed", "dep:rusqlite", "ort-download-binaries"]
+ort-download-binaries = ["fastembed/ort-download-binaries-rustls-tls"]
+ort-load-dynamic = ["fastembed/ort-load-dynamic"]
 semantic-qwen3 = ["semantic", "fastembed/qwen3"]
 local-llm = ["dep:ureq"]
 experimental-gllm = []
@@ -17,7 +19,7 @@ low-level-ml = []
 anyhow.workspace = true
 fim-core = { path = "../fim-core" }
 fim-query = { path = "../fim-query" }
-fastembed = { version = "5.16.0", default-features = false, features = ["ort-load-dynamic"], optional = true }
+fastembed = { version = "5.16.0", default-features = false, optional = true }
 rusqlite = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

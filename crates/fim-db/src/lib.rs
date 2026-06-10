@@ -1,8 +1,12 @@
 use anyhow::{bail, Context, Result};
+use fim_caption::vtt_voice_tag_speaker;
 use fim_core::SearchScoreBreakdown;
 use fim_core::{
-    CollectionId, CollectionSummary, CueDraft, MediaId, MediaSummary, PersistedCue, SearchResult,
-    SegmentDraft, SegmentId, TextTrackSummary, TimeMs, TrackId, TranscriptDocument,
+    CollectionId, CollectionSummary, CueDraft, MediaId, MediaSummary, NewCollectionSpeakerHint,
+    NewMediaSpeakerHint, NewSpeaker, NewSpeakerAlias, PersistedCue, ResolvedSpeakerConstraint,
+    SearchResult, SegmentDraft, SegmentId, SegmentSpeakerSummary, SpeakerDiagnostics, SpeakerId,
+    SpeakerRebuildSummary, SpeakerSourceMatch, SpeakerSummary, SpeakerTurnDraft, SpeakerTurnId,
+    SpeakerTurnSummary, TextTrackSummary, TimeMs, TrackId, TranscriptDocument,
 };
 use fim_query::{
     build_match_query, collapse_overlapping_results, plan_query, QueryMode, QueryPlan,
@@ -24,7 +28,6 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde_json::Value as JsonValue;
 #[cfg(feature = "semantic")]
 use sha2::{Digest, Sha256};
-#[cfg(feature = "semantic")]
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -337,6 +340,15 @@ pub struct SemanticVectorRebuildSummary {
 }
 
 #[cfg(feature = "semantic")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SemanticVectorIndexProgress {
+    pub embeddings_seen: usize,
+    pub embeddings_processed: usize,
+    pub vector_rows_indexed: usize,
+    pub vector_rows_skipped: usize,
+}
+
+#[cfg(feature = "semantic")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticGeneratedFieldsUpdate {
     pub segment_id: SegmentId,
@@ -353,6 +365,85 @@ pub struct SemanticGeneratedFieldsSummary {
     pub profile_key: String,
     pub docs_seen: usize,
     pub docs_updated: usize,
+}
+
+#[derive(Debug, Clone)]
+struct SpeakerAliasResolution {
+    speaker_id: SpeakerId,
+    matched_alias: String,
+    confidence: f32,
+    source: String,
+    scope_kind: String,
+    scope_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CueForSpeakerRebuild {
+    cue_id: fim_core::CueId,
+    media_id: MediaId,
+    track_id: TrackId,
+    start_ms: TimeMs,
+    end_ms: TimeMs,
+    local_speaker_label: String,
+}
+
+#[derive(Debug, Clone)]
+struct SpeakerTurnForAssignment {
+    id: SpeakerTurnId,
+    track_id: Option<TrackId>,
+    start_ms: TimeMs,
+    end_ms: TimeMs,
+    speaker_id: Option<SpeakerId>,
+    confidence: f32,
+}
+
+#[derive(Debug, Clone)]
+struct SpeakerAssignmentRow {
+    speaker_id: Option<SpeakerId>,
+    local_speaker_label: String,
+    overlap_ms: i64,
+    confidence: f32,
+}
+
+#[derive(Debug, Clone)]
+struct SpeakerAggregate {
+    speaker_id: Option<SpeakerId>,
+    local_speaker_label: String,
+    overlap_ms: i64,
+    weighted_confidence: f32,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct DiarizationImportJson {
+    model_key: Option<String>,
+    turns: Vec<DiarizationTurnJson>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct DiarizationTurnJson {
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    start: Option<f64>,
+    end: Option<f64>,
+    speaker: String,
+    confidence: Option<f32>,
+}
+
+impl DiarizationTurnJson {
+    fn time_range_ms(&self) -> Result<(i64, i64)> {
+        let start_ms = self
+            .start_ms
+            .or_else(|| self.start.map(|value| (value * 1000.0).round() as i64))
+            .context("speaker turn missing start_ms or start")?;
+        let end_ms = self
+            .end_ms
+            .or_else(|| self.end.map(|value| (value * 1000.0).round() as i64))
+            .context("speaker turn missing end_ms or end")?;
+        if end_ms <= start_ms {
+            bail!("speaker turn end must be after start");
+        }
+        Ok((start_ms, end_ms))
+    }
 }
 
 #[cfg(feature = "semantic")]
@@ -383,6 +474,17 @@ struct RetrievalDocForEmbedding {
     retrieval_text_sha256: String,
     embedding_status: Option<String>,
     existing_embedding_count: i64,
+}
+
+#[cfg(feature = "semantic")]
+#[derive(Debug, Clone)]
+struct SemanticVectorForIndex {
+    segment_id: SegmentId,
+    dims: i64,
+    vector: Vec<u8>,
+    retrieval_text_sha256: String,
+    vector_status: Option<String>,
+    existing_current_vector_count: i64,
 }
 
 #[cfg(feature = "semantic")]
@@ -571,6 +673,1456 @@ impl Database {
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn upsert_speaker(&self, input: &NewSpeaker) -> Result<SpeakerId> {
+        let display_name = input.display_name.trim();
+        if display_name.is_empty() {
+            bail!("speaker display_name cannot be empty");
+        }
+        if input.metadata_json.trim().is_empty() {
+            bail!("speaker metadata_json cannot be empty");
+        }
+
+        let existing_id = if let Some(canonical_name) = input
+            .canonical_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            self.conn
+                .query_row(
+                    "SELECT id
+                     FROM speaker
+                     WHERE lower(COALESCE(canonical_name, display_name)) = lower(?1)
+                     ORDER BY id
+                     LIMIT 1",
+                    params![canonical_name],
+                    |row| row.get::<_, i64>(0).map(SpeakerId),
+                )
+                .optional()?
+        } else {
+            self.conn
+                .query_row(
+                    "SELECT id
+                     FROM speaker
+                     WHERE lower(display_name) = lower(?1)
+                     ORDER BY id
+                     LIMIT 1",
+                    params![display_name],
+                    |row| row.get::<_, i64>(0).map(SpeakerId),
+                )
+                .optional()?
+        };
+
+        if let Some(id) = existing_id {
+            self.conn.execute(
+                "UPDATE speaker
+                 SET display_name = ?2,
+                     canonical_name = ?3,
+                     metadata_json = ?4,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = ?1",
+                params![
+                    id.0,
+                    display_name,
+                    input.canonical_name.as_deref().map(str::trim),
+                    input.metadata_json,
+                ],
+            )?;
+            return Ok(id);
+        }
+
+        self.conn.execute(
+            "INSERT INTO speaker (display_name, canonical_name, metadata_json)
+             VALUES (?1, ?2, ?3)",
+            params![
+                display_name,
+                input.canonical_name.as_deref().map(str::trim),
+                input.metadata_json,
+            ],
+        )?;
+        Ok(SpeakerId(self.conn.last_insert_rowid()))
+    }
+
+    pub fn list_speakers(&self) -> Result<Vec<SpeakerSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, display_name, canonical_name, metadata_json
+             FROM speaker
+             ORDER BY lower(display_name), id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(SpeakerSummary {
+                id: SpeakerId(row.get(0)?),
+                display_name: row.get(1)?,
+                canonical_name: row.get(2)?,
+                aliases: Vec::new(),
+                metadata_json: row.get(3)?,
+            })
+        })?;
+        let mut speakers = rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("listing speakers")?;
+
+        for speaker in &mut speakers {
+            speaker.aliases = self.aliases_for_speaker(speaker.id)?;
+        }
+        Ok(speakers)
+    }
+
+    pub fn upsert_speaker_alias(&self, input: &NewSpeakerAlias) -> Result<i64> {
+        validate_scope_kind(&input.scope_kind)?;
+        validate_alias_source(&input.source)?;
+        validate_confidence(input.confidence)?;
+        let alias = input.alias.trim();
+        if alias.is_empty() {
+            bail!("speaker alias cannot be empty");
+        }
+        if input.metadata_json.trim().is_empty() {
+            bail!("speaker alias metadata_json cannot be empty");
+        }
+        let normalized_alias = normalize_speaker_alias(alias);
+        if normalized_alias.is_empty() {
+            bail!("speaker alias must contain searchable text");
+        }
+        let scope_id = normalized_scope_id(&input.scope_kind, input.scope_id.as_deref());
+        let scope_key = scope_id.as_deref().unwrap_or("");
+        let existing_id = self
+            .conn
+            .query_row(
+                "SELECT id
+                 FROM speaker_alias
+                 WHERE normalized_alias = ?1
+                   AND scope_kind = ?2
+                   AND COALESCE(scope_id, '') = ?3
+                 LIMIT 1",
+                params![normalized_alias, input.scope_kind, scope_key],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+
+        if let Some(id) = existing_id {
+            self.conn.execute(
+                "UPDATE speaker_alias
+                 SET speaker_id = ?2,
+                     alias = ?3,
+                     confidence = ?4,
+                     source = ?5,
+                     metadata_json = ?6
+                 WHERE id = ?1",
+                params![
+                    id,
+                    input.speaker_id.0,
+                    alias,
+                    input.confidence,
+                    input.source,
+                    input.metadata_json,
+                ],
+            )?;
+            return Ok(id);
+        }
+
+        self.conn.execute(
+            "INSERT INTO speaker_alias
+             (speaker_id, alias, normalized_alias, scope_kind, scope_id, confidence, source, metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                input.speaker_id.0,
+                alias,
+                normalized_alias,
+                input.scope_kind,
+                scope_id,
+                input.confidence,
+                input.source,
+                input.metadata_json,
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn add_media_speaker_hint(&self, input: &NewMediaSpeakerHint) -> Result<i64> {
+        validate_hint_role(&input.role)?;
+        validate_alias_source(&input.source)?;
+        validate_confidence(input.confidence)?;
+        if input.metadata_json.trim().is_empty() {
+            bail!("media speaker hint metadata_json cannot be empty");
+        }
+        self.conn.execute(
+            "INSERT INTO media_speaker_hint
+             (media_id, speaker_id, role, confidence, source, metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(media_id, speaker_id, role, source) DO UPDATE SET
+               confidence = excluded.confidence,
+               metadata_json = excluded.metadata_json",
+            params![
+                input.media_id.0,
+                input.speaker_id.0,
+                input.role,
+                input.confidence,
+                input.source,
+                input.metadata_json,
+            ],
+        )?;
+        self.conn
+            .query_row(
+                "SELECT id
+             FROM media_speaker_hint
+             WHERE media_id = ?1 AND speaker_id = ?2 AND role = ?3 AND source = ?4",
+                params![
+                    input.media_id.0,
+                    input.speaker_id.0,
+                    input.role,
+                    input.source,
+                ],
+                |row| row.get(0),
+            )
+            .context("loading media speaker hint id")
+    }
+
+    pub fn add_collection_speaker_hint(&self, input: &NewCollectionSpeakerHint) -> Result<i64> {
+        validate_hint_role(&input.role)?;
+        validate_alias_source(&input.source)?;
+        validate_confidence(input.confidence)?;
+        if input.metadata_json.trim().is_empty() {
+            bail!("collection speaker hint metadata_json cannot be empty");
+        }
+        self.conn.execute(
+            "INSERT INTO collection_speaker_hint
+             (collection_id, speaker_id, role, confidence, source, metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(collection_id, speaker_id, role, source) DO UPDATE SET
+               confidence = excluded.confidence,
+               metadata_json = excluded.metadata_json",
+            params![
+                input.collection_id.0,
+                input.speaker_id.0,
+                input.role,
+                input.confidence,
+                input.source,
+                input.metadata_json,
+            ],
+        )?;
+        self.conn
+            .query_row(
+                "SELECT id
+             FROM collection_speaker_hint
+             WHERE collection_id = ?1 AND speaker_id = ?2 AND role = ?3 AND source = ?4",
+                params![
+                    input.collection_id.0,
+                    input.speaker_id.0,
+                    input.role,
+                    input.source,
+                ],
+                |row| row.get(0),
+            )
+            .context("loading collection speaker hint id")
+    }
+
+    pub fn speaker_diagnostics(&self) -> Result<SpeakerDiagnostics> {
+        Ok(SpeakerDiagnostics {
+            speaker_count: self.table_count("speaker")?,
+            speaker_alias_count: self.table_count("speaker_alias")?,
+            speaker_turn_count: self.table_count("speaker_turn")?,
+            media_speaker_hint_count: self.table_count("media_speaker_hint")?,
+            collection_speaker_hint_count: self.table_count("collection_speaker_hint")?,
+            segment_speaker_summary_count: self.table_count("segment_speaker_summary")?,
+            vtt_voice_tag_cue_count: self.vtt_voice_tag_cue_count()?,
+        })
+    }
+
+    pub fn resolve_speaker_constraint(
+        &self,
+        constraints: &[String],
+        media_id: Option<MediaId>,
+        collection_id: Option<CollectionId>,
+    ) -> Result<Vec<ResolvedSpeakerConstraint>> {
+        Ok(self
+            .resolve_speaker_constraint_candidates(constraints, media_id, collection_id)?
+            .into_iter()
+            .map(|resolved| ResolvedSpeakerConstraint {
+                speaker_id: resolved.speaker_id,
+                matched_alias: resolved.matched_alias,
+                confidence: resolved.confidence,
+                source: resolved.source,
+                scope_kind: resolved.scope_kind,
+                scope_id: resolved.scope_id,
+            })
+            .collect())
+    }
+
+    pub fn segment_speaker_match(
+        &self,
+        segment_id: SegmentId,
+        constraints: &[String],
+    ) -> Result<Option<SpeakerSourceMatch>> {
+        if constraints.is_empty() {
+            return Ok(None);
+        }
+        let (media_id, track_id, start_ms, end_ms): (MediaId, TrackId, TimeMs, TimeMs) =
+            self.conn.query_row(
+                "SELECT media_id, track_id, start_ms, end_ms
+                 FROM segment
+                 WHERE id = ?1",
+                params![segment_id.0],
+                |row| {
+                    Ok((
+                        MediaId(row.get(0)?),
+                        TrackId(row.get(1)?),
+                        TimeMs(row.get(2)?),
+                        TimeMs(row.get(3)?),
+                    ))
+                },
+            )?;
+
+        if let Some(summary_match) = self.segment_summary_match(segment_id, constraints)? {
+            return Ok(Some(summary_match));
+        }
+        if let Some(turn_match) =
+            self.overlapping_speaker_turn_match(media_id, track_id, start_ms, end_ms, constraints)?
+        {
+            return Ok(Some(turn_match));
+        }
+        if let Some(raw_vtt_match) = self.segment_raw_vtt_match(segment_id, constraints)? {
+            return Ok(Some(raw_vtt_match));
+        }
+        Ok(None)
+    }
+
+    pub fn media_source_match(
+        &self,
+        media_id: MediaId,
+        constraints: &[String],
+    ) -> Result<Option<SpeakerSourceMatch>> {
+        if constraints.is_empty() {
+            return Ok(None);
+        }
+        if let Some(hint_match) = self.media_hint_match(media_id, constraints)? {
+            return Ok(Some(hint_match));
+        }
+        if let Some(hint_match) = self.collection_hint_match_for_media(media_id, constraints)? {
+            return Ok(Some(hint_match));
+        }
+        if self.media_matches_speaker_constraint(media_id, constraints)? {
+            return Ok(Some(SpeakerSourceMatch {
+                matched: true,
+                speaker_id: None,
+                matched_label: constraints.join(", "),
+                confidence: 0.25,
+                source: "title_author_collection".to_string(),
+                scope: "media".to_string(),
+            }));
+        }
+        Ok(None)
+    }
+
+    pub fn speaker_turns_for_media(&self, media_id: MediaId) -> Result<Vec<SpeakerTurnSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               speaker_turn.id,
+               speaker_turn.media_id,
+               speaker_turn.track_id,
+               speaker_turn.start_ms,
+               speaker_turn.end_ms,
+               speaker_turn.local_speaker_label,
+               speaker_turn.speaker_id,
+               speaker.display_name,
+               speaker_turn.confidence,
+               speaker_turn.source,
+               speaker_turn.model_key,
+               speaker_turn.metadata_json
+             FROM speaker_turn
+             LEFT JOIN speaker ON speaker.id = speaker_turn.speaker_id
+             WHERE speaker_turn.media_id = ?1
+             ORDER BY speaker_turn.start_ms, speaker_turn.end_ms, speaker_turn.id",
+        )?;
+        let rows = statement.query_map(params![media_id.0], speaker_turn_summary_from_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading speaker turns for media")
+    }
+
+    pub fn speaker_turns_for_segment(
+        &self,
+        segment_id: SegmentId,
+    ) -> Result<Vec<SpeakerTurnSummary>> {
+        let mut statement = self.conn.prepare(
+            "SELECT DISTINCT
+               speaker_turn.id,
+               speaker_turn.media_id,
+               speaker_turn.track_id,
+               speaker_turn.start_ms,
+               speaker_turn.end_ms,
+               speaker_turn.local_speaker_label,
+               speaker_turn.speaker_id,
+               speaker.display_name,
+               speaker_turn.confidence,
+               speaker_turn.source,
+               speaker_turn.model_key,
+               speaker_turn.metadata_json
+             FROM segment
+             JOIN speaker_turn
+               ON speaker_turn.media_id = segment.media_id
+              AND (speaker_turn.track_id IS NULL OR speaker_turn.track_id = segment.track_id)
+              AND speaker_turn.end_ms > segment.start_ms
+              AND speaker_turn.start_ms < segment.end_ms
+             LEFT JOIN speaker ON speaker.id = speaker_turn.speaker_id
+             WHERE segment.id = ?1
+             ORDER BY speaker_turn.start_ms, speaker_turn.end_ms, speaker_turn.id",
+        )?;
+        let rows = statement.query_map(params![segment_id.0], speaker_turn_summary_from_row)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading speaker turns for segment")
+    }
+
+    pub fn segment_speaker_summary(
+        &self,
+        segment_id: SegmentId,
+    ) -> Result<Option<SegmentSpeakerSummary>> {
+        self.conn
+            .query_row(
+                "SELECT
+                   segment_id,
+                   primary_speaker_id,
+                   primary_local_speaker_label,
+                   speaker_count,
+                   confidence,
+                   metadata_json
+                 FROM segment_speaker_summary
+                 WHERE segment_id = ?1",
+                params![segment_id.0],
+                |row| {
+                    Ok(SegmentSpeakerSummary {
+                        segment_id: SegmentId(row.get(0)?),
+                        primary_speaker_id: row.get::<_, Option<i64>>(1)?.map(SpeakerId),
+                        primary_local_speaker_label: row.get(2)?,
+                        speaker_count: row.get(3)?,
+                        confidence: row.get::<_, f64>(4)? as f32,
+                        metadata_json: row.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .context("loading segment speaker summary")
+    }
+
+    pub fn upsert_metadata_source_identity_for_media(
+        &self,
+        media_id: MediaId,
+        label: &str,
+        scope_kind: &str,
+        scope_id: Option<&str>,
+        confidence: f32,
+        metadata_json: String,
+    ) -> Result<Option<SpeakerId>> {
+        let label = label.trim();
+        if label.is_empty() {
+            return Ok(None);
+        }
+        let speaker_id = self.upsert_speaker(&NewSpeaker {
+            display_name: label.to_string(),
+            canonical_name: Some(label.to_string()),
+            metadata_json: metadata_json.clone(),
+        })?;
+        self.upsert_speaker_alias(&NewSpeakerAlias {
+            speaker_id,
+            alias: label.to_string(),
+            scope_kind: scope_kind.to_string(),
+            scope_id: scope_id.map(str::to_string),
+            confidence,
+            source: "metadata".to_string(),
+            metadata_json: metadata_json.clone(),
+        })?;
+        self.add_media_speaker_hint(&NewMediaSpeakerHint {
+            media_id,
+            speaker_id,
+            role: "source".to_string(),
+            confidence,
+            source: "metadata".to_string(),
+            metadata_json,
+        })?;
+        Ok(Some(speaker_id))
+    }
+
+    pub fn upsert_metadata_source_identity_for_collection(
+        &self,
+        collection_id: CollectionId,
+        label: &str,
+        scope_kind: &str,
+        scope_id: Option<&str>,
+        confidence: f32,
+        metadata_json: String,
+    ) -> Result<Option<SpeakerId>> {
+        let label = label.trim();
+        if label.is_empty() {
+            return Ok(None);
+        }
+        let speaker_id = self.upsert_speaker(&NewSpeaker {
+            display_name: label.to_string(),
+            canonical_name: Some(label.to_string()),
+            metadata_json: metadata_json.clone(),
+        })?;
+        self.upsert_speaker_alias(&NewSpeakerAlias {
+            speaker_id,
+            alias: label.to_string(),
+            scope_kind: scope_kind.to_string(),
+            scope_id: scope_id.map(str::to_string),
+            confidence,
+            source: "metadata".to_string(),
+            metadata_json: metadata_json.clone(),
+        })?;
+        self.add_collection_speaker_hint(&NewCollectionSpeakerHint {
+            collection_id,
+            speaker_id,
+            role: "source".to_string(),
+            confidence,
+            source: "metadata".to_string(),
+            metadata_json,
+        })?;
+        Ok(Some(speaker_id))
+    }
+
+    pub fn rebuild_vtt_speaker_turns(
+        &mut self,
+        media_id: Option<MediaId>,
+    ) -> Result<SpeakerRebuildSummary> {
+        let media_ids = self.media_ids_for_optional_scope(media_id)?;
+        let mut summary = SpeakerRebuildSummary {
+            media_seen: media_ids.len(),
+            ..SpeakerRebuildSummary::default()
+        };
+
+        for media_id in media_ids {
+            summary.cue_assignments_deleted += self
+                .count_cue_assignments_for_media_and_turn_source(media_id, "vtt_voice_tag", None)?;
+            let turns_deleted = self.conn.execute(
+                "DELETE FROM speaker_turn
+                 WHERE media_id = ?1 AND source = 'vtt_voice_tag'",
+                params![media_id.0],
+            )?;
+            summary.turns_deleted += turns_deleted;
+
+            let cues = self.vtt_speaker_cues_for_media(media_id)?;
+            let merged_turns = self.merged_vtt_turns(cues)?;
+            for turn in merged_turns {
+                self.insert_speaker_turn(&turn)?;
+                summary.turns_written += 1;
+            }
+            let assignment_summary = self.rebuild_cue_speaker_assignments(media_id)?;
+            summary.cue_assignments_deleted += assignment_summary.cue_assignments_deleted;
+            summary.cue_assignments_written += assignment_summary.cue_assignments_written;
+            let segment_summary = self.rebuild_segment_speaker_summaries(media_id)?;
+            summary.segment_summaries_deleted += segment_summary.segment_summaries_deleted;
+            summary.segment_summaries_written += segment_summary.segment_summaries_written;
+        }
+
+        Ok(summary)
+    }
+
+    pub fn import_speaker_turns_json(
+        &mut self,
+        media_id: MediaId,
+        json_text: &str,
+        source: &str,
+        model_key: Option<&str>,
+    ) -> Result<SpeakerRebuildSummary> {
+        let input: DiarizationImportJson =
+            serde_json::from_str(json_text).context("parsing speaker turns JSON")?;
+        let model_key = model_key
+            .map(str::to_string)
+            .or(input.model_key)
+            .filter(|value| !value.trim().is_empty());
+        let mut turns = Vec::with_capacity(input.turns.len());
+        for turn in input.turns {
+            let (start_ms, end_ms) = turn.time_range_ms()?;
+            let label = turn.speaker.trim();
+            if label.is_empty() {
+                bail!("speaker turn speaker label cannot be empty");
+            }
+            turns.push(SpeakerTurnDraft {
+                media_id,
+                track_id: None,
+                start_ms: TimeMs(start_ms),
+                end_ms: TimeMs(end_ms),
+                local_speaker_label: label.to_string(),
+                speaker_id: None,
+                confidence: turn.confidence.unwrap_or(0.75),
+                source: source.to_string(),
+                model_key: model_key.clone(),
+                metadata_json: "{}".to_string(),
+            });
+        }
+        self.import_speaker_turns(media_id, source, model_key.as_deref(), &turns)
+    }
+
+    pub fn import_speaker_turns(
+        &mut self,
+        media_id: MediaId,
+        source: &str,
+        model_key: Option<&str>,
+        turns: &[SpeakerTurnDraft],
+    ) -> Result<SpeakerRebuildSummary> {
+        validate_speaker_turn_source(source)?;
+        let mut summary = SpeakerRebuildSummary {
+            media_seen: 1,
+            ..SpeakerRebuildSummary::default()
+        };
+        summary.cue_assignments_deleted +=
+            self.count_cue_assignments_for_media_and_turn_source(media_id, source, model_key)?;
+        let turns_deleted = if let Some(model_key) = model_key {
+            self.conn.execute(
+                "DELETE FROM speaker_turn
+                 WHERE media_id = ?1 AND source = ?2 AND model_key = ?3",
+                params![media_id.0, source, model_key],
+            )?
+        } else {
+            self.conn.execute(
+                "DELETE FROM speaker_turn
+                 WHERE media_id = ?1 AND source = ?2 AND model_key IS NULL",
+                params![media_id.0, source],
+            )?
+        };
+        summary.turns_deleted += turns_deleted;
+
+        for turn in turns {
+            if turn.media_id != media_id {
+                bail!("speaker turn media_id does not match import media");
+            }
+            let mut turn = turn.clone();
+            turn.source = source.to_string();
+            turn.model_key = model_key.map(str::to_string);
+            if turn.speaker_id.is_none() {
+                turn.speaker_id =
+                    self.resolve_best_speaker_id(&turn.local_speaker_label, Some(media_id), None)?;
+            }
+            self.insert_speaker_turn(&turn)?;
+            summary.turns_written += 1;
+        }
+        let assignment_summary = self.rebuild_cue_speaker_assignments(media_id)?;
+        summary.cue_assignments_deleted += assignment_summary.cue_assignments_deleted;
+        summary.cue_assignments_written += assignment_summary.cue_assignments_written;
+        let segment_summary = self.rebuild_segment_speaker_summaries(media_id)?;
+        summary.segment_summaries_deleted += segment_summary.segment_summaries_deleted;
+        summary.segment_summaries_written += segment_summary.segment_summaries_written;
+        Ok(summary)
+    }
+
+    pub fn rebuild_cue_speaker_assignments(
+        &mut self,
+        media_id: MediaId,
+    ) -> Result<SpeakerRebuildSummary> {
+        let cue_assignments_deleted = self.conn.execute(
+            "DELETE FROM cue_speaker_assignment
+             WHERE cue_id IN (
+               SELECT cue.id
+               FROM cue
+               JOIN text_track ON text_track.id = cue.track_id
+               WHERE text_track.media_id = ?1
+             )",
+            params![media_id.0],
+        )?;
+        let cues = self.cues_for_media(media_id)?;
+        let turns = self.assignment_turns_for_media(media_id)?;
+        let mut cue_assignments_written = 0usize;
+
+        for cue in cues {
+            let cue_duration = (cue.end_ms.0 - cue.start_ms.0).max(1) as f32;
+            for turn in &turns {
+                if let Some(turn_track_id) = turn.track_id {
+                    if turn_track_id != cue.track_id {
+                        continue;
+                    }
+                }
+                let overlap_ms = overlap_ms(cue.start_ms, cue.end_ms, turn.start_ms, turn.end_ms);
+                if overlap_ms <= 0 {
+                    continue;
+                }
+                let overlap_ratio = (overlap_ms as f32 / cue_duration).clamp(0.0, 1.0);
+                if overlap_ms < 250 && overlap_ratio < 0.25 {
+                    continue;
+                }
+                let confidence = (turn.confidence * overlap_ratio).clamp(0.0, 1.0);
+                self.conn.execute(
+                    "INSERT INTO cue_speaker_assignment
+                     (cue_id, speaker_turn_id, speaker_id, overlap_ms, confidence)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(cue_id, speaker_turn_id) DO UPDATE SET
+                       speaker_id = excluded.speaker_id,
+                       overlap_ms = excluded.overlap_ms,
+                       confidence = excluded.confidence",
+                    params![
+                        cue.cue_id.0,
+                        turn.id.0,
+                        turn.speaker_id.map(|id| id.0),
+                        overlap_ms,
+                        confidence,
+                    ],
+                )?;
+                cue_assignments_written += 1;
+            }
+        }
+
+        Ok(SpeakerRebuildSummary {
+            media_seen: 1,
+            cue_assignments_deleted,
+            cue_assignments_written,
+            ..SpeakerRebuildSummary::default()
+        })
+    }
+
+    pub fn rebuild_segment_speaker_summaries(
+        &mut self,
+        media_id: MediaId,
+    ) -> Result<SpeakerRebuildSummary> {
+        let segment_summaries_deleted = self.conn.execute(
+            "DELETE FROM segment_speaker_summary
+             WHERE segment_id IN (
+               SELECT id FROM segment WHERE media_id = ?1
+             )",
+            params![media_id.0],
+        )?;
+        let segment_ids = self.segment_ids_for_media(media_id)?;
+        let mut segment_summaries_written = 0usize;
+        for segment_id in segment_ids {
+            let assignments = self.segment_speaker_assignment_rows(segment_id)?;
+            if assignments.is_empty() {
+                continue;
+            }
+            let total_overlap: i64 = assignments
+                .iter()
+                .map(|assignment| assignment.overlap_ms)
+                .sum();
+            if total_overlap <= 0 {
+                continue;
+            }
+            let mut aggregates: Vec<SpeakerAggregate> = Vec::new();
+            for assignment in assignments {
+                if let Some(existing) = aggregates.iter_mut().find(|aggregate| {
+                    aggregate.speaker_id == assignment.speaker_id
+                        && aggregate.local_speaker_label == assignment.local_speaker_label
+                }) {
+                    existing.overlap_ms += assignment.overlap_ms;
+                    existing.weighted_confidence +=
+                        assignment.confidence * assignment.overlap_ms as f32;
+                } else {
+                    aggregates.push(SpeakerAggregate {
+                        speaker_id: assignment.speaker_id,
+                        local_speaker_label: assignment.local_speaker_label,
+                        overlap_ms: assignment.overlap_ms,
+                        weighted_confidence: assignment.confidence * assignment.overlap_ms as f32,
+                    });
+                }
+            }
+            aggregates.sort_by(|left, right| {
+                right
+                    .overlap_ms
+                    .cmp(&left.overlap_ms)
+                    .then_with(|| left.local_speaker_label.cmp(&right.local_speaker_label))
+            });
+            let primary = aggregates.first().expect("non-empty aggregates");
+            let primary_share = primary.overlap_ms as f32 / total_overlap as f32;
+            let average_confidence = if primary.overlap_ms > 0 {
+                primary.weighted_confidence / primary.overlap_ms as f32
+            } else {
+                0.0
+            };
+            let primary_speaker_id = (primary_share >= 0.60)
+                .then_some(primary.speaker_id)
+                .flatten();
+            let confidence = (primary_share * average_confidence).clamp(0.0, 1.0);
+            let metadata_json = serde_json::json!({
+                "speakers": aggregates.iter().map(|aggregate| {
+                    serde_json::json!({
+                        "speaker_id": aggregate.speaker_id.map(|id| id.0),
+                        "local_speaker_label": aggregate.local_speaker_label,
+                        "overlap_ms": aggregate.overlap_ms,
+                        "share": aggregate.overlap_ms as f32 / total_overlap as f32
+                    })
+                }).collect::<Vec<_>>()
+            })
+            .to_string();
+            self.conn.execute(
+                "INSERT INTO segment_speaker_summary
+                 (segment_id, primary_speaker_id, primary_local_speaker_label,
+                  speaker_count, confidence, metadata_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    segment_id.0,
+                    primary_speaker_id.map(|id| id.0),
+                    primary.local_speaker_label,
+                    aggregates.len() as i64,
+                    confidence,
+                    metadata_json,
+                ],
+            )?;
+            segment_summaries_written += 1;
+        }
+
+        Ok(SpeakerRebuildSummary {
+            media_seen: 1,
+            segment_summaries_deleted,
+            segment_summaries_written,
+            ..SpeakerRebuildSummary::default()
+        })
+    }
+
+    fn aliases_for_speaker(&self, speaker_id: SpeakerId) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT alias
+             FROM speaker_alias
+             WHERE speaker_id = ?1
+             ORDER BY scope_kind, alias",
+        )?;
+        let rows = statement.query_map(params![speaker_id.0], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading speaker aliases")
+    }
+
+    fn resolve_speaker_constraint_candidates(
+        &self,
+        constraints: &[String],
+        media_id: Option<MediaId>,
+        collection_id: Option<CollectionId>,
+    ) -> Result<Vec<SpeakerAliasResolution>> {
+        let mut resolved = Vec::new();
+        for constraint in constraints {
+            let normalized = normalize_speaker_alias(constraint);
+            if normalized.is_empty() {
+                continue;
+            }
+            if let Some(media_id) = media_id {
+                self.push_alias_resolutions_for_scope(
+                    &mut resolved,
+                    &normalized,
+                    "media",
+                    Some(&media_id.0.to_string()),
+                )?;
+            }
+
+            let mut collection_ids = Vec::new();
+            if let Some(collection_id) = collection_id {
+                collection_ids.push(collection_id);
+            }
+            if let Some(media_id) = media_id {
+                for id in self.collection_ids_for_media(media_id)? {
+                    if !collection_ids.contains(&id) {
+                        collection_ids.push(id);
+                    }
+                }
+            }
+            for collection_id in collection_ids {
+                self.push_alias_resolutions_for_scope(
+                    &mut resolved,
+                    &normalized,
+                    "collection",
+                    Some(&collection_id.0.to_string()),
+                )?;
+            }
+
+            if let Some(media_id) = media_id {
+                for channel_scope_id in self.media_channel_scope_ids(media_id)? {
+                    self.push_alias_resolutions_for_scope(
+                        &mut resolved,
+                        &normalized,
+                        "channel",
+                        Some(&channel_scope_id),
+                    )?;
+                }
+            }
+
+            self.push_alias_resolutions_for_scope(&mut resolved, &normalized, "global", None)?;
+        }
+        dedupe_alias_resolutions(&mut resolved);
+        Ok(resolved)
+    }
+
+    fn push_alias_resolutions_for_scope(
+        &self,
+        resolved: &mut Vec<SpeakerAliasResolution>,
+        normalized_alias: &str,
+        scope_kind: &str,
+        scope_id: Option<&str>,
+    ) -> Result<()> {
+        let mut statement = self.conn.prepare(
+            "SELECT speaker_id, alias, confidence, source, scope_kind, scope_id
+             FROM speaker_alias
+             WHERE normalized_alias = ?1
+               AND scope_kind = ?2
+               AND COALESCE(scope_id, '') = ?3
+             ORDER BY confidence DESC, id",
+        )?;
+        let scope_key = scope_id.unwrap_or("");
+        let rows =
+            statement.query_map(params![normalized_alias, scope_kind, scope_key], |row| {
+                Ok(SpeakerAliasResolution {
+                    speaker_id: SpeakerId(row.get(0)?),
+                    matched_alias: row.get(1)?,
+                    confidence: row.get::<_, f64>(2)? as f32,
+                    source: row.get(3)?,
+                    scope_kind: row.get(4)?,
+                    scope_id: row.get(5)?,
+                })
+            })?;
+        for row in rows {
+            resolved.push(row?);
+        }
+        Ok(())
+    }
+
+    fn resolve_best_speaker_id(
+        &self,
+        label: &str,
+        media_id: Option<MediaId>,
+        collection_id: Option<CollectionId>,
+    ) -> Result<Option<SpeakerId>> {
+        Ok(self
+            .resolve_speaker_constraint_candidates(&[label.to_string()], media_id, collection_id)?
+            .into_iter()
+            .next()
+            .map(|resolved| resolved.speaker_id))
+    }
+
+    fn segment_summary_match(
+        &self,
+        segment_id: SegmentId,
+        constraints: &[String],
+    ) -> Result<Option<SpeakerSourceMatch>> {
+        let Some(summary) = self.segment_speaker_summary(segment_id)? else {
+            return Ok(None);
+        };
+        if let Some(speaker_id) = summary.primary_speaker_id {
+            if self.speaker_matches_constraints(speaker_id, constraints)? {
+                return Ok(Some(SpeakerSourceMatch {
+                    matched: true,
+                    speaker_id: Some(speaker_id),
+                    matched_label: summary
+                        .primary_local_speaker_label
+                        .unwrap_or_else(|| speaker_id.to_string()),
+                    confidence: summary.confidence,
+                    source: "segment_speaker_summary".to_string(),
+                    scope: "segment".to_string(),
+                }));
+            }
+        }
+        if let Some(label) = summary.primary_local_speaker_label {
+            if constraints
+                .iter()
+                .any(|constraint| normalized_contains_term(&label, constraint))
+            {
+                return Ok(Some(SpeakerSourceMatch {
+                    matched: true,
+                    speaker_id: None,
+                    matched_label: label,
+                    confidence: summary.confidence.min(0.75),
+                    source: "segment_speaker_summary".to_string(),
+                    scope: "segment".to_string(),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn overlapping_speaker_turn_match(
+        &self,
+        media_id: MediaId,
+        track_id: TrackId,
+        start_ms: TimeMs,
+        end_ms: TimeMs,
+        constraints: &[String],
+    ) -> Result<Option<SpeakerSourceMatch>> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               id,
+               local_speaker_label,
+               speaker_id,
+               confidence,
+               source
+             FROM speaker_turn
+             WHERE media_id = ?1
+               AND (track_id IS NULL OR track_id = ?2)
+               AND end_ms > ?3
+               AND start_ms < ?4
+             ORDER BY confidence DESC, start_ms, id",
+        )?;
+        let rows = statement.query_map(
+            params![media_id.0, track_id.0, start_ms.0, end_ms.0],
+            |row| {
+                Ok((
+                    SpeakerTurnId(row.get(0)?),
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<i64>>(2)?.map(SpeakerId),
+                    row.get::<_, f64>(3)? as f32,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )?;
+        for row in rows {
+            let (_turn_id, label, speaker_id, confidence, source) = row?;
+            if let Some(speaker_id) = speaker_id {
+                if self.speaker_matches_constraints(speaker_id, constraints)? {
+                    return Ok(Some(SpeakerSourceMatch {
+                        matched: true,
+                        speaker_id: Some(speaker_id),
+                        matched_label: label,
+                        confidence,
+                        source: if source == "vtt_voice_tag" {
+                            "vtt_voice_tag".to_string()
+                        } else {
+                            "speaker_turn".to_string()
+                        },
+                        scope: "segment".to_string(),
+                    }));
+                }
+            }
+            if constraints
+                .iter()
+                .any(|constraint| normalized_contains_term(&label, constraint))
+            {
+                return Ok(Some(SpeakerSourceMatch {
+                    matched: true,
+                    speaker_id,
+                    matched_label: label,
+                    confidence: confidence.min(0.75),
+                    source: if source == "vtt_voice_tag" {
+                        "vtt_voice_tag".to_string()
+                    } else {
+                        "speaker_turn".to_string()
+                    },
+                    scope: "segment".to_string(),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn segment_raw_vtt_match(
+        &self,
+        segment_id: SegmentId,
+        constraints: &[String],
+    ) -> Result<Option<SpeakerSourceMatch>> {
+        let mut statement = self.conn.prepare(
+            "SELECT cue.raw_text
+             FROM segment
+             JOIN cue start_cue ON start_cue.id = segment.cue_start_id
+             JOIN cue end_cue ON end_cue.id = segment.cue_end_id
+             JOIN cue
+               ON cue.track_id = segment.track_id
+              AND cue.position BETWEEN start_cue.position AND end_cue.position
+             WHERE segment.id = ?1",
+        )?;
+        let rows = statement.query_map(params![segment_id.0], |row| row.get::<_, String>(0))?;
+        for raw_text in rows.collect::<rusqlite::Result<Vec<_>>>()? {
+            let Some(label) = vtt_voice_tag_speaker(&raw_text) else {
+                continue;
+            };
+            if constraints
+                .iter()
+                .any(|constraint| normalized_contains_term(&label, constraint))
+            {
+                return Ok(Some(SpeakerSourceMatch {
+                    matched: true,
+                    speaker_id: None,
+                    matched_label: label,
+                    confidence: 0.60,
+                    source: "raw_vtt".to_string(),
+                    scope: "segment".to_string(),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn media_hint_match(
+        &self,
+        media_id: MediaId,
+        constraints: &[String],
+    ) -> Result<Option<SpeakerSourceMatch>> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               media_speaker_hint.speaker_id,
+               speaker.display_name,
+               media_speaker_hint.role,
+               media_speaker_hint.confidence,
+               media_speaker_hint.source
+             FROM media_speaker_hint
+             JOIN speaker ON speaker.id = media_speaker_hint.speaker_id
+             WHERE media_speaker_hint.media_id = ?1
+             ORDER BY media_speaker_hint.confidence DESC, media_speaker_hint.id",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            Ok((
+                SpeakerId(row.get(0)?),
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, f64>(3)? as f32,
+                row.get::<_, String>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (speaker_id, display_name, role, confidence, source) = row?;
+            if self.speaker_matches_constraints(speaker_id, constraints)? {
+                return Ok(Some(SpeakerSourceMatch {
+                    matched: true,
+                    speaker_id: Some(speaker_id),
+                    matched_label: display_name,
+                    confidence: speaker_hint_effective_confidence(&role, &source, confidence),
+                    source: "media_hint".to_string(),
+                    scope: format!("media:{role}:{source}"),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn collection_hint_match_for_media(
+        &self,
+        media_id: MediaId,
+        constraints: &[String],
+    ) -> Result<Option<SpeakerSourceMatch>> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               collection_speaker_hint.speaker_id,
+               speaker.display_name,
+               collection_speaker_hint.role,
+               collection_speaker_hint.confidence,
+               collection_speaker_hint.source,
+               collection_speaker_hint.collection_id
+             FROM collection_speaker_hint
+             JOIN speaker ON speaker.id = collection_speaker_hint.speaker_id
+             JOIN collection_item
+               ON collection_item.collection_id = collection_speaker_hint.collection_id
+             WHERE collection_item.media_id = ?1
+             ORDER BY collection_speaker_hint.confidence DESC, collection_speaker_hint.id",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            Ok((
+                SpeakerId(row.get(0)?),
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, f64>(3)? as f32,
+                row.get::<_, String>(4)?,
+                CollectionId(row.get(5)?),
+            ))
+        })?;
+        for row in rows {
+            let (speaker_id, display_name, role, confidence, source, collection_id) = row?;
+            if self.speaker_matches_constraints(speaker_id, constraints)? {
+                return Ok(Some(SpeakerSourceMatch {
+                    matched: true,
+                    speaker_id: Some(speaker_id),
+                    matched_label: display_name,
+                    confidence: speaker_hint_effective_confidence(&role, &source, confidence),
+                    source: "collection_hint".to_string(),
+                    scope: format!("collection:{}:{role}:{source}", collection_id.0),
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn speaker_matches_constraints(
+        &self,
+        speaker_id: SpeakerId,
+        constraints: &[String],
+    ) -> Result<bool> {
+        let (display_name, canonical_name): (String, Option<String>) = self.conn.query_row(
+            "SELECT display_name, canonical_name FROM speaker WHERE id = ?1",
+            params![speaker_id.0],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let mut haystacks = vec![display_name];
+        if let Some(canonical_name) = canonical_name {
+            haystacks.push(canonical_name);
+        }
+        haystacks.extend(self.aliases_for_speaker(speaker_id)?);
+        Ok(constraints.iter().any(|constraint| {
+            haystacks
+                .iter()
+                .any(|haystack| normalized_contains_term(haystack, constraint))
+        }))
+    }
+
+    fn media_ids_for_optional_scope(&self, media_id: Option<MediaId>) -> Result<Vec<MediaId>> {
+        if let Some(media_id) = media_id {
+            return Ok(vec![media_id]);
+        }
+        let mut statement = self.conn.prepare("SELECT id FROM media_item ORDER BY id")?;
+        let rows = statement.query_map([], |row| row.get::<_, i64>(0).map(MediaId))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading media ids")
+    }
+
+    fn vtt_speaker_cues_for_media(&self, media_id: MediaId) -> Result<Vec<CueForSpeakerRebuild>> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               cue.id,
+               text_track.media_id,
+               cue.track_id,
+               cue.start_ms,
+               cue.end_ms,
+               cue.raw_text,
+               cue.metadata_json
+             FROM cue
+             JOIN text_track ON text_track.id = cue.track_id
+             WHERE text_track.media_id = ?1
+               AND (cue.raw_text LIKE '%<v%' OR cue.metadata_json LIKE '%vtt_voice_tag%')
+             ORDER BY text_track.media_id, cue.track_id, cue.position",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            let raw_text: String = row.get(5)?;
+            let metadata_json: String = row.get(6)?;
+            let label = cue_metadata_speaker(&metadata_json)
+                .or_else(|| vtt_voice_tag_speaker(&raw_text))
+                .unwrap_or_default();
+            Ok((
+                fim_core::CueId(row.get(0)?),
+                MediaId(row.get(1)?),
+                TrackId(row.get(2)?),
+                TimeMs(row.get(3)?),
+                TimeMs(row.get(4)?),
+                label,
+            ))
+        })?;
+        let mut cues = Vec::new();
+        for row in rows {
+            let (cue_id, media_id, track_id, start_ms, end_ms, local_speaker_label) = row?;
+            if local_speaker_label.trim().is_empty() {
+                continue;
+            }
+            cues.push(CueForSpeakerRebuild {
+                cue_id,
+                media_id,
+                track_id,
+                start_ms,
+                end_ms,
+                local_speaker_label,
+            });
+        }
+        Ok(cues)
+    }
+
+    fn merged_vtt_turns(&self, cues: Vec<CueForSpeakerRebuild>) -> Result<Vec<SpeakerTurnDraft>> {
+        let mut turns: Vec<SpeakerTurnDraft> = Vec::new();
+        for cue in cues {
+            if let Some(last) = turns.last_mut() {
+                if last.media_id == cue.media_id
+                    && last.track_id == Some(cue.track_id)
+                    && last.local_speaker_label == cue.local_speaker_label
+                    && cue.start_ms.0 - last.end_ms.0 <= 1500
+                {
+                    last.end_ms = cue.end_ms;
+                    continue;
+                }
+            }
+            let speaker_id =
+                self.resolve_best_speaker_id(&cue.local_speaker_label, Some(cue.media_id), None)?;
+            turns.push(SpeakerTurnDraft {
+                media_id: cue.media_id,
+                track_id: Some(cue.track_id),
+                start_ms: cue.start_ms,
+                end_ms: cue.end_ms,
+                local_speaker_label: cue.local_speaker_label,
+                speaker_id,
+                confidence: if speaker_id.is_some() { 0.95 } else { 0.75 },
+                source: "vtt_voice_tag".to_string(),
+                model_key: None,
+                metadata_json: "{}".to_string(),
+            });
+        }
+        Ok(turns)
+    }
+
+    fn insert_speaker_turn(&self, turn: &SpeakerTurnDraft) -> Result<SpeakerTurnId> {
+        validate_speaker_turn_source(&turn.source)?;
+        validate_confidence(turn.confidence)?;
+        if turn.end_ms <= turn.start_ms {
+            bail!("speaker turn end_ms must be after start_ms");
+        }
+        if turn.local_speaker_label.trim().is_empty() {
+            bail!("speaker turn local_speaker_label cannot be empty");
+        }
+        if turn.metadata_json.trim().is_empty() {
+            bail!("speaker turn metadata_json cannot be empty");
+        }
+        self.conn.execute(
+            "INSERT INTO speaker_turn
+             (media_id, track_id, start_ms, end_ms, local_speaker_label,
+              speaker_id, confidence, source, model_key, metadata_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                turn.media_id.0,
+                turn.track_id.map(|id| id.0),
+                turn.start_ms.0,
+                turn.end_ms.0,
+                turn.local_speaker_label.trim(),
+                turn.speaker_id.map(|id| id.0),
+                turn.confidence,
+                turn.source,
+                turn.model_key,
+                turn.metadata_json,
+            ],
+        )?;
+        Ok(SpeakerTurnId(self.conn.last_insert_rowid()))
+    }
+
+    fn cues_for_media(&self, media_id: MediaId) -> Result<Vec<CueForSpeakerRebuild>> {
+        let mut statement = self.conn.prepare(
+            "SELECT cue.id, text_track.media_id, cue.track_id, cue.start_ms, cue.end_ms
+             FROM cue
+             JOIN text_track ON text_track.id = cue.track_id
+             WHERE text_track.media_id = ?1
+             ORDER BY cue.track_id, cue.position",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            Ok(CueForSpeakerRebuild {
+                cue_id: fim_core::CueId(row.get(0)?),
+                media_id: MediaId(row.get(1)?),
+                track_id: TrackId(row.get(2)?),
+                start_ms: TimeMs(row.get(3)?),
+                end_ms: TimeMs(row.get(4)?),
+                local_speaker_label: String::new(),
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading cues for speaker assignment")
+    }
+
+    fn assignment_turns_for_media(
+        &self,
+        media_id: MediaId,
+    ) -> Result<Vec<SpeakerTurnForAssignment>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, track_id, start_ms, end_ms, speaker_id, confidence
+             FROM speaker_turn
+             WHERE media_id = ?1
+             ORDER BY start_ms, end_ms, id",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            Ok(SpeakerTurnForAssignment {
+                id: SpeakerTurnId(row.get(0)?),
+                track_id: row.get::<_, Option<i64>>(1)?.map(TrackId),
+                start_ms: TimeMs(row.get(2)?),
+                end_ms: TimeMs(row.get(3)?),
+                speaker_id: row.get::<_, Option<i64>>(4)?.map(SpeakerId),
+                confidence: row.get::<_, f64>(5)? as f32,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading speaker turns for cue assignment")
+    }
+
+    fn segment_ids_for_media(&self, media_id: MediaId) -> Result<Vec<SegmentId>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id FROM segment WHERE media_id = ?1 ORDER BY id")?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            row.get::<_, i64>(0).map(SegmentId)
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading segment ids for speaker summary")
+    }
+
+    fn segment_speaker_assignment_rows(
+        &self,
+        segment_id: SegmentId,
+    ) -> Result<Vec<SpeakerAssignmentRow>> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               cue_speaker_assignment.speaker_id,
+               speaker_turn.local_speaker_label,
+               cue_speaker_assignment.overlap_ms,
+               cue_speaker_assignment.confidence
+             FROM segment
+             JOIN cue start_cue ON start_cue.id = segment.cue_start_id
+             JOIN cue end_cue ON end_cue.id = segment.cue_end_id
+             JOIN cue
+               ON cue.track_id = segment.track_id
+              AND cue.position BETWEEN start_cue.position AND end_cue.position
+             JOIN cue_speaker_assignment ON cue_speaker_assignment.cue_id = cue.id
+             JOIN speaker_turn ON speaker_turn.id = cue_speaker_assignment.speaker_turn_id
+             WHERE segment.id = ?1",
+        )?;
+        let rows = statement.query_map(params![segment_id.0], |row| {
+            Ok(SpeakerAssignmentRow {
+                speaker_id: row.get::<_, Option<i64>>(0)?.map(SpeakerId),
+                local_speaker_label: row.get(1)?,
+                overlap_ms: row.get(2)?,
+                confidence: row.get::<_, f64>(3)? as f32,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading segment speaker assignments")
+    }
+
+    fn count_cue_assignments_for_media_and_turn_source(
+        &self,
+        media_id: MediaId,
+        source: &str,
+        model_key: Option<&str>,
+    ) -> Result<usize> {
+        let count: i64 = if let Some(model_key) = model_key {
+            self.conn.query_row(
+                "SELECT COUNT(*)
+                 FROM cue_speaker_assignment
+                 JOIN speaker_turn ON speaker_turn.id = cue_speaker_assignment.speaker_turn_id
+                 WHERE speaker_turn.media_id = ?1
+                   AND speaker_turn.source = ?2
+                   AND speaker_turn.model_key = ?3",
+                params![media_id.0, source, model_key],
+                |row| row.get(0),
+            )?
+        } else {
+            self.conn.query_row(
+                "SELECT COUNT(*)
+                 FROM cue_speaker_assignment
+                 JOIN speaker_turn ON speaker_turn.id = cue_speaker_assignment.speaker_turn_id
+                 WHERE speaker_turn.media_id = ?1
+                   AND speaker_turn.source = ?2",
+                params![media_id.0, source],
+                |row| row.get(0),
+            )?
+        };
+        Ok(count as usize)
+    }
+
+    fn collection_ids_for_media(&self, media_id: MediaId) -> Result<Vec<CollectionId>> {
+        let mut statement = self.conn.prepare(
+            "SELECT collection_id
+             FROM collection_item
+             WHERE media_id = ?1
+             ORDER BY collection_id",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            row.get::<_, i64>(0).map(CollectionId)
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading collections for media")
+    }
+
+    fn media_channel_scope_ids(&self, media_id: MediaId) -> Result<Vec<String>> {
+        let metadata_json: String = self.conn.query_row(
+            "SELECT metadata_json FROM media_item WHERE id = ?1",
+            params![media_id.0],
+            |row| row.get(0),
+        )?;
+        Ok(metadata_channel_scope_ids(&metadata_json))
+    }
+
+    fn table_count(&self, table: &str) -> Result<i64> {
+        let sql = format!("SELECT COUNT(*) FROM {table}");
+        self.conn
+            .query_row(&sql, [], |row| row.get(0))
+            .with_context(|| format!("counting {table}"))
+    }
+
+    fn vtt_voice_tag_cue_count(&self) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM cue
+                 WHERE raw_text LIKE '%<v%' OR metadata_json LIKE '%vtt_voice_tag%'",
+                [],
+                |row| row.get(0),
+            )
+            .context("counting VTT voice tag cues")
     }
 
     pub fn replace_media_chapters(
@@ -1015,6 +2567,9 @@ impl Database {
             params![profile.id],
             |row| row.get(0),
         )?;
+        let source_segment_count: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM segment", [], |row| row.get(0))?;
         let embedding_count: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM segment_embedding WHERE profile_id = ?1",
             params![profile.id],
@@ -1038,8 +2593,9 @@ impl Database {
             params![profile.id],
             |row| Ok((row.get(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0))),
         )?;
-        let stale = (index_state_count > 0).then_some(
+        let stale = (index_state_count > 0 || source_segment_count > 0).then_some(
             pending_state_count > 0
+                || retrieval_doc_count < source_segment_count
                 || index_state_count != retrieval_doc_count
                 || embedding_count < retrieval_doc_count
                 || vector_index_count < retrieval_doc_count,
@@ -1210,7 +2766,6 @@ impl Database {
         let profile = self.semantic_profile_for_build(profile_key)?;
         validate_embedding_provider(&profile, provider)?;
         let docs = self.load_retrieval_docs_for_embedding(profile.id, media_id)?;
-        let transaction = self.conn.transaction()?;
         let mut embeddings_written = 0usize;
         let mut embeddings_skipped = 0usize;
         let mut embeddings_failed = 0usize;
@@ -1248,7 +2803,7 @@ impl Database {
                     if vector.len() != profile.dims as usize {
                         embeddings_failed += 1;
                         mark_embedding_failed(
-                            &transaction,
+                            &self.conn,
                             profile.id,
                             doc.segment_id,
                             &doc.retrieval_text_sha256,
@@ -1267,7 +2822,7 @@ impl Database {
 
                     let vector_blob = encode_vector(&vector);
                     let vector_sha256 = sha256_hex(&vector_blob);
-                    transaction.execute(
+                    self.conn.execute(
                         "INSERT INTO segment_embedding
                          (segment_id, profile_id, dims, vector, vector_sha256)
                          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -1284,7 +2839,7 @@ impl Database {
                             vector_sha256,
                         ],
                     )?;
-                    transaction.execute(
+                    self.conn.execute(
                         "INSERT INTO semantic_index_state
                          (profile_id, segment_id, retrieval_text_sha256, embedding_status, vector_status)
                          VALUES (?1, ?2, ?3, 'indexed', 'pending')
@@ -1305,7 +2860,7 @@ impl Database {
                 Err(error) => {
                     embeddings_failed += 1;
                     mark_embedding_failed(
-                        &transaction,
+                        &self.conn,
                         profile.id,
                         doc.segment_id,
                         &doc.retrieval_text_sha256,
@@ -1323,7 +2878,6 @@ impl Database {
             });
         }
 
-        transaction.commit()?;
         Ok(SemanticEmbeddingIndexSummary {
             profile_id: profile.id,
             profile_key: profile.profile_key,
@@ -1339,6 +2893,15 @@ impl Database {
         &self,
         profile_key: &str,
     ) -> Result<SemanticVectorRebuildSummary> {
+        self.rebuild_semantic_vector_index_with_progress(profile_key, &mut |_| {})
+    }
+
+    #[cfg(feature = "semantic")]
+    pub fn rebuild_semantic_vector_index_with_progress(
+        &self,
+        profile_key: &str,
+        progress: &mut dyn FnMut(SemanticVectorIndexProgress),
+    ) -> Result<SemanticVectorRebuildSummary> {
         let profile = self.semantic_profile_for_build(profile_key)?;
         if !matches!(
             profile.vector_backend.as_str(),
@@ -1349,46 +2912,83 @@ impl Database {
                 profile.vector_backend
             );
         }
-        let embeddings_seen: i64 = self.conn.query_row(
-            "SELECT COUNT(*)
-             FROM segment_embedding
-             WHERE profile_id = ?1",
-            params![profile.id],
-            |row| row.get(0),
-        )?;
+        let vectors = self.load_semantic_vectors_for_index(profile.id)?;
+        let mut vector_rows_indexed = 0usize;
+        let mut vector_rows_skipped = 0usize;
+        let mut embeddings_processed = 0usize;
+
+        progress(SemanticVectorIndexProgress {
+            embeddings_seen: vectors.len(),
+            embeddings_processed,
+            vector_rows_indexed,
+            vector_rows_skipped,
+        });
+
+        for vector in &vectors {
+            if vector.vector_status.as_deref() == Some("indexed")
+                && vector.existing_current_vector_count > 0
+            {
+                vector_rows_skipped += 1;
+                embeddings_processed += 1;
+                progress(SemanticVectorIndexProgress {
+                    embeddings_seen: vectors.len(),
+                    embeddings_processed,
+                    vector_rows_indexed,
+                    vector_rows_skipped,
+                });
+                continue;
+            }
+
+            self.conn.execute(
+                "INSERT INTO semantic_vector_index
+                 (profile_id, segment_id, dims, vector, retrieval_text_sha256)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(profile_id, segment_id) DO UPDATE SET
+                   dims = excluded.dims,
+                   vector = excluded.vector,
+                   retrieval_text_sha256 = excluded.retrieval_text_sha256,
+                   indexed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                params![
+                    profile.id,
+                    vector.segment_id.0,
+                    vector.dims,
+                    &vector.vector,
+                    &vector.retrieval_text_sha256,
+                ],
+            )?;
+            self.conn.execute(
+                "UPDATE semantic_index_state
+                 SET vector_status = 'indexed',
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE profile_id = ?1
+                   AND segment_id = ?2
+                   AND embedding_status = 'indexed'",
+                params![profile.id, vector.segment_id.0],
+            )?;
+            vector_rows_indexed += 1;
+            embeddings_processed += 1;
+            progress(SemanticVectorIndexProgress {
+                embeddings_seen: vectors.len(),
+                embeddings_processed,
+                vector_rows_indexed,
+                vector_rows_skipped,
+            });
+        }
+
         self.conn.execute(
             "DELETE FROM semantic_vector_index
-             WHERE profile_id = ?1",
-            params![profile.id],
-        )?;
-        let vector_rows_indexed = self.conn.execute(
-            "INSERT INTO semantic_vector_index
-             (profile_id, segment_id, dims, vector, retrieval_text_sha256)
-             SELECT
-               segment_embedding.profile_id,
-               segment_embedding.segment_id,
-               segment_embedding.dims,
-               segment_embedding.vector,
-               semantic_index_state.retrieval_text_sha256
-             FROM segment_embedding
-             JOIN semantic_index_state
-               ON semantic_index_state.profile_id = segment_embedding.profile_id
-              AND semantic_index_state.segment_id = segment_embedding.segment_id
-             WHERE segment_embedding.profile_id = ?1
-               AND semantic_index_state.embedding_status = 'indexed'",
-            params![profile.id],
-        )?;
-        self.conn.execute(
-            "UPDATE semantic_index_state
-             SET vector_status = 'indexed',
-                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              WHERE profile_id = ?1
-               AND embedding_status = 'indexed'
-               AND EXISTS (
+               AND NOT EXISTS (
                  SELECT 1
-                 FROM semantic_vector_index
-                 WHERE semantic_vector_index.profile_id = semantic_index_state.profile_id
-                   AND semantic_vector_index.segment_id = semantic_index_state.segment_id
+                 FROM segment_embedding
+                 JOIN semantic_index_state
+                   ON semantic_index_state.profile_id = segment_embedding.profile_id
+                  AND semantic_index_state.segment_id = segment_embedding.segment_id
+                 WHERE segment_embedding.profile_id = semantic_vector_index.profile_id
+                   AND segment_embedding.segment_id = semantic_vector_index.segment_id
+                   AND segment_embedding.dims = semantic_vector_index.dims
+                   AND semantic_index_state.embedding_status = 'indexed'
+                   AND semantic_index_state.retrieval_text_sha256 = semantic_vector_index.retrieval_text_sha256
                )",
             params![profile.id],
         )?;
@@ -1396,7 +2996,7 @@ impl Database {
         Ok(SemanticVectorRebuildSummary {
             profile_id: profile.id,
             profile_key: profile.profile_key,
-            embeddings_seen: embeddings_seen as usize,
+            embeddings_seen: vectors.len(),
             vector_rows_indexed,
         })
     }
@@ -2192,7 +3792,7 @@ impl Database {
                         probe.source,
                         probe.label,
                         options.explain,
-                    );
+                    )?;
                     push_unique_results(&mut accumulated_results, results);
                 }
             }
@@ -2217,7 +3817,7 @@ impl Database {
                             PlannedLexicalProbeSource::Terms,
                             "focus_fuzzy_single_term",
                             options.explain,
-                        );
+                        )?;
                         return Ok(collapse_overlapping_results(fuzzy_results, 7_000, limit));
                     }
                 }
@@ -2232,7 +3832,7 @@ impl Database {
                             PlannedLexicalProbeSource::Terms,
                             "focus_prefix_terms",
                             options.explain,
-                        );
+                        )?;
                         return Ok(collapse_overlapping_results(prefix_results, 7_000, limit));
                     }
                 }
@@ -2258,7 +3858,7 @@ impl Database {
                         PlannedLexicalProbeSource::Terms,
                         "fuzzy_single_term",
                         options.explain,
-                    );
+                    )?;
                     return Ok(collapse_overlapping_results(fuzzy_results, 7_000, limit));
                 }
             }
@@ -2317,7 +3917,7 @@ impl Database {
                     probe.source,
                     probe.label,
                     options.explain,
-                );
+                )?;
                 return Ok(collapse_overlapping_results(results, 7_000, limit));
             }
         }
@@ -2339,7 +3939,7 @@ impl Database {
                     PlannedLexicalProbeSource::Terms,
                     "prefix_terms",
                     options.explain,
-                );
+                )?;
                 return Ok(collapse_overlapping_results(prefix_results, 7_000, limit));
             }
         }
@@ -2364,7 +3964,7 @@ impl Database {
             PlannedLexicalProbeSource::Terms,
             "relaxed_context_backfill",
             options.explain,
-        );
+        )?;
         Ok(collapse_overlapping_results(results, 7_000, limit))
     }
 
@@ -2386,26 +3986,25 @@ impl Database {
         Ok(terms)
     }
 
-    #[cfg(feature = "semantic")]
-    fn result_matches_speaker_or_source_constraint(
+    fn result_speaker_or_source_match(
         &self,
         result: &SearchResult,
         speaker_constraints: &[String],
         source_constraints: &[String],
-    ) -> Result<bool> {
+    ) -> Result<Option<SpeakerSourceMatch>> {
         let constraints = speaker_constraints
             .iter()
             .chain(source_constraints.iter())
             .cloned()
             .collect::<Vec<_>>();
         if constraints.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
-        if self.media_matches_speaker_constraint(result.media_id, &constraints)? {
-            return Ok(true);
+        if let Some(segment_match) = self.segment_speaker_match(result.segment_id, &constraints)? {
+            return Ok(Some(segment_match));
         }
-        if self.segment_matches_vtt_voice_constraint(result.segment_id, &constraints)? {
-            return Ok(true);
+        if let Some(media_match) = self.media_source_match(result.media_id, &constraints)? {
+            return Ok(Some(media_match));
         }
 
         let mut haystacks = vec![result.title.clone(), result.snippet.clone()];
@@ -2413,46 +4012,22 @@ impl Database {
             haystacks.push(author.clone());
         }
         haystacks.extend(result.collection_titles.clone());
-        Ok(constraints.iter().any(|constraint| {
-            haystacks
+        for constraint in &constraints {
+            if haystacks
                 .iter()
                 .any(|haystack| normalized_contains_term(haystack, constraint))
-        }))
-    }
-
-    #[cfg(feature = "semantic")]
-    fn segment_matches_vtt_voice_constraint(
-        &self,
-        segment_id: SegmentId,
-        constraints: &[String],
-    ) -> Result<bool> {
-        if constraints.is_empty() {
-            return Ok(false);
-        }
-        let mut statement = self.conn.prepare(
-            "SELECT cue.raw_text
-             FROM segment
-             JOIN cue start_cue ON start_cue.id = segment.cue_start_id
-             JOIN cue end_cue ON end_cue.id = segment.cue_end_id
-             JOIN cue
-               ON cue.track_id = segment.track_id
-              AND cue.position BETWEEN start_cue.position AND end_cue.position
-             WHERE segment.id = ?1",
-        )?;
-        let rows = statement.query_map(params![segment_id.0], |row| row.get::<_, String>(0))?;
-        for raw_text in rows.collect::<rusqlite::Result<Vec<_>>>()? {
-            let lower = raw_text.to_ascii_lowercase();
-            if !lower.contains("<v") {
-                continue;
-            }
-            if constraints
-                .iter()
-                .any(|constraint| lower.contains(&constraint.to_ascii_lowercase()))
             {
-                return Ok(true);
+                return Ok(Some(SpeakerSourceMatch {
+                    matched: true,
+                    speaker_id: None,
+                    matched_label: constraint.clone(),
+                    confidence: 0.20,
+                    source: "title_author_collection".to_string(),
+                    scope: "compatibility".to_string(),
+                }));
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     fn annotate_planned_lexical_results(
@@ -2462,7 +4037,43 @@ impl Database {
         source: PlannedLexicalProbeSource,
         matched_probe: &'static str,
         explain: bool,
-    ) {
+    ) -> Result<()> {
+        let constraints = plan
+            .speaker_constraints
+            .iter()
+            .chain(plan.source_constraints.iter())
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut speaker_matches = HashMap::new();
+        if !constraints.is_empty() {
+            for result in results.iter() {
+                if let Some(speaker_match) = self.result_speaker_or_source_match(
+                    result,
+                    &plan.speaker_constraints,
+                    &plan.source_constraints,
+                )? {
+                    speaker_matches.insert(result.segment_id, speaker_match);
+                }
+            }
+            results.sort_by(|left, right| {
+                let left_confidence = speaker_matches
+                    .get(&left.segment_id)
+                    .map(|speaker_match| speaker_match.confidence)
+                    .unwrap_or(0.0);
+                let right_confidence = speaker_matches
+                    .get(&right.segment_id)
+                    .map(|speaker_match| speaker_match.confidence)
+                    .unwrap_or(0.0);
+                right_confidence
+                    .partial_cmp(&left_confidence)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| {
+                        left.score
+                            .partial_cmp(&right.score)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+            });
+        }
         let diagnostics = explain.then(|| {
             let mut diagnostics = query_plan_diagnostics(plan);
             push_unique_diagnostic(
@@ -2474,6 +4085,12 @@ impl Database {
         for (index, result) in results.iter_mut().enumerate() {
             result.matched_terms = matched_query_terms(result, primary_match_terms(plan));
             if explain && result.scores.is_none() {
+                let mut warnings = diagnostics.clone().unwrap_or_default();
+                if let Some(speaker_match) = speaker_matches.get(&result.segment_id) {
+                    append_speaker_match_diagnostics(&mut warnings, speaker_match);
+                } else if !constraints.is_empty() {
+                    push_unique_diagnostic(&mut warnings, "speaker_source_match=false".to_string());
+                }
                 let (fts_phrase_rank, fts_terms_rank) = match source {
                     PlannedLexicalProbeSource::Phrase => (Some(index + 1), None),
                     PlannedLexicalProbeSource::Terms => (None, Some(index + 1)),
@@ -2487,10 +4104,11 @@ impl Database {
                     reranker_score: None,
                     final_score: result.score as f32,
                     semantic_profile: None,
-                    warnings: diagnostics.clone().unwrap_or_default(),
+                    warnings,
                 });
             }
         }
+        Ok(())
     }
 
     fn fuzzy_single_term_query(&self, terms: &[String]) -> Result<Option<(String, Vec<String>)>> {
@@ -3025,6 +4643,7 @@ impl Database {
         let mut sql = String::from(
             "SELECT
                segment.id,
+               media_item.id,
                media_item.title,
                media_item.author,
                text_track.language,
@@ -3067,28 +4686,120 @@ impl Database {
 
         let mut statement = self.conn.prepare(&sql)?;
         let rows = statement.query_map(params_from_iter(values.iter()), |row| {
-            let start_ms = TimeMs(row.get(5)?);
+            let start_ms = TimeMs(row.get(6)?);
             let collection_titles = row
-                .get::<_, Option<String>>(9)?
+                .get::<_, Option<String>>(10)?
                 .map(|joined| joined.split('\u{1F}').map(str::to_string).collect())
                 .unwrap_or_else(Vec::new);
 
-            Ok(SegmentWithContext {
-                segment_id: SegmentId(row.get(0)?),
-                title: row.get(1)?,
-                author: row.get(2)?,
-                language: row.get(3)?,
-                source_kind: row.get(4)?,
-                timestamp: start_ms.format_display(),
-                previous_context: row.get(7)?,
-                transcript: row.get(6)?,
-                next_context: row.get(8)?,
-                collection_titles,
-            })
+            Ok((
+                MediaId(row.get(1)?),
+                SegmentWithContext {
+                    segment_id: SegmentId(row.get(0)?),
+                    title: row.get(2)?,
+                    author: row.get(3)?,
+                    collection_titles,
+                    speaker_evidence: Vec::new(),
+                    source_speaker_hints: Vec::new(),
+                    language: row.get(4)?,
+                    source_kind: row.get(5)?,
+                    timestamp: start_ms.format_display(),
+                    previous_context: row.get(8)?,
+                    transcript: row.get(7)?,
+                    next_context: row.get(9)?,
+                },
+            ))
         })?;
 
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .context("loading segments for retrieval docs")
+        let mut segments = rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading segments for retrieval docs")?;
+        for (media_id, segment) in &mut segments {
+            let (speaker_evidence, source_speaker_hints) =
+                self.retrieval_doc_speaker_lines(segment.segment_id, *media_id)?;
+            segment.speaker_evidence = speaker_evidence;
+            segment.source_speaker_hints = source_speaker_hints;
+        }
+        Ok(segments.into_iter().map(|(_, segment)| segment).collect())
+    }
+
+    #[cfg(feature = "semantic")]
+    fn retrieval_doc_speaker_lines(
+        &self,
+        segment_id: SegmentId,
+        media_id: MediaId,
+    ) -> Result<(Vec<String>, Vec<String>)> {
+        let mut speaker_evidence = Vec::new();
+        if let Some(summary) = self.segment_speaker_summary(segment_id)? {
+            let label = if let Some(speaker_id) = summary.primary_speaker_id {
+                self.conn
+                    .query_row(
+                        "SELECT display_name FROM speaker WHERE id = ?1",
+                        params![speaker_id.0],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .or(summary.primary_local_speaker_label)
+                    .unwrap_or_else(|| speaker_id.to_string())
+            } else {
+                summary
+                    .primary_local_speaker_label
+                    .unwrap_or_else(|| "unknown".to_string())
+            };
+            speaker_evidence.push(format!(
+                "{label}, source segment_speaker_summary, confidence {:.2}",
+                summary.confidence
+            ));
+        }
+
+        let mut source_speaker_hints = Vec::new();
+        let mut statement = self.conn.prepare(
+            "SELECT speaker.display_name, media_speaker_hint.source, media_speaker_hint.confidence
+             FROM media_speaker_hint
+             JOIN speaker ON speaker.id = media_speaker_hint.speaker_id
+             WHERE media_speaker_hint.media_id = ?1
+               AND media_speaker_hint.role = 'source'
+             ORDER BY media_speaker_hint.confidence DESC, speaker.display_name",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, f64>(2)? as f32,
+            ))
+        })?;
+        for row in rows {
+            let (label, source, confidence) = row?;
+            source_speaker_hints.push(format!(
+                "{label}, source {source}, confidence {confidence:.2}"
+            ));
+        }
+
+        let mut statement = self.conn.prepare(
+            "SELECT speaker.display_name, collection_speaker_hint.source, collection_speaker_hint.confidence
+             FROM collection_speaker_hint
+             JOIN speaker ON speaker.id = collection_speaker_hint.speaker_id
+             JOIN collection_item ON collection_item.collection_id = collection_speaker_hint.collection_id
+             WHERE collection_item.media_id = ?1
+               AND collection_speaker_hint.role = 'source'
+             ORDER BY collection_speaker_hint.confidence DESC, speaker.display_name",
+        )?;
+        let rows = statement.query_map(params![media_id.0], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, f64>(2)? as f32,
+            ))
+        })?;
+        for row in rows {
+            let (label, source, confidence) = row?;
+            let line = format!("{label}, source {source}, confidence {confidence:.2}");
+            if !source_speaker_hints.contains(&line) {
+                source_speaker_hints.push(line);
+            }
+        }
+
+        Ok((speaker_evidence, source_speaker_hints))
     }
 
     #[cfg(feature = "semantic")]
@@ -3137,6 +4848,49 @@ impl Database {
 
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("loading retrieval docs for embedding")
+    }
+
+    #[cfg(feature = "semantic")]
+    fn load_semantic_vectors_for_index(
+        &self,
+        profile_id: i64,
+    ) -> Result<Vec<SemanticVectorForIndex>> {
+        let mut statement = self.conn.prepare(
+            "SELECT
+               segment_embedding.segment_id,
+               segment_embedding.dims,
+               segment_embedding.vector,
+               semantic_index_state.retrieval_text_sha256,
+               semantic_index_state.vector_status,
+               (
+                 SELECT COUNT(*)
+                 FROM semantic_vector_index
+                 WHERE semantic_vector_index.profile_id = segment_embedding.profile_id
+                   AND semantic_vector_index.segment_id = segment_embedding.segment_id
+                   AND semantic_vector_index.dims = segment_embedding.dims
+                   AND semantic_vector_index.retrieval_text_sha256 = semantic_index_state.retrieval_text_sha256
+               ) AS existing_current_vector_count
+             FROM segment_embedding
+             JOIN semantic_index_state
+               ON semantic_index_state.profile_id = segment_embedding.profile_id
+              AND semantic_index_state.segment_id = segment_embedding.segment_id
+             WHERE segment_embedding.profile_id = ?1
+               AND semantic_index_state.embedding_status = 'indexed'
+             ORDER BY segment_embedding.segment_id",
+        )?;
+        let rows = statement.query_map(params![profile_id], |row| {
+            Ok(SemanticVectorForIndex {
+                segment_id: SegmentId(row.get(0)?),
+                dims: row.get(1)?,
+                vector: row.get(2)?,
+                retrieval_text_sha256: row.get(3)?,
+                vector_status: row.get(4)?,
+                existing_current_vector_count: row.get(5)?,
+            })
+        })?;
+
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading semantic vectors for index")
     }
 
     #[cfg(not(feature = "semantic"))]
@@ -3408,7 +5162,7 @@ impl Database {
             if exact_focus_matches_found && !has_focus_match && !RELAXED_FOCUS_BACKFILL {
                 continue;
             }
-            let speaker_source_match = self.result_matches_speaker_or_source_constraint(
+            let speaker_source_match = self.result_speaker_or_source_match(
                 &result,
                 &plan.speaker_constraints,
                 &plan.source_constraints,
@@ -3417,7 +5171,7 @@ impl Database {
                 fusion_score,
                 &ranks,
                 has_focus_match,
-                speaker_source_match,
+                speaker_source_match.as_ref(),
                 role_aware_focus,
                 exact_focus_matches_found,
             );
@@ -3440,6 +5194,11 @@ impl Database {
                     &mut warnings,
                     "query_plan matched_probe=vector_focus".to_string(),
                 );
+            }
+            if let Some(speaker_match) = &speaker_source_match {
+                append_speaker_match_diagnostics(&mut warnings, speaker_match);
+            } else if !plan.speaker_constraints.is_empty() || !plan.source_constraints.is_empty() {
+                push_unique_diagnostic(&mut warnings, "speaker_source_match=false".to_string());
             }
             result.scores = Some(SearchScoreBreakdown {
                 fts_phrase_rank: ranks.fts_phrase_rank,
@@ -4095,17 +5854,135 @@ fn cue_metadata_json_from_raw_text(raw_text: &str) -> String {
         .unwrap_or_else(|| "{}".to_string())
 }
 
-fn vtt_voice_tag_speaker(raw_text: &str) -> Option<String> {
-    let lower = raw_text.to_ascii_lowercase();
-    let start = lower.find("<v")?;
-    let after_v = &raw_text[start + 2..];
-    let end = after_v.find('>')?;
-    let speaker = after_v[..end]
-        .trim()
-        .trim_start_matches('.')
-        .trim()
-        .to_string();
-    (!speaker.is_empty()).then_some(speaker)
+fn cue_metadata_speaker(metadata_json: &str) -> Option<String> {
+    let value = serde_json::from_str::<JsonValue>(metadata_json).ok()?;
+    let speaker_source = value
+        .get("speaker_source")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default();
+    if speaker_source != "vtt_voice_tag" {
+        return None;
+    }
+    value
+        .get("speaker")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn normalize_speaker_alias(value: &str) -> String {
+    value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+fn normalized_scope_id(scope_kind: &str, scope_id: Option<&str>) -> Option<String> {
+    match scope_kind {
+        "global" => None,
+        _ => scope_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+    }
+}
+
+fn validate_scope_kind(value: &str) -> Result<()> {
+    match value {
+        "global" | "collection" | "media" | "channel" => Ok(()),
+        other => bail!("unsupported speaker alias scope_kind {other}"),
+    }
+}
+
+fn validate_alias_source(value: &str) -> Result<()> {
+    match value {
+        "user" | "metadata" | "vtt" | "diarization" | "inference" => Ok(()),
+        other => bail!("unsupported speaker source {other}"),
+    }
+}
+
+fn validate_speaker_turn_source(value: &str) -> Result<()> {
+    match value {
+        "vtt_voice_tag" | "diarization" | "manual" | "metadata" => Ok(()),
+        other => bail!("unsupported speaker turn source {other}"),
+    }
+}
+
+fn validate_hint_role(value: &str) -> Result<()> {
+    match value {
+        "primary_speaker" | "host" | "guest" | "speaker" | "source" | "unknown" => Ok(()),
+        other => bail!("unsupported speaker hint role {other}"),
+    }
+}
+
+fn validate_confidence(value: f32) -> Result<()> {
+    if !(0.0..=1.0).contains(&value) {
+        bail!("confidence must be between 0 and 1");
+    }
+    Ok(())
+}
+
+fn dedupe_alias_resolutions(resolved: &mut Vec<SpeakerAliasResolution>) {
+    let mut deduped = Vec::with_capacity(resolved.len());
+    for resolution in resolved.drain(..) {
+        if !deduped.iter().any(|existing: &SpeakerAliasResolution| {
+            existing.speaker_id == resolution.speaker_id
+                && existing.scope_kind == resolution.scope_kind
+                && existing.scope_id == resolution.scope_id
+        }) {
+            deduped.push(resolution);
+        }
+    }
+    *resolved = deduped;
+}
+
+fn metadata_channel_scope_ids(metadata_json: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<JsonValue>(metadata_json) else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
+    collect_metadata_strings_for_keys(
+        &value,
+        &["channel_id", "uploader_id", "channel", "uploader"],
+        &mut values,
+    );
+    values.sort();
+    values.dedup();
+    values
+}
+
+fn speaker_hint_effective_confidence(role: &str, source: &str, confidence: f32) -> f32 {
+    let role_floor = match (role, source) {
+        ("primary_speaker", "user") => 0.90,
+        ("source", "metadata") => 0.45,
+        _ => 0.0,
+    };
+    confidence.max(role_floor).clamp(0.0, 1.0)
+}
+
+fn overlap_ms(left_start: TimeMs, left_end: TimeMs, right_start: TimeMs, right_end: TimeMs) -> i64 {
+    let start = left_start.0.max(right_start.0);
+    let end = left_end.0.min(right_end.0);
+    (end - start).max(0)
+}
+
+fn speaker_turn_summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SpeakerTurnSummary> {
+    Ok(SpeakerTurnSummary {
+        id: SpeakerTurnId(row.get(0)?),
+        media_id: MediaId(row.get(1)?),
+        track_id: row.get::<_, Option<i64>>(2)?.map(TrackId),
+        start_ms: TimeMs(row.get(3)?),
+        end_ms: TimeMs(row.get(4)?),
+        local_speaker_label: row.get(5)?,
+        speaker_id: row.get::<_, Option<i64>>(6)?.map(SpeakerId),
+        speaker_display_name: row.get(7)?,
+        confidence: row.get::<_, f64>(8)? as f32,
+        source: row.get(9)?,
+        model_key: row.get(10)?,
+        metadata_json: row.get(11)?,
+    })
 }
 
 fn collect_metadata_strings_for_keys(value: &JsonValue, keys: &[&str], values: &mut Vec<String>) {
@@ -4320,6 +6197,28 @@ fn push_query_plan_diagnostic(diagnostics: &mut Vec<String>, label: &str, values
         return;
     }
     push_unique_diagnostic(diagnostics, format!("{label}={}", values.join(",")));
+}
+
+fn append_speaker_match_diagnostics(
+    diagnostics: &mut Vec<String>,
+    speaker_match: &SpeakerSourceMatch,
+) {
+    push_unique_diagnostic(diagnostics, "speaker_source_match=true".to_string());
+    push_unique_diagnostic(
+        diagnostics,
+        format!("speaker_source_match_source={}", speaker_match.source),
+    );
+    push_unique_diagnostic(
+        diagnostics,
+        format!("speaker_source_match_label={}", speaker_match.matched_label),
+    );
+    push_unique_diagnostic(
+        diagnostics,
+        format!(
+            "speaker_source_match_confidence={:.2}",
+            speaker_match.confidence
+        ),
+    );
 }
 
 fn push_unique_diagnostic(diagnostics: &mut Vec<String>, value: String) {
@@ -4558,13 +6457,13 @@ fn embed_semantic_query(profile: &SemanticProfileForBuild, query: &str) -> Resul
 
 #[cfg(feature = "semantic")]
 fn mark_embedding_failed(
-    transaction: &rusqlite::Transaction<'_>,
+    conn: &Connection,
     profile_id: i64,
     segment_id: SegmentId,
     retrieval_text_sha256: &str,
     error_message: &str,
 ) -> Result<()> {
-    transaction.execute(
+    conn.execute(
         "INSERT INTO semantic_index_state
          (profile_id, segment_id, retrieval_text_sha256, embedding_status, vector_status, error_message)
          VALUES (?1, ?2, ?3, 'failed', 'pending', ?4)
@@ -4659,7 +6558,7 @@ fn role_adjusted_hybrid_score(
     fusion_score: f32,
     ranks: &CandidateRanks,
     has_focus_match: bool,
-    speaker_source_match: bool,
+    speaker_source_match: Option<&SpeakerSourceMatch>,
     role_aware_focus: bool,
     exact_focus_matches_found: bool,
 ) -> f32 {
@@ -4679,13 +6578,31 @@ fn role_adjusted_hybrid_score(
     } else if exact_focus_matches_found {
         score -= 4.0;
     }
-    if speaker_source_match {
-        score += 0.35;
+    if let Some(speaker_source_match) = speaker_source_match {
+        score += speaker_source_boost(speaker_source_match);
     }
     if ranks.fts_context_rank.is_some() || ranks.retrieval_doc_context_rank.is_some() {
         score += 0.15;
     }
     score
+}
+
+#[cfg(feature = "semantic")]
+fn speaker_source_boost(speaker_source_match: &SpeakerSourceMatch) -> f32 {
+    let base = match speaker_source_match.source.as_str() {
+        "segment_speaker_summary" | "speaker_turn" => 0.55,
+        "vtt_voice_tag" => 0.50,
+        "media_hint" | "collection_hint"
+            if speaker_source_match.scope.contains("primary_speaker") =>
+        {
+            0.45
+        }
+        "media_hint" | "collection_hint" => 0.30,
+        "raw_vtt" => 0.18,
+        "title_author_collection" => 0.12,
+        _ => 0.10,
+    };
+    base * speaker_source_match.confidence.clamp(0.0, 1.0)
 }
 
 #[cfg(feature = "semantic")]
@@ -5214,6 +7131,269 @@ mod tests {
     }
 
     #[test]
+    fn rebuild_vtt_speaker_turns_merges_adjacent_tags_and_summarizes_segments() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = insert_searchable_fixture_media(&mut database, "speaker-merge", "seed");
+        let alex_id = database
+            .upsert_speaker(&NewSpeaker {
+                display_name: "Alex".to_string(),
+                canonical_name: Some("alex".to_string()),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        database
+            .upsert_speaker_alias(&NewSpeakerAlias {
+                speaker_id: alex_id,
+                alias: "Alex".to_string(),
+                scope_kind: "global".to_string(),
+                scope_id: None,
+                confidence: 1.0,
+                source: "user".to_string(),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+
+        let cues = vec![
+            CueDraft {
+                start_ms: TimeMs(0),
+                end_ms: TimeMs(1_000),
+                text: "first thought".to_string(),
+                raw_text: "<v Alex>first thought</v>".to_string(),
+            },
+            CueDraft {
+                start_ms: TimeMs(2_200),
+                end_ms: TimeMs(3_000),
+                text: "second thought".to_string(),
+                raw_text: "<v Alex>second thought</v>".to_string(),
+            },
+        ];
+        let (track_id, persisted) = database
+            .insert_track_with_cues(
+                &NewTextTrack {
+                    media_id,
+                    kind: "manual_captions".to_string(),
+                    language: Some("en".to_string()),
+                    format: "vtt".to_string(),
+                    source_path: None,
+                    is_preferred: true,
+                    metadata_json: "{}".to_string(),
+                },
+                &cues,
+            )
+            .unwrap();
+        database
+            .replace_segments(
+                media_id,
+                track_id,
+                &[SegmentDraft {
+                    position: 0,
+                    start_ms: TimeMs(0),
+                    end_ms: TimeMs(3_000),
+                    text: "first thought second thought".to_string(),
+                    normalized_text: normalize_search_text("first thought second thought"),
+                    cue_start_id: persisted[0].id,
+                    cue_end_id: persisted[1].id,
+                    segmenter_version: "test".to_string(),
+                }],
+            )
+            .unwrap();
+        let segment_id = database
+            .conn
+            .query_row(
+                "SELECT id
+                 FROM segment
+                 WHERE media_id = ?1 AND track_id = ?2
+                 ORDER BY id DESC
+                 LIMIT 1",
+                params![media_id.0, track_id.0],
+                |row| row.get::<_, i64>(0).map(SegmentId),
+            )
+            .unwrap();
+
+        let summary = database.rebuild_vtt_speaker_turns(Some(media_id)).unwrap();
+        let turns = database.speaker_turns_for_media(media_id).unwrap();
+        let segment_summary = database
+            .segment_speaker_summary(segment_id)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(summary.media_seen, 1);
+        assert_eq!(summary.turns_written, 1);
+        assert_eq!(summary.cue_assignments_written, 2);
+        assert_eq!(summary.segment_summaries_written, 1);
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].start_ms, TimeMs(0));
+        assert_eq!(turns[0].end_ms, TimeMs(3_000));
+        assert_eq!(turns[0].speaker_id, Some(alex_id));
+        assert_eq!(turns[0].speaker_display_name.as_deref(), Some("Alex"));
+        assert_eq!(segment_summary.primary_speaker_id, Some(alex_id));
+        assert_eq!(
+            segment_summary.primary_local_speaker_label.as_deref(),
+            Some("Alex")
+        );
+    }
+
+    #[test]
+    fn speaker_aliases_are_null_safe_and_collection_hints_inherit() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = insert_searchable_fixture_media(&mut database, "speaker-hint", "topic");
+        let collection_id = database
+            .upsert_collection(&NewCollection {
+                kind: "youtube_playlist".to_string(),
+                source_id: Some("PL-speaker".to_string()),
+                source_url: None,
+                title: "Speaker Playlist".to_string(),
+                author: None,
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        database
+            .link_collection_item(collection_id, media_id, Some(0))
+            .unwrap();
+        let alex_id = database
+            .upsert_speaker(&NewSpeaker {
+                display_name: "Alex".to_string(),
+                canonical_name: Some("alex".to_string()),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let first_alias = database
+            .upsert_speaker_alias(&NewSpeakerAlias {
+                speaker_id: alex_id,
+                alias: "Alex".to_string(),
+                scope_kind: "global".to_string(),
+                scope_id: None,
+                confidence: 0.9,
+                source: "user".to_string(),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        let second_alias = database
+            .upsert_speaker_alias(&NewSpeakerAlias {
+                speaker_id: alex_id,
+                alias: "  ALEX  ".to_string(),
+                scope_kind: "global".to_string(),
+                scope_id: None,
+                confidence: 1.0,
+                source: "user".to_string(),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        database
+            .add_collection_speaker_hint(&NewCollectionSpeakerHint {
+                collection_id,
+                speaker_id: alex_id,
+                role: "source".to_string(),
+                confidence: 0.6,
+                source: "metadata".to_string(),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+
+        let alias_count: i64 = database
+            .conn
+            .query_row("SELECT COUNT(*) FROM speaker_alias", [], |row| row.get(0))
+            .unwrap();
+        let inherited = database
+            .media_source_match(media_id, &["alex".to_string()])
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(first_alias, second_alias);
+        assert_eq!(alias_count, 1);
+        assert_eq!(inherited.speaker_id, Some(alex_id));
+        assert_eq!(inherited.source, "collection_hint");
+        assert!(inherited.scope.contains("source:metadata"));
+        assert!(inherited.confidence >= 0.6);
+    }
+
+    #[test]
+    fn diarization_import_accepts_ms_and_seconds_and_resolves_after_alias() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = insert_searchable_fixture_media(&mut database, "diarization", "seed");
+        let turns_json = serde_json::json!({
+            "turns": [
+                {"speaker": "SPEAKER_00", "start_ms": 0, "end_ms": 900},
+                {"speaker": "SPEAKER_00", "start": 1.0, "end": 1.8}
+            ]
+        })
+        .to_string();
+
+        let unresolved = database
+            .import_speaker_turns_json(media_id, &turns_json, "diarization", Some("cluster-v1"))
+            .unwrap();
+        let unresolved_turns = database.speaker_turns_for_media(media_id).unwrap();
+        assert_eq!(unresolved.turns_written, 2);
+        assert!(unresolved_turns
+            .iter()
+            .all(|turn| turn.speaker_id.is_none()));
+
+        let alex_id = database
+            .upsert_speaker(&NewSpeaker {
+                display_name: "Alex".to_string(),
+                canonical_name: Some("alex".to_string()),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+        database
+            .upsert_speaker_alias(&NewSpeakerAlias {
+                speaker_id: alex_id,
+                alias: "SPEAKER_00".to_string(),
+                scope_kind: "global".to_string(),
+                scope_id: None,
+                confidence: 0.95,
+                source: "user".to_string(),
+                metadata_json: "{}".to_string(),
+            })
+            .unwrap();
+
+        let resolved = database
+            .import_speaker_turns_json(media_id, &turns_json, "diarization", Some("cluster-v1"))
+            .unwrap();
+        let turns = database.speaker_turns_for_media(media_id).unwrap();
+        let segment_summary = database
+            .segment_speaker_summary(SegmentId(1))
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(resolved.turns_deleted, 2);
+        assert_eq!(resolved.turns_written, 2);
+        assert_eq!(turns[0].speaker_id, Some(alex_id));
+        assert_eq!(turns[1].start_ms, TimeMs(1_000));
+        assert_eq!(turns[1].end_ms, TimeMs(1_800));
+        assert_eq!(segment_summary.primary_speaker_id, Some(alex_id));
+    }
+
+    #[test]
+    fn search_explain_includes_speaker_source_match_after_vtt_rebuild() {
+        let mut database = Database::open_in_memory().unwrap();
+        let media_id = insert_role_distractor_corpus(&mut database);
+        database.rebuild_vtt_speaker_turns(Some(media_id)).unwrap();
+
+        let results = database
+            .search(&role_query_options(
+                "alex talks about bjarne",
+                QueryMode::Auto,
+                None,
+            ))
+            .unwrap();
+        let warnings = &results[0].scores.as_ref().unwrap().warnings;
+
+        assert!(warnings
+            .iter()
+            .any(|warning| warning == "speaker_source_match=true"));
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.starts_with("speaker_source_match_source=")));
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.starts_with("speaker_source_match_label=Alex")));
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.starts_with("speaker_source_match_confidence=")));
+    }
+
+    #[test]
     fn lexical_search_role_query_does_not_backfill_speaker_only_results() {
         let mut database = Database::open_in_memory().unwrap();
         insert_role_distractor_corpus(&mut database);
@@ -5696,6 +7876,39 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
+        let speaker_tables = [
+            "speaker",
+            "speaker_alias",
+            "media_speaker_hint",
+            "collection_speaker_hint",
+            "speaker_turn",
+            "cue_speaker_assignment",
+            "segment_speaker_summary",
+        ];
+        for table_name in speaker_tables {
+            let table_count: i64 = database
+                .conn
+                .query_row(
+                    "SELECT COUNT(*)
+                     FROM sqlite_master
+                     WHERE type = 'table' AND name = ?1",
+                    params![table_name],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(table_count, 1, "missing {table_name}");
+        }
+        let null_safe_alias_index_count: i64 = database
+            .conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM sqlite_master
+                 WHERE type = 'index'
+                   AND name = 'idx_speaker_alias_scope_unique'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
 
         assert_eq!(user_version, 1);
         assert_eq!(semantic_profile_table_count, 1);
@@ -5703,6 +7916,7 @@ mod tests {
         assert_eq!(chapter_table_count, 1);
         assert_eq!(feedback_table_count, 1);
         assert_eq!(reranker_table_count, 1);
+        assert_eq!(null_safe_alias_index_count, 1);
     }
 
     #[test]
@@ -5957,7 +8171,7 @@ mod tests {
                 distance_metric: "cosine".to_string(),
                 reranker_model_key: Some("fake-reranker".to_string()),
                 vector_backend: "sqlite-blob".to_string(),
-                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
                 document_instruction: Some("embed for semantic recall".to_string()),
                 query_instruction: None,
             })
@@ -6188,6 +8402,219 @@ mod tests {
 
     #[cfg(feature = "semantic")]
     #[test]
+    fn semantic_embedding_writes_commit_incrementally_and_resume_skips_done_rows() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let db_path = temp_dir.path().join("semantic.sqlite3");
+        let mut database = Database::open(&db_path).unwrap();
+        insert_searchable_fixture_media(&mut database, "semantic-resume-a", "Rollback networking");
+        insert_searchable_fixture_media(&mut database, "semantic-resume-b", "Prediction replay");
+        create_fake_semantic_profile(&database, "default-local-v1", "fake-embedding");
+        database
+            .build_retrieval_docs("default-local-v1", None)
+            .unwrap();
+
+        let mut provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
+        let mut visible_counts = Vec::new();
+        let summary = database
+            .write_semantic_embeddings_with_progress(
+                "default-local-v1",
+                None,
+                &mut provider,
+                &mut |progress| {
+                    if progress.docs_processed > 0 {
+                        let second_connection = Database::open(&db_path).unwrap();
+                        let visible_count: i64 = second_connection
+                            .conn
+                            .query_row("SELECT COUNT(*) FROM segment_embedding", [], |row| {
+                                row.get(0)
+                            })
+                            .unwrap();
+                        visible_counts.push(visible_count);
+                    }
+                },
+            )
+            .unwrap();
+
+        assert_eq!(summary.docs_seen, 2);
+        assert_eq!(summary.embeddings_written, 2);
+        assert_eq!(visible_counts.first().copied(), Some(1));
+        assert_eq!(visible_counts.last().copied(), Some(2));
+
+        let mut resumed_provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
+        let resumed_summary = database
+            .write_semantic_embeddings("default-local-v1", None, &mut resumed_provider)
+            .unwrap();
+
+        assert_eq!(resumed_summary.docs_seen, 2);
+        assert_eq!(resumed_summary.embeddings_written, 0);
+        assert_eq!(resumed_summary.embeddings_skipped, 2);
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn semantic_index_status_marks_missing_retrieval_docs_stale() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_searchable_fixture_media(&mut database, "semantic-status-a", "Rollback networking");
+        create_fake_semantic_profile(&database, "default-local-v1", "fake-embedding");
+        database
+            .build_retrieval_docs("default-local-v1", None)
+            .unwrap();
+        let mut provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
+        database
+            .write_semantic_embeddings("default-local-v1", None, &mut provider)
+            .unwrap();
+        database
+            .rebuild_semantic_vector_index("default-local-v1")
+            .unwrap();
+
+        let current = database.semantic_index_status(None).unwrap();
+        assert_eq!(current.retrieval_doc_count, 1);
+        assert_eq!(current.stale, Some(false));
+
+        insert_searchable_fixture_media(&mut database, "semantic-status-b", "Prediction replay");
+        let stale = database.semantic_index_status(None).unwrap();
+
+        assert_eq!(stale.retrieval_doc_count, 1);
+        assert_eq!(stale.stale, Some(true));
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
+    fn semantic_vector_sync_updates_only_missing_or_stale_rows() {
+        let mut database = Database::open_in_memory().unwrap();
+        insert_searchable_fixture_media(&mut database, "semantic-vector-a", "Rollback networking");
+        insert_searchable_fixture_media(&mut database, "semantic-vector-b", "Prediction replay");
+        insert_searchable_fixture_media(&mut database, "semantic-vector-c", "Client authority");
+        let profile_id =
+            create_fake_semantic_profile(&database, "default-local-v1", "fake-embedding");
+        database
+            .build_retrieval_docs("default-local-v1", None)
+            .unwrap();
+        let mut provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
+        database
+            .write_semantic_embeddings("default-local-v1", None, &mut provider)
+            .unwrap();
+        let initial_summary = database
+            .rebuild_semantic_vector_index("default-local-v1")
+            .unwrap();
+        assert_eq!(initial_summary.vector_rows_indexed, 3);
+
+        let segment_ids = database
+            .conn
+            .prepare(
+                "SELECT segment_id
+                 FROM semantic_vector_index
+                 WHERE profile_id = ?1
+                 ORDER BY segment_id",
+            )
+            .unwrap()
+            .query_map(params![profile_id], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(segment_ids.len(), 3);
+        let valid_indexed_at: String = database
+            .conn
+            .query_row(
+                "SELECT indexed_at
+                 FROM semantic_vector_index
+                 WHERE profile_id = ?1 AND segment_id = ?2",
+                params![profile_id, segment_ids[2]],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        database
+            .conn
+            .execute(
+                "DELETE FROM semantic_vector_index
+                 WHERE profile_id = ?1 AND segment_id = ?2",
+                params![profile_id, segment_ids[0]],
+            )
+            .unwrap();
+        database
+            .conn
+            .execute(
+                "UPDATE semantic_vector_index
+                 SET retrieval_text_sha256 = 'stale-vector-hash'
+                 WHERE profile_id = ?1 AND segment_id = ?2",
+                params![profile_id, segment_ids[1]],
+            )
+            .unwrap();
+        database
+            .conn
+            .execute(
+                "UPDATE semantic_index_state
+                 SET vector_status = CASE
+                   WHEN segment_id IN (?2, ?3) THEN 'pending'
+                   ELSE vector_status
+                 END
+                 WHERE profile_id = ?1",
+                params![profile_id, segment_ids[0], segment_ids[1]],
+            )
+            .unwrap();
+
+        let mut progress = Vec::new();
+        let sync_summary = database
+            .rebuild_semantic_vector_index_with_progress("default-local-v1", &mut |update| {
+                progress.push(update)
+            })
+            .unwrap();
+        let final_progress = progress.last().unwrap();
+
+        assert_eq!(sync_summary.embeddings_seen, 3);
+        assert_eq!(sync_summary.vector_rows_indexed, 2);
+        assert_eq!(final_progress.embeddings_processed, 3);
+        assert_eq!(final_progress.vector_rows_indexed, 2);
+        assert_eq!(final_progress.vector_rows_skipped, 1);
+
+        let vector_count: i64 = database
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM semantic_vector_index WHERE profile_id = ?1",
+                params![profile_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let stale_count: i64 = database
+            .conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM semantic_vector_index
+                 WHERE profile_id = ?1 AND retrieval_text_sha256 = 'stale-vector-hash'",
+                params![profile_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let preserved_indexed_at: String = database
+            .conn
+            .query_row(
+                "SELECT indexed_at
+                 FROM semantic_vector_index
+                 WHERE profile_id = ?1 AND segment_id = ?2",
+                params![profile_id, segment_ids[2]],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(vector_count, 3);
+        assert_eq!(stale_count, 0);
+        assert_eq!(preserved_indexed_at, valid_indexed_at);
+
+        let mut resumed_progress = Vec::new();
+        let resumed_summary = database
+            .rebuild_semantic_vector_index_with_progress("default-local-v1", &mut |update| {
+                resumed_progress.push(update)
+            })
+            .unwrap();
+        let resumed_final = resumed_progress.last().unwrap();
+
+        assert_eq!(resumed_summary.vector_rows_indexed, 0);
+        assert_eq!(resumed_final.vector_rows_skipped, 3);
+    }
+
+    #[cfg(feature = "semantic")]
+    #[test]
     fn default_profile_switching_changes_unspecified_semantic_selection() {
         let mut database = Database::open_in_memory().unwrap();
         insert_searchable_fixture_media(&mut database, "semantic-default", "Rollback networking");
@@ -6221,7 +8648,7 @@ mod tests {
                     distance_metric: "cosine".to_string(),
                     reranker_model_key: None,
                     vector_backend: "sqlite-blob".to_string(),
-                    retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                    retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
                     document_instruction: None,
                     query_instruction: None,
                 })
@@ -6290,7 +8717,7 @@ mod tests {
                 distance_metric: "cosine".to_string(),
                 reranker_model_key: None,
                 vector_backend: "sqlite-blob".to_string(),
-                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
                 document_instruction: None,
                 query_instruction: None,
             })
@@ -6495,7 +8922,7 @@ mod tests {
             reranker_model_metadata_json: None,
             vector_backend: "sqlite-blob".to_string(),
             document_instruction: None,
-            retrieval_doc_version: "retrieval-doc-v1".to_string(),
+            retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
         };
         let scores = SearchScoreBreakdown {
             fts_phrase_rank: Some(1),
@@ -6705,13 +9132,28 @@ mod tests {
 
     #[cfg(feature = "semantic")]
     fn build_fake_semantic_index(database: &mut Database, profile_key: &str) {
+        create_fake_semantic_profile(database, profile_key, "fake-embedding");
+        database.build_retrieval_docs(profile_key, None).unwrap();
+        let mut provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
+        database
+            .write_semantic_embeddings(profile_key, None, &mut provider)
+            .unwrap();
+        database.rebuild_semantic_vector_index(profile_key).unwrap();
+    }
+
+    #[cfg(feature = "semantic")]
+    fn create_fake_semantic_profile(
+        database: &Database,
+        profile_key: &str,
+        model_key: &str,
+    ) -> i64 {
         database
             .import_semantic_embedding_model(&SemanticModelImportOptions {
-                model_key: "fake-embedding".to_string(),
+                model_key: model_key.to_string(),
                 provider: "fake-local".to_string(),
                 dims: 64,
                 distance_metric: "cosine".to_string(),
-                model_path: "/tmp/fake-embedding".to_string(),
+                model_path: format!("/tmp/{model_key}"),
                 model_sha256: None,
                 license: None,
                 quantization: None,
@@ -6723,23 +9165,17 @@ mod tests {
         database
             .create_semantic_profile(&SemanticProfileCreateOptions {
                 profile_key: profile_key.to_string(),
-                embedding_model_key: "fake-embedding".to_string(),
+                embedding_model_key: model_key.to_string(),
                 embedding_provider: "fake-local".to_string(),
                 dims: 64,
                 distance_metric: "cosine".to_string(),
                 reranker_model_key: None,
                 vector_backend: "sqlite-blob".to_string(),
-                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
                 document_instruction: None,
                 query_instruction: None,
             })
-            .unwrap();
-        database.build_retrieval_docs(profile_key, None).unwrap();
-        let mut provider = fim_semantic::FakeEmbeddingProvider::new("fake-embedding", 64);
-        database
-            .write_semantic_embeddings(profile_key, None, &mut provider)
-            .unwrap();
-        database.rebuild_semantic_vector_index(profile_key).unwrap();
+            .unwrap()
     }
 
     fn assert_bjarne_focus_results(results: &[SearchResult], expected_len: usize) {

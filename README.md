@@ -26,6 +26,9 @@ segments, opening results, and exporting stored transcripts.
   local-command cleanup of Markdown/Text exports.
 - `fim open segment <id>` and `fim open media <id> --time MM:SS`.
 - `fim list media` and `fim list collections`.
+- `fim speakers` diagnostics and maintenance commands for source/speaker
+  identities, aliases, hints, VTT voice-tag turn rebuilds, diarization turn
+  imports, and segment inspection.
 - Feature-gated semantic search support with profile/model provenance, retrieval
   document indexing, offline fake-local and explicit local FastEmbed providers,
   exact SQLite vector search, hybrid RRF fusion, rerank diagnostics, derived
@@ -80,6 +83,26 @@ cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-
 The desktop Settings view shows whether the trained manifest is current for the
 indexed library. Expanded results use the trained local model for conversational
 clip context when a compatible local endpoint is running.
+
+## Speaker/Source Evidence
+
+Speaker/source evidence is local metadata layered onto existing captions and
+segments. VTT voice tags such as `<v Alex>` can be rebuilt into timestamped
+speaker turns, and YouTube uploader/channel metadata is stored as source
+identity evidence. Metadata source hints do not claim timestamp speaker truth.
+
+```bash
+cargo run -p fim-cli -- --data-dir .fim-data speakers list
+cargo run -p fim-cli -- --data-dir .fim-data speakers upsert "Alex Smith" --canonical-name alex-smith
+cargo run -p fim-cli -- --data-dir .fim-data speakers alias 1 "SPEAKER_00"
+cargo run -p fim-cli -- --data-dir .fim-data speakers rebuild-vtt --media 1
+cargo run -p fim-cli -- --data-dir .fim-data speakers import-turns 1 --json diarization.json --source diarization --model-key local-clusters-v1
+cargo run -p fim-cli -- --data-dir .fim-data speakers inspect-media 1
+```
+
+Diarization imports cluster speaker turns, but clusters are labels only. A label
+such as `SPEAKER_00` becomes a real person only after a user alias or hint maps
+it to a speaker identity.
 
 ## CLI Example
 

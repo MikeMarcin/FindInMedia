@@ -3,7 +3,7 @@ use fim_core::SegmentId;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-pub const RETRIEVAL_DOC_VERSION: &str = "retrieval-doc-v1";
+pub const RETRIEVAL_DOC_VERSION: &str = "retrieval-doc-v2";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetrievalDocBuildOptions {
@@ -38,6 +38,8 @@ pub struct SegmentWithContext {
     pub title: String,
     pub author: Option<String>,
     pub collection_titles: Vec<String>,
+    pub speaker_evidence: Vec<String>,
+    pub source_speaker_hints: Vec<String>,
     pub language: Option<String>,
     pub source_kind: String,
     pub timestamp: String,
@@ -87,6 +89,12 @@ impl RetrievalDocBuilder for DefaultRetrievalDocBuilder {
                 "collection: {}",
                 segment.collection_titles.join(", ")
             ));
+        }
+        for speaker in &segment.speaker_evidence {
+            lines.push(format!("speaker: {speaker}"));
+        }
+        for source_hint in &segment.source_speaker_hints {
+            lines.push(format!("source speaker hint: {source_hint}"));
         }
         if let Some(language) = &segment.language {
             lines.push(format!("language: {language}"));
@@ -192,6 +200,10 @@ mod tests {
             title: "Netcode Talk".to_string(),
             author: Some("Example Channel".to_string()),
             collection_titles: vec!["GDC".to_string()],
+            speaker_evidence: vec!["Alex, source vtt_voice_tag, confidence 0.95".to_string()],
+            source_speaker_hints: vec![
+                "Example Channel, source metadata, confidence 0.55".to_string()
+            ],
             language: Some("en".to_string()),
             source_kind: "youtube".to_string(),
             timestamp: "13:42".to_string(),
@@ -215,6 +227,12 @@ mod tests {
 
         assert!(doc.retrieval_text.contains("title: Netcode Talk"));
         assert!(doc.retrieval_text.contains("collection: GDC"));
+        assert!(doc
+            .retrieval_text
+            .contains("speaker: Alex, source vtt_voice_tag, confidence 0.95"));
+        assert!(doc
+            .retrieval_text
+            .contains("source speaker hint: Example Channel, source metadata, confidence 0.55"));
         assert!(doc
             .retrieval_text
             .contains("transcript: rollback networking lets the client predict locally"));

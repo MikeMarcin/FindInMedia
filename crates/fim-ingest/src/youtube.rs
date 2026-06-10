@@ -171,10 +171,9 @@ fn youtube_collection_source_id(metadata: &YoutubePlaylistMetadata, url: &str) -
 
     let tab = url
         .path_segments()
-        .and_then(|segments| {
+        .and_then(|mut segments| {
             segments
-                .filter(|segment| !segment.is_empty())
-                .next_back()
+                .rfind(|segment| !segment.is_empty())
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "courses".to_string());
@@ -277,6 +276,7 @@ pub fn import_youtube_playlist_with_runner_and_progress<R: ToolRunner>(
         author: metadata.author.clone(),
         metadata_json: metadata.raw.to_string(),
     })?;
+    persist_youtube_collection_source_hints(database, collection_id, &metadata)?;
 
     let mut targets = Vec::new();
     let mut expanded_collection_urls = HashSet::new();
@@ -365,6 +365,7 @@ fn emit_playlist_progress(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_playlist_import_targets<R: ToolRunner>(
     runner: &R,
     incoming_dir: &Path,
@@ -578,6 +579,7 @@ pub fn import_youtube_video_with_runner<R: ToolRunner>(
         thumbnail_url: metadata.thumbnail_url.clone(),
         metadata_json: metadata.raw.to_string(),
     })?;
+    persist_youtube_media_source_hints(database, media_id, &metadata)?;
     database.insert_artifact(
         Some(media_id),
         "yt_dlp_json",
@@ -837,6 +839,116 @@ fn parse_metadata_value(raw: Value) -> Result<YoutubeMetadata> {
         thumbnail_url,
         raw,
     })
+}
+
+fn persist_youtube_media_source_hints(
+    database: &Database,
+    media_id: MediaId,
+    metadata: &YoutubeMetadata,
+) -> Result<()> {
+    for candidate in youtube_source_identity_candidates(
+        &metadata.raw,
+        metadata.author.as_deref(),
+        "media",
+        Some(media_id.0.to_string()),
+    ) {
+        database.upsert_metadata_source_identity_for_media(
+            media_id,
+            &candidate.label,
+            &candidate.scope_kind,
+            candidate.scope_id.as_deref(),
+            candidate.confidence,
+            candidate.metadata_json,
+        )?;
+    }
+    Ok(())
+}
+
+fn persist_youtube_collection_source_hints(
+    database: &Database,
+    collection_id: CollectionId,
+    metadata: &YoutubePlaylistMetadata,
+) -> Result<()> {
+    for candidate in youtube_source_identity_candidates(
+        &metadata.raw,
+        metadata.author.as_deref(),
+        "collection",
+        Some(collection_id.0.to_string()),
+    ) {
+        database.upsert_metadata_source_identity_for_collection(
+            collection_id,
+            &candidate.label,
+            &candidate.scope_kind,
+            candidate.scope_id.as_deref(),
+            candidate.confidence,
+            candidate.metadata_json,
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct YoutubeSourceIdentityCandidate {
+    label: String,
+    scope_kind: String,
+    scope_id: Option<String>,
+    confidence: f32,
+    metadata_json: String,
+}
+
+fn youtube_source_identity_candidates(
+    raw: &Value,
+    fallback_author: Option<&str>,
+    fallback_scope_kind: &str,
+    fallback_scope_id: Option<String>,
+) -> Vec<YoutubeSourceIdentityCandidate> {
+    let mut labels = Vec::new();
+    for key in ["uploader", "channel", "channel_name", "creator", "author"] {
+        if let Some(label) = raw.get(key).and_then(Value::as_str).map(str::trim) {
+            if !label.is_empty() && !labels.iter().any(|existing: &String| existing == label) {
+                labels.push(label.to_string());
+            }
+        }
+    }
+    if let Some(label) = fallback_author
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if !labels.iter().any(|existing| existing == label) {
+            labels.push(label.to_string());
+        }
+    }
+
+    let channel_scope_id = raw
+        .get("channel_id")
+        .or_else(|| raw.get("uploader_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let (scope_kind, scope_id, confidence) = if let Some(scope_id) = channel_scope_id {
+        ("channel".to_string(), Some(scope_id), 0.60)
+    } else {
+        (fallback_scope_kind.to_string(), fallback_scope_id, 0.50)
+    };
+
+    labels
+        .into_iter()
+        .map(|label| YoutubeSourceIdentityCandidate {
+            metadata_json: serde_json::json!({
+                "source": "youtube_metadata",
+                "label": label,
+                "scope_kind": scope_kind,
+                "scope_id": scope_id,
+                "timestamp_speaker_truth": false
+            })
+            .to_string(),
+            label,
+            scope_kind: scope_kind.clone(),
+            scope_id: scope_id.clone(),
+            confidence,
+        })
+        .collect()
 }
 
 fn parse_playlist_metadata(stdout: &str) -> Result<YoutubePlaylistMetadata> {
@@ -1340,6 +1452,7 @@ mod tests {
             "id": "abc123",
             "title": "Rollback Talk",
             "uploader": "Example Channel",
+            "channel_id": "UC-example",
             "webpage_url": "https://www.youtube.com/watch?v=abc123",
             "duration": 10.0,
             "subtitles": {
@@ -1390,6 +1503,13 @@ mod tests {
             results[0].open_url.as_deref(),
             Some("https://www.youtube.com/watch?v=abc123&t=1s")
         );
+        let source_match = database
+            .media_source_match(summary.media_id, &["Example Channel".to_string()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(source_match.source, "media_hint");
+        assert_eq!(source_match.matched_label, "Example Channel");
+        assert_eq!(source_match.confidence, 0.6);
         assert_eq!(runner.calls.borrow().len(), 2);
     }
 

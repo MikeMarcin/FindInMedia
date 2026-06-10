@@ -56,6 +56,25 @@ pub fn parse_vtt(input: &str) -> Result<Vec<CueDraft>, CaptionError> {
     Ok(cues)
 }
 
+pub fn vtt_voice_tag_speaker(raw_text: &str) -> Option<String> {
+    let lower = raw_text.to_ascii_lowercase();
+    let start = lower.find("<v")?;
+    let marker_end = start + 2;
+    let next = raw_text[marker_end..].chars().next()?;
+    if !(next.is_whitespace() || next == '.' || next == '>') {
+        return None;
+    }
+
+    let after_v = &raw_text[marker_end..];
+    let end = after_v.find('>')?;
+    let speaker = after_v[..end]
+        .trim()
+        .trim_start_matches('.')
+        .trim()
+        .to_string();
+    (!speaker.is_empty()).then_some(speaker)
+}
+
 fn parse_timing_line(line: &str, line_number: usize) -> Result<(TimeMs, TimeMs), CaptionError> {
     let (start, end_with_settings) = line.split_once("-->").ok_or_else(|| CaptionError::Parse {
         line: line_number,
@@ -104,5 +123,27 @@ mod tests {
 
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].text, "Hello");
+    }
+
+    #[test]
+    fn extracts_common_voice_tag_speakers() {
+        assert_eq!(
+            vtt_voice_tag_speaker("<v Alex>hello</v>"),
+            Some("Alex".to_string())
+        );
+        assert_eq!(
+            vtt_voice_tag_speaker("<v.speaker-Alex>hello</v>"),
+            Some("speaker-Alex".to_string())
+        );
+        assert_eq!(
+            vtt_voice_tag_speaker("<v Alex Smith>hello</v>"),
+            Some("Alex Smith".to_string())
+        );
+    }
+
+    #[test]
+    fn ignores_non_voice_markup() {
+        assert_eq!(vtt_voice_tag_speaker("<video>hello</video>"), None);
+        assert_eq!(vtt_voice_tag_speaker("<v>hello</v>"), None);
     }
 }

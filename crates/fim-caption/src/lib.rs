@@ -10,7 +10,7 @@ use thiserror::Error;
 pub use normalize::{normalize_display_text, normalize_search_text, strip_caption_markup};
 pub use segment::{build_segments, SegmentOptions, SEGMENTER_VERSION};
 pub use srt::parse_srt;
-pub use vtt::parse_vtt;
+pub use vtt::{parse_vtt, vtt_voice_tag_speaker};
 
 #[derive(Debug, Error)]
 pub enum CaptionError {

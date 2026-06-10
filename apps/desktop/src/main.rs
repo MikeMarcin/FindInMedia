@@ -94,6 +94,55 @@ struct LibraryUpdate {
     media_count: String,
 }
 
+#[derive(Clone, Copy)]
+enum SemanticRefreshTrigger {
+    Startup,
+    Import,
+    Manual,
+}
+
+impl SemanticRefreshTrigger {
+    fn started_event(self) -> &'static str {
+        match self {
+            Self::Startup => "semantic.startupRefreshStarted",
+            Self::Import => "semantic.importRefreshStarted",
+            Self::Manual => "semantic.manualRefreshStarted",
+        }
+    }
+
+    fn finished_event(self) -> &'static str {
+        match self {
+            Self::Startup => "semantic.startupRefreshFinished",
+            Self::Import => "semantic.importRefreshFinished",
+            Self::Manual => "semantic.manualRefreshFinished",
+        }
+    }
+
+    fn skipped_event(self) -> &'static str {
+        match self {
+            Self::Startup => "semantic.startupRefreshSkipped",
+            Self::Import => "semantic.importRefreshSkipped",
+            Self::Manual => "semantic.manualRefreshSkipped",
+        }
+    }
+
+    fn failed_event(self) -> &'static str {
+        match self {
+            Self::Startup => "semantic.startupRefreshFailed",
+            Self::Import => "semantic.importRefreshFailed",
+            Self::Manual => "semantic.manualRefreshFailed",
+        }
+    }
+
+    fn working_message(self) -> &'static str {
+        match self {
+            Self::Startup => "Updating semantic index",
+            Self::Import => "Refreshing semantic index",
+            Self::Manual => "Updating semantic index",
+        }
+    }
+}
+
 #[derive(Default)]
 struct VideoEmbedController {
     current_url: Option<String>,
@@ -823,6 +872,22 @@ fn wire_callbacks(
     });
 
     let app_weak = app.as_weak();
+    let settings_weak = settings.as_weak();
+    let state_for_semantic = state.clone();
+    app.on_setup_semantic_index(move || {
+        run_semantic_index_action(
+            app_weak.clone(),
+            settings_weak.clone(),
+            state_for_semantic.clone(),
+        );
+    });
+
+    let app_weak = app.as_weak();
+    app.on_dismiss_semantic_setup_suggestion(move || {
+        dismiss_semantic_setup_suggestion(app_weak.clone());
+    });
+
+    let app_weak = app.as_weak();
     app.on_quit_requested(move || {
         diagnostics::info("app", "app.quitRequested", diagnostics::no_fields());
         if let Err(error) = slint::quit_event_loop() {
@@ -962,7 +1027,7 @@ fn wire_callbacks(
     let settings_weak = settings.as_weak();
     let state_for_semantic = state.clone();
     settings.on_setup_semantic_index(move || {
-        setup_semantic_index(
+        run_semantic_index_action(
             app_weak.clone(),
             settings_weak.clone(),
             state_for_semantic.clone(),
@@ -1367,6 +1432,7 @@ fn apply_status_to_app(
     app: &AppWindow,
     status: &backend::AppStatus,
     semantic: &backend::SemanticStatusResponse,
+    speaker_diagnostics: &fim_core::SpeakerDiagnostics,
     local_llm: &backend::LocalLlmStatusResponse,
 ) {
     app.set_data_dir(status.data_dir.clone().into());
@@ -1381,7 +1447,12 @@ fn apply_status_to_app(
         tool_summary(status.ffmpeg_available, status.ffmpeg_version.as_deref()).into(),
     );
     apply_semantic_status_to_app(app, semantic);
+    apply_speaker_diagnostics_to_app(app, speaker_diagnostics);
     apply_local_llm_status_to_app(app, local_llm);
+}
+
+fn apply_desktop_settings_to_app(app: &AppWindow, settings: &backend::DesktopSettings) {
+    app.set_semantic_setup_suggestion_dismissed(settings.semantic_setup_suggestion_dismissed);
 }
 
 fn apply_semantic_status_to_app(app: &AppWindow, status: &backend::SemanticStatusResponse) {
@@ -1419,6 +1490,25 @@ fn apply_semantic_status_to_app(app: &AppWindow, status: &backend::SemanticStatu
     app.set_semantic_profile(selected_profile.into());
     app.set_semantic_profile_index(selected_index);
     app.set_semantic_profile_options(model(options));
+    update_semantic_setup_suggestion(app, status);
+}
+
+fn apply_speaker_diagnostics_to_app(app: &AppWindow, status: &fim_core::SpeakerDiagnostics) {
+    app.set_speaker_source_status(speaker_source_summary(status).into());
+    let (badge, tone) = speaker_source_status_badge(status);
+    app.set_speaker_source_status_badge(badge.into());
+    app.set_speaker_source_status_tone(tone);
+}
+
+fn update_semantic_setup_suggestion(app: &AppWindow, status: &backend::SemanticStatusResponse) {
+    let settings = backend::DesktopSettings {
+        semantic_setup_suggestion_dismissed: app.get_semantic_setup_suggestion_dismissed(),
+    };
+    app.set_semantic_setup_suggestion_visible(backend::semantic_setup_suggestion_visible(
+        status,
+        &settings,
+        app.get_semantic_busy(),
+    ));
 }
 
 fn apply_local_llm_status_to_app(app: &AppWindow, status: &backend::LocalLlmStatusResponse) {
@@ -1532,14 +1622,28 @@ fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>
     thread::spawn(move || {
         let status = backend::app_status();
         let semantic = backend::semantic_status();
+        let speaker_diagnostics = backend::speaker_diagnostics();
         let local_llm = backend::local_llm_status();
+        let desktop_settings = backend::desktop_settings();
 
         let _ = weak.upgrade_in_event_loop(move |app| {
             if let Some(settings) = settings_weak.upgrade() {
                 settings.set_app_status_busy(false);
             }
-            match (status, semantic, local_llm) {
-                (Ok(status), Ok(semantic), Ok(local_llm)) => {
+            match (
+                status,
+                semantic,
+                speaker_diagnostics,
+                local_llm,
+                desktop_settings,
+            ) {
+                (
+                    Ok(status),
+                    Ok(semantic),
+                    Ok(speaker_diagnostics),
+                    Ok(local_llm),
+                    Ok(desktop_settings),
+                ) => {
                     diagnostics::info(
                         "settings",
                         "settings.statusRefreshFinished",
@@ -1550,10 +1654,15 @@ fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>
                                 "semanticProfiles",
                                 LogField::public_usize(semantic.profile_count),
                             ),
+                            (
+                                "speakerTurns",
+                                LogField::public_i64(speaker_diagnostics.speaker_turn_count),
+                            ),
                             ("localAiReady", LogField::public_bool(local_llm.ready)),
                         ]),
                     );
-                    apply_status_to_app(&app, &status, &semantic, &local_llm);
+                    apply_desktop_settings_to_app(&app, &desktop_settings);
+                    apply_status_to_app(&app, &status, &semantic, &speaker_diagnostics, &local_llm);
                     app.set_error_message(SharedString::new());
                     app.set_status_message(SharedString::new());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -1562,11 +1671,13 @@ fn refresh_app_status(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>
                         settings.set_settings_message_is_error(false);
                     }
                 }
-                (status, semantic, local_llm) => {
+                (status, semantic, speaker_diagnostics, local_llm, desktop_settings) => {
                     let message = status
                         .err()
                         .or_else(|| semantic.err())
+                        .or_else(|| speaker_diagnostics.err())
                         .or_else(|| local_llm.err())
+                        .or_else(|| desktop_settings.err())
                         .map(|error| format!("{error:#}"))
                         .unwrap_or_else(|| "failed to refresh app status".to_string());
                     diagnostics::warning(
@@ -1604,21 +1715,22 @@ fn setup_dependency_tool(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWind
     thread::spawn(move || {
         let result = backend::setup_dependency_tool(&tool).and_then(|status| {
             let semantic = backend::semantic_status()?;
+            let speaker_diagnostics = backend::speaker_diagnostics()?;
             let local_llm = backend::local_llm_status()?;
-            Ok((status, semantic, local_llm))
+            Ok((status, semantic, speaker_diagnostics, local_llm))
         });
         let _ = weak.upgrade_in_event_loop(move |app| {
             if let Some(settings) = settings_weak.upgrade() {
                 settings.set_app_status_busy(false);
             }
             match result {
-                Ok((status, semantic, local_llm)) => {
+                Ok((status, semantic, speaker_diagnostics, local_llm)) => {
                     diagnostics::info(
                         "settings",
                         "settings.dependencySetupFinished",
                         diagnostics::fields([("tool", LogField::public_string(tool.clone()))]),
                     );
-                    apply_status_to_app(&app, &status, &semantic, &local_llm);
+                    apply_status_to_app(&app, &status, &semantic, &speaker_diagnostics, &local_llm);
                     app.set_status_message(SharedString::new());
                     app.set_error_message(SharedString::new());
                     if let Some(settings) = settings_weak.upgrade() {
@@ -1659,12 +1771,30 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
     thread::spawn(move || {
         let status = backend::app_status();
         let semantic = backend::semantic_status();
+        let speaker_diagnostics = backend::speaker_diagnostics();
         let local_llm = backend::local_llm_status();
         let library = backend::list_library();
+        let desktop_settings = backend::desktop_settings();
 
-        match (status, semantic, local_llm, library) {
-            (Ok(status), Ok(semantic), Ok(local_llm), Ok(library)) => {
+        match (
+            status,
+            semantic,
+            speaker_diagnostics,
+            local_llm,
+            library,
+            desktop_settings,
+        ) {
+            (
+                Ok(status),
+                Ok(semantic),
+                Ok(speaker_diagnostics),
+                Ok(local_llm),
+                Ok(library),
+                Ok(desktop_settings),
+            ) => {
                 let update = library_update(&library.media, &library.collections);
+                let auto_refresh_semantic =
+                    backend::semantic_auto_refresh_needed(&semantic, library.media.len());
                 diagnostics::info(
                     "app",
                     "app.initialLoadFinished",
@@ -1678,6 +1808,10 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
                             "semanticProfiles",
                             LogField::public_usize(semantic.profile_count),
                         ),
+                        (
+                            "speakerTurns",
+                            LogField::public_i64(speaker_diagnostics.speaker_turn_count),
+                        ),
                         ("localAiReady", LogField::public_bool(local_llm.ready)),
                     ]),
                 );
@@ -1686,8 +1820,12 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
                     *scopes = update.scope_ids.clone();
                 }
 
+                let refresh_weak = weak.clone();
+                let refresh_settings_weak = settings_weak.clone();
+                let refresh_state = state.clone();
                 let _ = weak.upgrade_in_event_loop(move |app| {
-                    apply_status_to_app(&app, &status, &semantic, &local_llm);
+                    apply_desktop_settings_to_app(&app, &desktop_settings);
+                    apply_status_to_app(&app, &status, &semantic, &speaker_diagnostics, &local_llm);
                     apply_library_update(&app, update);
                     app.set_error_message(SharedString::new());
                     app.set_status_message(SharedString::new());
@@ -1695,14 +1833,24 @@ fn load_initial(weak: Weak<AppWindow>, settings_weak: Weak<SettingsWindow>, stat
                     if let Some(settings) = settings_weak.upgrade() {
                         sync_settings_from_app(&app, &settings);
                     }
+                    if auto_refresh_semantic {
+                        start_semantic_refresh_task(
+                            refresh_weak,
+                            refresh_settings_weak,
+                            refresh_state,
+                            SemanticRefreshTrigger::Startup,
+                        );
+                    }
                 });
             }
-            (status, semantic, local_llm, library) => {
+            (status, semantic, speaker_diagnostics, local_llm, library, desktop_settings) => {
                 let message = status
                     .err()
                     .or_else(|| semantic.err())
+                    .or_else(|| speaker_diagnostics.err())
                     .or_else(|| local_llm.err())
                     .or_else(|| library.err())
+                    .or_else(|| desktop_settings.err())
                     .map(|error| format!("{error:#}"))
                     .unwrap_or_else(|| "failed to load app state".to_string());
                 diagnostics::error(
@@ -1966,6 +2114,54 @@ fn setup_semantic_index(
     );
 }
 
+fn run_semantic_index_action(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    state: Arc<AppState>,
+) {
+    let action = weak
+        .upgrade()
+        .map(|app| app.get_semantic_action_label().to_string())
+        .unwrap_or_default();
+    if action == "Install" || action.is_empty() {
+        setup_semantic_index(weak, settings_weak, state);
+    } else {
+        start_semantic_refresh_task(weak, settings_weak, state, SemanticRefreshTrigger::Manual);
+    }
+}
+
+fn dismiss_semantic_setup_suggestion(weak: Weak<AppWindow>) {
+    if let Some(app) = weak.upgrade() {
+        app.set_semantic_setup_suggestion_dismissed(true);
+        app.set_semantic_setup_suggestion_visible(false);
+        app.set_status_message("Semantic setup hidden".into());
+        app.set_error_message(SharedString::new());
+    }
+    diagnostics::info(
+        "semantic",
+        "semantic.setupSuggestionDismissed",
+        diagnostics::no_fields(),
+    );
+    thread::spawn(move || {
+        let result = backend::dismiss_semantic_setup_suggestion();
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            if let Err(error) = result {
+                diagnostics::warning(
+                    "semantic",
+                    "semantic.setupSuggestionDismissFailed",
+                    diagnostics::fields([("error", LogField::error(format!("{error:#}")))]),
+                );
+                app.set_semantic_setup_suggestion_dismissed(false);
+                let message = format!("Could not save semantic setup preference: {error:#}");
+                app.set_error_message(message.into());
+                if let Ok(status) = backend::semantic_status() {
+                    apply_semantic_status_to_app(&app, &status);
+                }
+            }
+        });
+    });
+}
+
 fn add_local_semantic_model(
     weak: Weak<AppWindow>,
     settings_weak: Weak<SettingsWindow>,
@@ -1993,23 +2189,33 @@ fn refresh_semantic_index_after_import(
     settings_weak: Weak<SettingsWindow>,
     state: Arc<AppState>,
 ) {
+    start_semantic_refresh_task(weak, settings_weak, state, SemanticRefreshTrigger::Import);
+}
+
+fn start_semantic_refresh_task(
+    weak: Weak<AppWindow>,
+    settings_weak: Weak<SettingsWindow>,
+    state: Arc<AppState>,
+    trigger: SemanticRefreshTrigger,
+) {
     let generation = state.semantic_generation.fetch_add(1, Ordering::SeqCst) + 1;
     diagnostics::info(
         "semantic",
-        "semantic.importRefreshStarted",
+        trigger.started_event(),
         diagnostics::fields([("generation", LogField::public_u64(generation))]),
     );
     if let Some(app) = weak.upgrade() {
         app.set_semantic_busy(true);
         app.set_semantic_progress_visible(true);
-        app.set_semantic_progress_label("Refreshing semantic index".into());
+        app.set_semantic_progress_label(trigger.working_message().into());
         app.set_semantic_progress_fraction(0.0);
+        app.set_status_message(trigger.working_message().into());
         if let Some(settings) = settings_weak.upgrade() {
             settings.set_semantic_busy(true);
             settings.set_semantic_progress_visible(true);
-            settings.set_semantic_progress_label("Refreshing semantic index".into());
+            settings.set_semantic_progress_label(trigger.working_message().into());
             settings.set_semantic_progress_fraction(0.0);
-            settings.set_settings_message("Refreshing semantic index".into());
+            settings.set_settings_message(trigger.working_message().into());
             settings.set_settings_message_is_error(false);
         }
     }
@@ -2051,7 +2257,7 @@ fn refresh_semantic_index_after_import(
                         Some(summary) => {
                             diagnostics::info(
                                 "semantic",
-                                "semantic.importRefreshFinished",
+                                trigger.finished_event(),
                                 diagnostics::fields([
                                     ("generation", LogField::public_u64(generation)),
                                     (
@@ -2073,7 +2279,7 @@ fn refresh_semantic_index_after_import(
                         None => {
                             diagnostics::info(
                                 "semantic",
-                                "semantic.importRefreshSkipped",
+                                trigger.skipped_event(),
                                 diagnostics::fields([(
                                     "generation",
                                     LogField::public_u64(generation),
@@ -2088,7 +2294,7 @@ fn refresh_semantic_index_after_import(
                 Err(error) => {
                     diagnostics::warning(
                         "semantic",
-                        "semantic.importRefreshFailed",
+                        trigger.failed_event(),
                         diagnostics::fields([
                             ("generation", LogField::public_u64(generation)),
                             ("error", LogField::error(format!("{error:#}"))),
@@ -2116,7 +2322,7 @@ fn publish_semantic_progress(
     if state.semantic_generation.load(Ordering::SeqCst) != generation {
         return;
     }
-    let label = update.label.clone();
+    let label = semantic_progress_display_label(&update);
     let fraction = semantic_progress_fraction(&update);
     let _ = weak.upgrade_in_event_loop(move |app| {
         if state.semantic_generation.load(Ordering::SeqCst) != generation {
@@ -2141,6 +2347,14 @@ fn semantic_progress_fraction(update: &backend::SemanticSetupProgress) -> f32 {
         return 0.0;
     }
     (update.completed as f32 / update.total as f32).clamp(0.0, 1.0)
+}
+
+fn semantic_progress_display_label(update: &backend::SemanticSetupProgress) -> String {
+    let fraction = semantic_progress_fraction(update);
+    if fraction <= 0.0 || update.label.is_empty() {
+        return update.label.clone();
+    }
+    format!("{} ({:.0}%)", update.label, fraction * 100.0)
 }
 
 fn clear_semantic_progress(app: &AppWindow) {
@@ -2704,6 +2918,24 @@ fn run_import(
             Ok(response) => match backend::list_library() {
                 Ok(library) => {
                     let message = format_import_message(&response);
+                    let semantic_status_after_import = match backend::semantic_status() {
+                        Ok(status) => Some(status),
+                        Err(error) => {
+                            diagnostics::warning(
+                                "semantic",
+                                "semantic.importStatusCheckFailed",
+                                diagnostics::fields([
+                                    ("generation", LogField::public_u64(generation)),
+                                    ("error", LogField::error(format!("{error:#}"))),
+                                ]),
+                            );
+                            None
+                        }
+                    };
+                    let auto_refresh_semantic =
+                        semantic_status_after_import.as_ref().is_some_and(|status| {
+                            backend::semantic_auto_refresh_needed(status, library.media.len())
+                        });
                     diagnostics::info(
                         "import",
                         "import.finished",
@@ -2726,6 +2958,9 @@ fn run_import(
                     let semantic_settings_weak = settings_weak.clone();
                     let semantic_state = state.clone();
                     let _ = weak.upgrade_in_event_loop(move |app| {
+                        if let Some(semantic_status) = semantic_status_after_import.as_ref() {
+                            apply_semantic_status_to_app(&app, semantic_status);
+                        }
                         apply_library_update(&app, update);
                         app.set_import_busy(false);
                         app.set_import_canceling(false);
@@ -2735,11 +2970,13 @@ fn run_import(
                         app.set_import_input(SharedString::new());
                         app.set_import_title(SharedString::new());
                         app.set_whisper_model(SharedString::new());
-                        refresh_semantic_index_after_import(
-                            semantic_weak,
-                            semantic_settings_weak,
-                            semantic_state,
-                        );
+                        if auto_refresh_semantic {
+                            refresh_semantic_index_after_import(
+                                semantic_weak,
+                                semantic_settings_weak,
+                                semantic_state,
+                            );
+                        }
                     });
                 }
                 Err(error) => {
@@ -2859,13 +3096,13 @@ fn schedule_search(
             .library_answer_generation
             .fetch_add(1, Ordering::SeqCst);
         if let Some(app) = weak.upgrade() {
+            clear_selected_result(&app);
+            clear_library_answer(&app);
             app.set_results(model(Vec::<ResultRowData>::new()));
             app.set_result_tab_index(0);
             app.set_search_busy(false);
             app.set_status_message(SharedString::new());
             app.set_error_message(SharedString::new());
-            clear_selected_result(&app);
-            clear_library_answer(&app);
         }
         return;
     }
@@ -3706,9 +3943,16 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_cleanup_command(app.get_cleanup_command());
     settings.set_cleanup_args(app.get_cleanup_args());
     settings.set_cleanup_model(app.get_cleanup_model());
-    settings.set_database_path(app.get_database_path());
-    settings.set_data_dir(app.get_data_dir());
-    settings.set_diagnostic_log_dir(app.get_diagnostic_log_dir());
+    let database_path = app.get_database_path();
+    settings.set_database_display_path(settings_display_path(database_path.as_str()).into());
+    settings.set_database_path(database_path);
+    let data_dir = app.get_data_dir();
+    settings.set_data_dir_display_path(settings_display_path(data_dir.as_str()).into());
+    settings.set_data_dir(data_dir);
+    let diagnostic_log_dir = app.get_diagnostic_log_dir();
+    settings
+        .set_diagnostic_log_display_path(settings_display_path(diagnostic_log_dir.as_str()).into());
+    settings.set_diagnostic_log_dir(diagnostic_log_dir);
     settings.set_ytdlp_status(app.get_ytdlp_status());
     settings.set_ytdlp_available(app.get_ytdlp_available());
     settings.set_ffmpeg_status(app.get_ffmpeg_status());
@@ -3721,6 +3965,9 @@ fn sync_settings_from_app(app: &AppWindow, settings: &SettingsWindow) {
     settings.set_semantic_progress_visible(app.get_semantic_progress_visible());
     settings.set_semantic_progress_label(app.get_semantic_progress_label());
     settings.set_semantic_progress_fraction(app.get_semantic_progress_fraction());
+    settings.set_speaker_source_status(app.get_speaker_source_status());
+    settings.set_speaker_source_status_badge(app.get_speaker_source_status_badge());
+    settings.set_speaker_source_status_tone(app.get_speaker_source_status_tone());
     settings.set_local_llm_status(app.get_local_llm_status());
     settings.set_local_llm_provider(app.get_local_llm_provider());
     settings.set_local_llm_model(app.get_local_llm_model());
@@ -4413,6 +4660,57 @@ fn semantic_action_label(status: &backend::SemanticStatusResponse) -> &'static s
     ""
 }
 
+fn speaker_source_summary(status: &fim_core::SpeakerDiagnostics) -> String {
+    if status.speaker_turn_count > 0 || status.segment_speaker_summary_count > 0 {
+        return format!(
+            "{} speakers, {} aliases, {} turns, {} segment summaries",
+            status.speaker_count,
+            status.speaker_alias_count,
+            status.speaker_turn_count,
+            status.segment_speaker_summary_count
+        );
+    }
+    if status.vtt_voice_tag_cue_count > 0 {
+        return format!(
+            "{} VTT voice-tag cues found; rebuild speaker/source evidence to create turns.",
+            status.vtt_voice_tag_cue_count
+        );
+    }
+    if status.media_speaker_hint_count > 0 || status.collection_speaker_hint_count > 0 {
+        return format!(
+            "{} speakers, {} aliases, {} media hints, {} collection hints",
+            status.speaker_count,
+            status.speaker_alias_count,
+            status.media_speaker_hint_count,
+            status.collection_speaker_hint_count
+        );
+    }
+    if status.speaker_count > 0 || status.speaker_alias_count > 0 {
+        return format!(
+            "{} speakers, {} aliases, no turns indexed",
+            status.speaker_count, status.speaker_alias_count
+        );
+    }
+    "No speaker/source evidence indexed yet.".to_string()
+}
+
+fn speaker_source_status_badge(status: &fim_core::SpeakerDiagnostics) -> (&'static str, i32) {
+    if status.speaker_turn_count > 0 || status.segment_speaker_summary_count > 0 {
+        return ("Ready", 1);
+    }
+    if status.vtt_voice_tag_cue_count > 0 {
+        return ("Rebuild", 2);
+    }
+    if status.speaker_count > 0
+        || status.speaker_alias_count > 0
+        || status.media_speaker_hint_count > 0
+        || status.collection_speaker_hint_count > 0
+    {
+        return ("Hints", 2);
+    }
+    ("None", 0)
+}
+
 fn semantic_setup_summary(summary: &backend::SemanticSetupResponse) -> String {
     format!(
         "Semantic profile {} indexed: {} docs, {} embeddings written, {} skipped, {} failed, {} vectors",
@@ -4423,6 +4721,27 @@ fn semantic_setup_summary(summary: &backend::SemanticSetupResponse) -> String {
         summary.embeddings_failed,
         summary.vector_rows_indexed
     )
+}
+
+fn settings_display_path(path: &str) -> String {
+    let Some(home) = std::env::var_os("HOME") else {
+        return path.to_string();
+    };
+    if home.is_empty() {
+        return path.to_string();
+    }
+
+    let home = std::path::PathBuf::from(home);
+    let value = std::path::Path::new(path);
+    let Ok(relative) = value.strip_prefix(&home) else {
+        return path.to_string();
+    };
+
+    if relative.as_os_str().is_empty() {
+        "~".to_string()
+    } else {
+        format!("~/{}", relative.display())
+    }
 }
 
 fn local_llm_summary(status: &backend::LocalLlmStatusResponse) -> String {
@@ -4579,6 +4898,51 @@ mod tests {
         assert_eq!(semantic_progress_fraction(&progress(0, 0)), 0.0);
         assert_eq!(semantic_progress_fraction(&progress(2, 8)), 0.25);
         assert_eq!(semantic_progress_fraction(&progress(12, 8)), 1.0);
+    }
+
+    #[test]
+    fn semantic_progress_display_label_adds_percent_only_when_determinate() {
+        fn progress(label: &str, completed: usize, total: usize) -> backend::SemanticSetupProgress {
+            backend::SemanticSetupProgress {
+                label: label.to_string(),
+                completed,
+                total,
+            }
+        }
+
+        assert_eq!(
+            semantic_progress_display_label(&progress("Loading semantic embedding model", 0, 0)),
+            "Loading semantic embedding model"
+        );
+        assert_eq!(
+            semantic_progress_display_label(&progress("Embedding docs 2/8", 2, 8)),
+            "Embedding docs 2/8 (25%)"
+        );
+        assert_eq!(
+            semantic_progress_display_label(&progress("Indexed vector rows", 12, 8)),
+            "Indexed vector rows (100%)"
+        );
+    }
+
+    #[test]
+    fn settings_display_path_uses_home_shortcut_for_home_paths() {
+        let Ok(home) = std::env::var("HOME") else {
+            assert_eq!(
+                settings_display_path("/var/tmp/findinmedia"),
+                "/var/tmp/findinmedia"
+            );
+            return;
+        };
+
+        assert_eq!(settings_display_path(&home), "~");
+        assert_eq!(
+            settings_display_path(&format!("{home}/Library/Application Support/FindInMedia")),
+            "~/Library/Application Support/FindInMedia"
+        );
+        assert_eq!(
+            settings_display_path("/var/tmp/findinmedia"),
+            "/var/tmp/findinmedia"
+        );
     }
 
     #[test]
@@ -5034,7 +5398,7 @@ mod tests {
         );
         let e1_count = rows
             .iter()
-            .filter(|row| row.kind == 1 && row.evidence_id == SharedString::from("E1"))
+            .filter(|row| row.kind == 1 && row.evidence_id == "E1")
             .count();
 
         assert_eq!(e1_count, 1);
@@ -5065,7 +5429,7 @@ mod tests {
         );
         let evidence = rows
             .iter()
-            .find(|row| row.kind == 1 && row.evidence_id == SharedString::from("E1"))
+            .find(|row| row.kind == 1 && row.evidence_id == "E1")
             .unwrap();
 
         assert_eq!(evidence.text, SharedString::from("one selected parent"));

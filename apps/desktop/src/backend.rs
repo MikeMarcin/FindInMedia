@@ -113,6 +113,11 @@ struct DesktopLocalAiSettings {
     ollama_model: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, serde::Deserialize, serde::Serialize)]
+pub struct DesktopSettings {
+    pub semantic_setup_suggestion_dismissed: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct LocalLlmTrainingExportResponse {
     pub path: String,
@@ -545,6 +550,43 @@ pub fn list_library() -> Result<LibraryResponse> {
     })
 }
 
+pub fn desktop_settings() -> Result<DesktopSettings> {
+    load_desktop_settings()
+}
+
+pub fn dismiss_semantic_setup_suggestion() -> Result<DesktopSettings> {
+    let mut settings = load_desktop_settings()?;
+    settings.semantic_setup_suggestion_dismissed = true;
+    save_desktop_settings(&settings)?;
+    Ok(settings)
+}
+
+pub fn semantic_auto_refresh_needed(status: &SemanticStatusResponse, media_count: usize) -> bool {
+    status.compiled
+        && media_count > 0
+        && status.profile_count > 0
+        && (status.retrieval_doc_count == 0
+            || status.embedding_count < status.retrieval_doc_count
+            || status.vector_index_count < status.retrieval_doc_count
+            || status.index_stale == Some(true))
+}
+
+pub fn semantic_setup_suggestion_visible(
+    status: &SemanticStatusResponse,
+    settings: &DesktopSettings,
+    semantic_busy: bool,
+) -> bool {
+    status.compiled
+        && status.profile_count == 0
+        && !settings.semantic_setup_suggestion_dismissed
+        && !semantic_busy
+}
+
+pub fn speaker_diagnostics() -> Result<fim_core::SpeakerDiagnostics> {
+    let database = open_database()?;
+    database.speaker_diagnostics()
+}
+
 pub fn semantic_status() -> Result<SemanticStatusResponse> {
     #[cfg(feature = "semantic")]
     {
@@ -647,7 +689,7 @@ pub fn setup_semantic_index_with_progress(
         distance_metric: "cosine".to_string(),
         reranker_model_key: None,
         vector_backend: "sqlite-vec".to_string(),
-        retrieval_doc_version: "retrieval-doc-v1".to_string(),
+        retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
         document_instruction: None,
         query_instruction: None,
     })?;
@@ -706,7 +748,7 @@ pub fn import_local_semantic_model_with_progress(
         distance_metric: "cosine".to_string(),
         reranker_model_key: None,
         vector_backend: "sqlite-vec".to_string(),
-        retrieval_doc_version: "retrieval-doc-v1".to_string(),
+        retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
         document_instruction: None,
         query_instruction: None,
     })?;
@@ -2384,6 +2426,7 @@ fn index_semantic_profile_with_progress(
                     .try_into()
                     .context("invalid embedding dimensions")?,
             );
+            emit_semantic_progress(progress, "Preparing embeddings", 0, 0);
             database.write_semantic_embeddings_with_progress(
                 profile_key,
                 None,
@@ -2412,8 +2455,9 @@ fn index_semantic_profile_with_progress(
             })?;
             let layout =
                 fim_semantic::FastEmbedModelLayout::from_metadata_json(&model.metadata_json)?;
+            emit_semantic_progress(progress, "Loading semantic embedding model", 0, 0);
             let mut provider =
-                fim_semantic::FastEmbedEmbeddingProvider::from_model_dir_with_layout(
+                fim_semantic::FastEmbedEmbeddingProvider::from_model_dir_with_layout_and_progress(
                     profile.embedding_model_key.clone(),
                     model_path,
                     profile
@@ -2422,7 +2466,16 @@ fn index_semantic_profile_with_progress(
                         .context("invalid embedding dimensions")?,
                     fim_semantic::DistanceMetric::parse(&profile.distance_metric)?,
                     &layout,
+                    &mut |load_progress| {
+                        emit_semantic_progress(
+                            progress,
+                            load_progress.label,
+                            load_progress.completed,
+                            load_progress.total,
+                        );
+                    },
                 )?;
+            emit_semantic_progress(progress, "Preparing embeddings", 0, 0);
             database.write_semantic_embeddings_with_progress(
                 profile_key,
                 None,
@@ -2435,7 +2488,12 @@ fn index_semantic_profile_with_progress(
         other => bail!("provider {other} is not available for desktop semantic indexing"),
     };
     emit_semantic_progress(progress, "Building vector index", 0, 0);
-    let vectors = database.rebuild_semantic_vector_index(profile_key)?;
+    let vectors = database.rebuild_semantic_vector_index_with_progress(
+        profile_key,
+        &mut |vector_progress| {
+            emit_vector_progress(progress, &vector_progress);
+        },
+    )?;
     emit_semantic_progress(
         progress,
         format!("Indexed {} vector rows", vectors.vector_rows_indexed),
@@ -2480,6 +2538,30 @@ fn emit_embedding_progress(
 }
 
 #[cfg(feature = "semantic")]
+fn emit_vector_progress(
+    progress: &mut dyn FnMut(SemanticSetupProgress),
+    vector_progress: &fim_db::SemanticVectorIndexProgress,
+) {
+    let detail = if vector_progress.embeddings_seen == 0 {
+        "No semantic vectors need indexing".to_string()
+    } else {
+        format!(
+            "Indexing vectors {}/{} · {} indexed, {} skipped",
+            vector_progress.embeddings_processed,
+            vector_progress.embeddings_seen,
+            vector_progress.vector_rows_indexed,
+            vector_progress.vector_rows_skipped
+        )
+    };
+    emit_semantic_progress(
+        progress,
+        detail,
+        vector_progress.embeddings_processed,
+        vector_progress.embeddings_seen,
+    );
+}
+
+#[cfg(feature = "semantic")]
 fn emit_semantic_progress(
     progress: &mut dyn FnMut(SemanticSetupProgress),
     label: impl Into<String>,
@@ -2498,6 +2580,34 @@ fn open_database() -> Result<Database> {
     fs::create_dir_all(&data_dir)
         .with_context(|| format!("creating data directory {}", data_dir.display()))?;
     Database::open(&db_path(&data_dir))
+}
+
+fn load_desktop_settings() -> Result<DesktopSettings> {
+    let path = desktop_settings_path()?;
+    if !path.is_file() {
+        return Ok(DesktopSettings::default());
+    }
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("reading desktop settings {}", path.display()))?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("parsing desktop settings {}", path.display()))
+}
+
+fn save_desktop_settings(settings: &DesktopSettings) -> Result<()> {
+    let path = desktop_settings_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("creating desktop settings directory {}", parent.display()))?;
+    }
+    fs::write(
+        &path,
+        serde_json::to_string_pretty(settings).context("serializing desktop settings")?,
+    )
+    .with_context(|| format!("writing desktop settings {}", path.display()))
+}
+
+fn desktop_settings_path() -> Result<PathBuf> {
+    Ok(resolve_data_dir()?.join("desktop-settings.json"))
 }
 
 fn load_desktop_local_ai_settings() -> Result<DesktopLocalAiSettings> {
@@ -2874,7 +2984,7 @@ mod tests {
                 distance_metric: "cosine".to_string(),
                 reranker_model_key: None,
                 vector_backend: "sqlite-blob".to_string(),
-                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
                 document_instruction: None,
                 query_instruction: None,
             })
@@ -2950,7 +3060,7 @@ mod tests {
                 distance_metric: "cosine".to_string(),
                 reranker_model_key: None,
                 vector_backend: "sqlite-blob".to_string(),
-                retrieval_doc_version: "retrieval-doc-v1".to_string(),
+                retrieval_doc_version: fim_semantic::RETRIEVAL_DOC_VERSION.to_string(),
                 document_instruction: None,
                 query_instruction: None,
             })
@@ -2970,6 +3080,81 @@ mod tests {
     }
 
     #[test]
+    fn desktop_settings_persists_semantic_setup_dismissal() {
+        let env = TestBackendEnv::new();
+
+        assert!(
+            !desktop_settings()
+                .unwrap()
+                .semantic_setup_suggestion_dismissed
+        );
+
+        let saved = dismiss_semantic_setup_suggestion().unwrap();
+        let reloaded = desktop_settings().unwrap();
+
+        assert!(saved.semantic_setup_suggestion_dismissed);
+        assert!(reloaded.semantic_setup_suggestion_dismissed);
+        assert!(env.data_dir().join("desktop-settings.json").is_file());
+    }
+
+    #[test]
+    fn semantic_auto_refresh_needed_tracks_configured_incomplete_stale_and_empty_library() {
+        let mut status = semantic_status_fixture();
+
+        assert!(!semantic_auto_refresh_needed(&status, 10));
+
+        status.profile_count = 1;
+        assert!(semantic_auto_refresh_needed(&status, 10));
+        assert!(!semantic_auto_refresh_needed(&status, 0));
+
+        status.retrieval_doc_count = 3;
+        status.embedding_count = 2;
+        status.vector_index_count = 3;
+        assert!(semantic_auto_refresh_needed(&status, 10));
+
+        status.embedding_count = 3;
+        status.vector_index_count = 2;
+        assert!(semantic_auto_refresh_needed(&status, 10));
+
+        status.vector_index_count = 3;
+        status.index_stale = Some(true);
+        assert!(semantic_auto_refresh_needed(&status, 10));
+
+        status.index_stale = Some(false);
+        assert!(!semantic_auto_refresh_needed(&status, 10));
+
+        status.compiled = false;
+        assert!(!semantic_auto_refresh_needed(&status, 10));
+    }
+
+    #[test]
+    fn semantic_setup_suggestion_visible_tracks_profile_dismissal_and_busy_state() {
+        let mut status = semantic_status_fixture();
+        let mut settings = DesktopSettings::default();
+
+        assert!(semantic_setup_suggestion_visible(&status, &settings, false));
+
+        settings.semantic_setup_suggestion_dismissed = true;
+        assert!(!semantic_setup_suggestion_visible(
+            &status, &settings, false
+        ));
+
+        settings.semantic_setup_suggestion_dismissed = false;
+        assert!(!semantic_setup_suggestion_visible(&status, &settings, true));
+
+        status.profile_count = 1;
+        assert!(!semantic_setup_suggestion_visible(
+            &status, &settings, false
+        ));
+
+        status.profile_count = 0;
+        status.compiled = false;
+        assert!(!semantic_setup_suggestion_visible(
+            &status, &settings, false
+        ));
+    }
+
+    #[test]
     fn cancellable_tool_runner_reports_cancel_before_launch() {
         let runner = CancellableToolRunner {
             cancel_requested: Arc::new(AtomicBool::new(true)),
@@ -2978,6 +3163,23 @@ mod tests {
         let error = runner.run("yt-dlp", &[], None).unwrap_err();
 
         assert!(matches!(error, ExternalToolError::Canceled { .. }));
+    }
+
+    fn semantic_status_fixture() -> SemanticStatusResponse {
+        SemanticStatusResponse {
+            compiled: true,
+            profile_count: 0,
+            embedding_model_count: 0,
+            reranker_model_count: 0,
+            retrieval_doc_count: 0,
+            embedding_count: 0,
+            vector_index_count: 0,
+            default_profile_exists: false,
+            index_stale: None,
+            current_embedding_model_key: None,
+            current_embedding_provider: None,
+            profiles: Vec::new(),
+        }
     }
 
     fn insert_backend_fixture(data_dir: &Path, title: &str, text: &str) -> (i64, i64) {
