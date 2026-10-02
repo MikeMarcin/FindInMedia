@@ -19,11 +19,17 @@ class Host final : public QObject {
     void open_media(MediaId media, Milliseconds time);
     void cancel_operation();
     std::string data_directory() const;
+    const SettingsProjection &settings() const;
+    void load_settings();
+    void save_settings(Settings values);
+    void refresh_media_tools();
+    void reveal_data_directory();
   signals:
     void search_changed(const fim::SearchProjection &projection);
     void library_changed(const fim::LibraryProjection &projection);
     void context_changed(const fim::ContextProjection &projection);
     void operation_changed(const fim::OperationProjection &projection);
+    void settings_changed(const fim::SettingsProjection &projection);
 
   private:
     struct Impl;

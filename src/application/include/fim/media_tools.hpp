@@ -9,6 +9,11 @@ struct DownloadedCaptions {
     std::string title;
     Track track;
 };
+struct MediaTools {
+    std::string downloader;
+    std::string player;
+};
+MediaTools discover_media_tools();
 std::string canonical_youtube_url(std::string_view input);
 DownloadedCaptions download_captions(std::string_view url, std::string_view language,
                                      std::stop_token stop, std::string program = {});

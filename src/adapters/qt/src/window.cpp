@@ -1,6 +1,7 @@
 #include "fim/window.hpp"
 #include "fim/accessibility.hpp"
 #include "fim/models.hpp"
+#include "fim/settings_window.hpp"
 
 #include <QAccessible>
 #include <QAction>
@@ -18,6 +19,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -124,6 +126,9 @@ struct Window::Impl {
     std::int64_t library_total{};
     bool applying{};
     bool operation_error{};
+    Settings preferences;
+    bool preferences_ready{};
+    QPointer<SettingsWindow> settings_window;
 
     Impl(Window *w, Host &h) : window(w), host(h) {
         window->setWindowTitle("FindInMedia");
@@ -274,7 +279,9 @@ struct Window::Impl {
         import_action = file->addAction("&Import captions or media…");
         import_action->setShortcut(QKeySequence::Open);
         youtube_action = file->addAction("Import &YouTube video…");
+        youtube_action->setObjectName("youtubeImportAction");
         export_action = file->addAction("&Export selected transcript…");
+        export_action->setObjectName("exportAction");
         export_action->setShortcut(QKeySequence("Ctrl+Shift+E"));
         file->addSeparator();
         auto *location = file->addAction("Library location…");
@@ -285,12 +292,22 @@ struct Window::Impl {
         focus->setShortcuts({QKeySequence::Find, QKeySequence("Ctrl+K")});
         auto *copy = edit->addAction("Copy selected passage", QKeySequence::Copy);
         auto *play = edit->addAction("Open selected moment", QKeySequence("Ctrl+Return"));
+        edit->addSeparator();
+        auto *settings = edit->addAction("&Settings…");
+        settings->setObjectName("settingsAction");
+        settings->setMenuRole(QAction::PreferencesRole);
+        settings->setShortcut(QKeySequence("Ctrl+,"));
         auto *help = window->menuBar()->addMenu("&Help");
         auto *about = help->addAction("About FindInMedia");
         debounce = new QTimer(window);
         debounce->setSingleShot(true);
         debounce->setInterval(220);
-        QObject::connect(query, &QLineEdit::textChanged, window, [this] { debounce->start(); });
+        QObject::connect(query, &QLineEdit::textChanged, window, [this] {
+            if (preferences.search_as_you_type)
+                debounce->start();
+            else if (query->text().isEmpty())
+                run_search();
+        });
         QObject::connect(query, &QLineEdit::returnPressed, window, [this] { run_search(); });
         QObject::connect(search, &QPushButton::clicked, window, [this] { run_search(); });
         QObject::connect(debounce, &QTimer::timeout, window, [this] { run_search(); });
@@ -298,6 +315,19 @@ struct Window::Impl {
         QObject::connect(focus, &QAction::triggered, window, [this] {
             query->setFocus();
             query->selectAll();
+        });
+        QObject::connect(settings, &QAction::triggered, window, [this] {
+            if (!settings_window) {
+                settings_window = new SettingsWindow(host, window);
+                QObject::connect(settings_window.data(), &QDialog::finished, window,
+                                 [this, dialog = settings_window] {
+                                     if (settings_window == dialog)
+                                         settings_window.clear();
+                                 });
+            }
+            settings_window->show();
+            settings_window->raise();
+            settings_window->activateWindow();
         });
         QObject::connect(import_action, &QAction::triggered, window, [this] { import_files(); });
         QObject::connect(add, &QPushButton::clicked, window, [this] { import_files(); });
@@ -372,6 +402,7 @@ struct Window::Impl {
                 host.show_context(context.media.id, context.cues.back().ordinal + 1);
         });
         bind_projections();
+        apply_settings(host.settings());
         open->setEnabled(false);
         export_button->setEnabled(false);
         export_action->setEnabled(false);
@@ -383,6 +414,8 @@ struct Window::Impl {
         host.load_library();
     }
     void bind_projections() {
+        QObject::connect(&host, &Host::settings_changed, window,
+                         [this](const SettingsProjection &p) { apply_settings(p); });
         QObject::connect(&host, &Host::library_changed, window, [this](const LibraryProjection &p) {
             applying = true;
             media_model->apply(p.media);
@@ -479,6 +512,29 @@ struct Window::Impl {
                              show_status(p.message);
                          });
     }
+    void apply_settings(const SettingsProjection &p) {
+        if (!p.ready || p.busy)
+            return;
+        if (!preferences_ready || preferences != p.values) {
+            const bool matching_changed =
+                !preferences_ready || preferences.search_mode != p.values.search_mode;
+            const bool limit_changed = preferences.result_limit != p.values.result_limit;
+            preferences = p.values;
+            preferences_ready = true;
+            if (matching_changed) {
+                const QSignalBlocker blocker(mode);
+                mode->setCurrentIndex(static_cast<int>(preferences.search_mode));
+            }
+            if (!preferences.search_as_you_type)
+                debounce->stop();
+            if (!query->text().isEmpty() && (matching_changed || limit_changed))
+                run_search();
+        }
+        if (!p.error.empty()) {
+            operation_error = true;
+            show_status("Settings: " + p.error);
+        }
+    }
     void show_status(const std::string &message) {
         auto full = q(message);
         auto single = full;
@@ -508,13 +564,15 @@ struct Window::Impl {
     }
     void import_youtube() {
         QDialog dialog(window);
+        dialog.setObjectName("youtubeImport");
         dialog.setWindowTitle("Import YouTube captions");
         auto *form = new QFormLayout(&dialog);
         auto *url = new QLineEdit(&dialog);
         url->setPlaceholderText("https://youtu.be/…");
         url->setMinimumWidth(420);
         url->setAccessibleName("YouTube video URL");
-        auto *language = new QLineEdit("en", &dialog);
+        auto *language = new QLineEdit(q(preferences.caption_language), &dialog);
+        language->setObjectName("captionLanguage");
         language->setMaxLength(16);
         language->setAccessibleName("Caption language");
         form->addRow("Video URL", url);
@@ -534,20 +592,17 @@ struct Window::Impl {
     void export_transcript() {
         if (!context.media.id)
             return;
-        QString selected;
+        const QStringList filters{"Markdown (*.md)", "Plain text (*.txt)", "WebVTT (*.vtt)",
+                                  "SubRip (*.srt)"};
+        const QStringList formats{"md", "txt", "vtt", "srt"};
+        QString selected = filters.at(formats.indexOf(q(preferences.export_format)));
         const auto output = QFileDialog::getSaveFileName(
-            window, "Export transcript", "transcript.md",
-            "Markdown (*.md);;Plain text (*.txt);;WebVTT (*.vtt);;SubRip (*.srt)", &selected);
+            window, "Export transcript", "transcript." + q(preferences.export_format),
+            filters.join(";;"), &selected);
         if (output.isEmpty())
             return;
-        std::string format = "md";
-        if (selected.startsWith("Plain"))
-            format = "txt";
-        else if (selected.startsWith("WebVTT"))
-            format = "vtt";
-        else if (selected.startsWith("SubRip"))
-            format = "srt";
-        host.export_media(context.media.id, output.toStdString(), format);
+        const auto format = formats.at(std::max<qsizetype>(0, filters.indexOf(selected)));
+        host.export_media(context.media.id, output.toStdString(), format.toStdString());
     }
     void open_selected() {
         if (const auto *cue = cue_model->at(transcript->currentIndex().row()))

@@ -379,11 +379,39 @@ std::string export_transcript(const Media &media, const std::vector<Cue> &cues,
     return out;
 }
 
+bool valid_caption_language(std::string_view language) {
+    return language.size() >= 2 && language.size() <= 16 &&
+           std::all_of(language.begin(), language.end(),
+                       [](char c) {
+                           return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                  (c >= '0' && c <= '9') || c == '-';
+                       }) &&
+           language.front() != '-' && language.back() != '-';
+}
+void validate_settings(const Settings &settings) {
+    if (settings.search_mode != SearchMode::all_words &&
+        settings.search_mode != SearchMode::phrase && settings.search_mode != SearchMode::any_word)
+        throw Error("Choose a valid search mode");
+    if (settings.result_limit < 1 || settings.result_limit > 100)
+        throw Error("Search results must be between 1 and 100");
+    if (settings.playback_lead_in_seconds < 0 || settings.playback_lead_in_seconds > 30)
+        throw Error("Playback lead-in must be between 0 and 30 seconds");
+    if (!valid_caption_language(settings.caption_language))
+        throw Error("Use a caption language code such as en, es or pt-BR");
+    if (settings.export_format != "md" && settings.export_format != "txt" &&
+        settings.export_format != "vtt" && settings.export_format != "srt")
+        throw Error("Export format must be txt, md, vtt or srt");
+}
+Milliseconds playback_start(Milliseconds timestamp, int lead_in_seconds) {
+    const auto lead = static_cast<Milliseconds>(std::clamp(lead_in_seconds, 0, 30)) * 1000;
+    return timestamp > lead ? timestamp - lead : 0;
+}
+
 Ticket Session::begin(Channel channel) {
     const auto index = static_cast<std::size_t>(channel);
     if (!alive_ || index >= static_cast<std::size_t>(Channel::count))
         return {channel, 0};
-    if (channel == Channel::mutation && pending_[index])
+    if ((channel == Channel::mutation || channel == Channel::settings) && pending_[index])
         return {channel, 0};
     pending_[index] = true;
     return {channel, ++generations_[index]};

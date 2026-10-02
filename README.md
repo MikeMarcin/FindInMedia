@@ -15,6 +15,21 @@ and accessible controls. Searches and imports run on workers. Results, library
 pages and transcript context are bounded; stale completions cannot replace a newer
 search.
 
+Open Settings with Cmd+, on macOS or Ctrl+, on other platforms. On macOS it is
+in the application menu; elsewhere it is in Edit. Set the default matching mode,
+search as you type, maximum results (1–100), playback lead-in (0–30 seconds),
+YouTube caption language and transcript export format. Settings also shows the
+library folder and detected yt-dlp/ffplay paths, with Open folder and Refresh tools
+actions. Appearance follows your operating system.
+
+Apply saves preferences and keeps the window open; Save also closes it. Cancel
+discards changes since the last save. Restore Defaults edits the draft, so you
+can apply it or cancel. Preferences are saved atomically in `settings.json` beside
+the Qt library, including when using `--data-dir`. Invalid files produce a visible
+warning and defaults; an explicit save can repair them. Unsupported file versions
+are preserved and settings editing is disabled. Failed saves keep the last applied
+preferences. No Rust settings are imported.
+
 ## Build and run
 
 Requirements: CMake 4.3+, Ninja, a C++20 compiler, and Python 3.10+ for tests.
@@ -135,6 +150,8 @@ Format C++ with the checked-in `.clang-format`.
 See the [rewrite RFC](docs/rfcs/RFC-FIM-0001-qt-rewrite.md),
 [delivery evidence](docs/rfcs/qt-rewrite-closeout.md), and
 [dependency notices](third_party/notices/DEPENDENCIES.md).
+The [settings follow-up](docs/rfcs/RFC-FIM-0005-qt-settings.md) adds native,
+persistent preferences to this product.
 
 ## Legacy Rust product
 

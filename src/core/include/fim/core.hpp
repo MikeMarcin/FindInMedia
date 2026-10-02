@@ -23,6 +23,20 @@ class Error : public std::runtime_error {
 enum class CaptionFormat { vtt, srt };
 enum class SearchMode { all_words, phrase, any_word };
 
+struct Settings {
+    SearchMode search_mode{SearchMode::all_words};
+    bool search_as_you_type{true};
+    std::size_t result_limit{100};
+    int playback_lead_in_seconds{};
+    std::string caption_language{"en"};
+    std::string export_format{"md"};
+    bool operator==(const Settings &) const = default;
+};
+
+bool valid_caption_language(std::string_view language);
+void validate_settings(const Settings &settings);
+Milliseconds playback_start(Milliseconds timestamp, int lead_in_seconds);
+
 struct Cue {
     int ordinal{};
     Milliseconds start_ms{};
@@ -85,7 +99,7 @@ struct Hit {
     bool operator==(const Hit &) const = default;
 };
 
-enum class Channel : std::size_t { search, context, library, mutation, opening, count };
+enum class Channel : std::size_t { search, context, library, mutation, opening, settings, count };
 struct Ticket {
     Channel channel{Channel::search};
     std::uint64_t generation{};

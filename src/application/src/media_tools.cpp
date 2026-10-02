@@ -46,6 +46,9 @@ void check_download_files(const QString &directory) {
     }
 }
 } // namespace
+MediaTools discover_media_tools() {
+    return {find_tool("yt-dlp").toStdString(), find_tool("ffplay").toStdString()};
+}
 std::string canonical_youtube_url(std::string_view input) {
     if (input.size() > 4096)
         throw Error("Video URL is too long");
@@ -73,11 +76,7 @@ std::string canonical_youtube_url(std::string_view input) {
 DownloadedCaptions download_captions(std::string_view url, std::string_view language,
                                      std::stop_token stop, std::string program) {
     const auto canonical = canonical_youtube_url(url);
-    if (language.size() < 2 || language.size() > 16 ||
-        !std::all_of(language.begin(), language.end(), [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                   c == '-';
-        }))
+    if (!valid_caption_language(language))
         throw Error("Use a caption language code such as en, es or pt-BR");
     if (stop.stop_requested())
         throw Error("Cancelled");

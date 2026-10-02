@@ -20,7 +20,7 @@ for path in (root / "src/adapters/qt").rglob("*"):
     if path.suffix not in (".hpp", ".cpp"):
         continue
     source = path.read_text()
-    if re.search(r"\b(?:QProcess|QFile\b|QDesktopServices|QNetwork\w*|sqlite3_\w*|std::filesystem|std::fstream)", source):
+    if re.search(r"\b(?:QProcess|QFile\b|QSettings|QSaveFile|QDesktopServices|QNetwork\w*|sqlite3_\w*|std::filesystem|std::fstream)", source):
         errors.append(f"{path.relative_to(root)}: effect in presentation")
     if '"fim/library.hpp"' in source:
         errors.append(f"{path.relative_to(root)}: persistence API in presentation")

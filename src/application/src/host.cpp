@@ -1,12 +1,15 @@
 #include "fim/host.hpp"
 #include "fim/library.hpp"
 #include "fim/media_tools.hpp"
+#include "fim/settings_store.hpp"
 #include "fim/worker.hpp"
 
+#include <QDesktopServices>
 #include <QMetaObject>
 #include <QPointer>
 #include <QSaveFile>
 #include <QThread>
+#include <QUrl>
 #include <algorithm>
 #include <filesystem>
 
@@ -46,6 +49,8 @@ struct Host::Impl {
     std::unique_ptr<Library> write_connection;
     Worker reads;
     Worker writes;
+    Worker preferences;
+    SettingsProjection settings;
     std::string last_query;
     SearchMode last_mode{SearchMode::all_words};
     MediaId last_scope{};
@@ -53,6 +58,7 @@ struct Host::Impl {
     Impl(Host *host, std::string data)
         : owner(host), directory(std::move(data)), database(path(directory) / "library.sqlite3"),
           reads([this] { read_connection.reset(); }), writes([this] { write_connection.reset(); }) {
+        settings.filename = utf8(path(directory) / "settings.json");
     }
     Library &read() {
         if (!read_connection)
@@ -104,14 +110,104 @@ struct Host::Impl {
     }
 };
 Host::Host(std::string data_directory, QObject *parent)
-    : QObject(parent), impl_(std::make_unique<Impl>(this, std::move(data_directory))) {}
+    : QObject(parent), impl_(std::make_unique<Impl>(this, std::move(data_directory))) {
+    load_settings();
+}
 Host::~Host() {
     impl_->session.shutdown();
     impl_->reads.shutdown();
     impl_->writes.shutdown();
+    impl_->preferences.shutdown();
 }
 std::string Host::data_directory() const {
     return impl_->directory;
+}
+const SettingsProjection &Host::settings() const {
+    return impl_->settings;
+}
+void Host::load_settings() {
+    if (impl_->session.pending(Channel::settings))
+        return;
+    impl_->settings.busy = true;
+    emit settings_changed(impl_->settings);
+    const auto filename = impl_->settings.filename;
+    impl_->enqueue<SettingsProjection>(
+        impl_->preferences, Channel::settings,
+        [filename](std::stop_token) {
+            const auto stored = read_settings(filename);
+            const auto tools = discover_media_tools();
+            return SettingsProjection{stored.values,    true,         false,
+                                      stored.writable,  stored.error, filename,
+                                      tools.downloader, tools.player};
+        },
+        [](Host &host, SettingsProjection result, std::string error) {
+            if (!error.empty()) {
+                result = host.impl_->settings;
+                result.ready = true;
+                result.busy = false;
+                result.error = std::move(error);
+            }
+            host.impl_->settings = std::move(result);
+            emit host.settings_changed(host.impl_->settings);
+        });
+}
+void Host::save_settings(Settings values) {
+    auto &projection = impl_->settings;
+    if (!projection.ready || projection.busy)
+        return;
+    try {
+        if (!projection.writable)
+            throw Error("This settings file uses an unsupported version and cannot be overwritten");
+        validate_settings(values);
+    } catch (const Error &error) {
+        projection.error = error.what();
+        emit settings_changed(projection);
+        return;
+    }
+    projection.busy = true;
+    projection.error.clear();
+    emit settings_changed(projection);
+    const auto filename = projection.filename;
+    impl_->enqueue<Settings>(
+        impl_->preferences, Channel::settings,
+        [filename, values = std::move(values)](std::stop_token stop) {
+            write_settings(filename, values, stop);
+            return values;
+        },
+        [](Host &host, Settings values, std::string error) {
+            auto &current = host.impl_->settings;
+            current.busy = false;
+            current.error = std::move(error);
+            if (current.error.empty())
+                current.values = std::move(values);
+            emit host.settings_changed(current);
+        });
+}
+void Host::reveal_data_directory() {
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(impl_->directory))))
+        emit operation_changed(
+            {impl_->session.pending(Channel::mutation), true, "Could not open the library folder"});
+}
+void Host::refresh_media_tools() {
+    auto &projection = impl_->settings;
+    if (!projection.ready || projection.busy)
+        return;
+    projection.busy = true;
+    emit settings_changed(projection);
+    impl_->enqueue<MediaTools>(
+        impl_->preferences, Channel::settings,
+        [](std::stop_token) { return discover_media_tools(); },
+        [](Host &host, MediaTools tools, std::string error) {
+            auto &current = host.impl_->settings;
+            current.busy = false;
+            if (error.empty()) {
+                current.downloader = std::move(tools.downloader);
+                current.player = std::move(tools.player);
+            } else {
+                current.error = std::move(error);
+            }
+            emit host.settings_changed(current);
+        });
 }
 void Host::search(std::string text, SearchMode mode, MediaId scope) {
     impl_->last_query = text;
@@ -128,7 +224,7 @@ void Host::search(std::string text, SearchMode mode, MediaId scope) {
     }
     Query query;
     try {
-        query = plan_query(text, mode, scope);
+        query = plan_query(text, mode, scope, impl_->settings.values.result_limit);
     } catch (const Error &e) {
         impl_->session.cancel(Channel::search);
         impl_->reads.cancel(Channel::search);
@@ -295,6 +391,7 @@ void Host::export_media(MediaId id, std::string output, std::string format) {
         });
 }
 void Host::open_media(MediaId id, Milliseconds time) {
+    time = playback_start(time, impl_->settings.values.playback_lead_in_seconds);
     auto *state = impl_.get();
     impl_->enqueue<Media>(
         impl_->reads, Channel::opening,

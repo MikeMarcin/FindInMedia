@@ -29,4 +29,14 @@ struct OperationProjection {
     bool error{};
     std::string message;
 };
+struct SettingsProjection {
+    Settings values;
+    bool ready{};
+    bool busy{};
+    bool writable{true};
+    std::string error;
+    std::string filename;
+    std::string downloader;
+    std::string player;
+};
 } // namespace fim

@@ -73,6 +73,31 @@ int main() {
     CHECK(imports.complete(import));
     CHECK(!imports.pending(fim::Channel::mutation));
     CHECK(imports.begin(fim::Channel::mutation).generation != 0);
+    fim::Settings settings;
+    fim::validate_settings(settings);
+    CHECK(fim::valid_caption_language("pt-BR"));
+    CHECK(!fim::valid_caption_language("en;bad"));
+    CHECK(!fim::valid_caption_language("-en"));
+    CHECK(fim::playback_start(8500, 3) == 5500);
+    CHECK(fim::playback_start(1000, 3) == 0);
+    CHECK(fim::playback_start(-1000, 0) == 0);
+    settings.result_limit = 101;
+    CHECK(rejects([&] { fim::validate_settings(settings); }));
+    settings = {};
+    settings.search_mode = static_cast<fim::SearchMode>(99);
+    CHECK(rejects([&] { fim::validate_settings(settings); }));
+    settings = {};
+    settings.playback_lead_in_seconds = -1;
+    CHECK(rejects([&] { fim::validate_settings(settings); }));
+    settings = {};
+    settings.caption_language = "en;bad";
+    CHECK(rejects([&] { fim::validate_settings(settings); }));
+    settings = {};
+    settings.export_format = "html";
+    CHECK(rejects([&] { fim::validate_settings(settings); }));
+    const auto preferences = imports.begin(fim::Channel::settings);
+    CHECK(imports.begin(fim::Channel::settings).generation == 0);
+    CHECK(imports.complete(preferences));
     const fim::Media media{1, "Demo", "", "", 2, 3000};
     CHECK(fim::parse_captions(fim::export_transcript(media, track.cues, "vtt"),
                               fim::CaptionFormat::vtt)

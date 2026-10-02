@@ -2,18 +2,32 @@
 #include "fim/host.hpp"
 #include "fim/media_tools.hpp"
 #include "fim/models.hpp"
+#include "fim/settings_store.hpp"
 #include "fim/window.hpp"
 
 #include <QAccessible>
+#include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QPointer>
+#include <QPushButton>
 #include <QSignalSpy>
+#include <QSpinBox>
+#include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 #include <chrono>
 #include <thread>
@@ -21,6 +35,247 @@
 class HostTests final : public QObject {
     Q_OBJECT
   private slots:
+    void settings_storage() {
+        QTemporaryDir directory;
+        const auto filename = directory.path() + "/new-library/settings.json";
+        const auto name = filename.toStdString();
+        const auto absent = fim::read_settings(name);
+        QVERIFY(absent.error.empty());
+        QCOMPARE(absent.values, fim::Settings{});
+        QVERIFY(!QFileInfo::exists(filename));
+        fim::Settings values{fim::SearchMode::phrase, false, 25, 3, "pt-BR", "srt"};
+        fim::write_settings(name, values);
+        QCOMPARE(fim::read_settings(name).values, values);
+        auto bytes = [&] {
+            QFile file(filename);
+            if (!file.open(QIODevice::ReadOnly))
+                return QByteArray{};
+            return file.readAll();
+        };
+        const auto saved = bytes();
+        QVERIFY(!saved.isEmpty());
+        std::stop_source stopped;
+        stopped.request_stop();
+        QVERIFY_THROWS_EXCEPTION(fim::Error, fim::write_settings(name, {}, stopped.get_token()));
+        QCOMPARE(bytes(), saved);
+        auto invalid = values;
+        invalid.result_limit = 201;
+        QVERIFY_THROWS_EXCEPTION(fim::Error, fim::write_settings(name, invalid));
+        QCOMPARE(bytes(), saved);
+        auto write_bytes = [&](const QByteArray &content) {
+            QFile file(filename);
+            return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+                   file.write(content) == content.size();
+        };
+        QVERIFY(write_bytes("{\"version\":2,\"future_preference\":true}"));
+        const auto future = bytes();
+        const auto unsupported = fim::read_settings(name);
+        QVERIFY(!unsupported.writable);
+        QVERIFY(unsupported.error.find("Unsupported") != std::string::npos);
+        QVERIFY_THROWS_EXCEPTION(fim::Error, fim::write_settings(name, values));
+        QCOMPARE(bytes(), future);
+        auto object = QJsonDocument::fromJson(saved).object();
+        object["result_limit"] = 0;
+        QVERIFY(write_bytes(QJsonDocument(object).toJson()));
+        const auto broken = fim::read_settings(name);
+        QCOMPARE(broken.values, fim::Settings{});
+        QVERIFY(!broken.error.empty());
+        QVERIFY(broken.writable);
+        // An explicit save repairs malformed preferences; loading alone preserves them.
+        const auto broken_bytes = bytes();
+        fim::read_settings(name);
+        QCOMPARE(bytes(), broken_bytes);
+        fim::write_settings(name, values);
+        QCOMPARE(fim::read_settings(name).values, values);
+        object = QJsonDocument::fromJson(saved).object();
+        object["search_as_you_type"] = "false";
+        QVERIFY(write_bytes(QJsonDocument(object).toJson()));
+        QVERIFY(!fim::read_settings(name).error.empty());
+        QVERIFY(write_bytes(QByteArray(64 * 1024 + 1, ' ')));
+        QVERIFY(fim::read_settings(name).error.find("64 KiB") != std::string::npos);
+    }
+    void settings_host() {
+        QTemporaryDir directory;
+        const auto data = directory.path() + "/library";
+        fim::Settings values{fim::SearchMode::any_word, false, 1, 3, "es", "vtt"};
+        {
+            fim::Host host(data.toStdString());
+            bool wrong_thread{};
+            QObject::connect(&host, &fim::Host::settings_changed, &host, [&](const auto &) {
+                wrong_thread |= QThread::currentThread() != host.thread();
+            });
+            QTRY_VERIFY_WITH_TIMEOUT(host.settings().ready, 5000);
+            QVERIFY(host.settings().error.empty());
+            host.save_settings(values);
+            QVERIFY(host.settings().busy);
+            host.save_settings({}); // A second intent cannot supersede an in-flight atomic save.
+            QTRY_VERIFY_WITH_TIMEOUT(!host.settings().busy, 5000);
+            QCOMPARE(host.settings().values, values);
+            QVERIFY(!wrong_thread);
+        }
+        fim::Host reopened(data.toStdString());
+        QTRY_VERIFY_WITH_TIMEOUT(reopened.settings().ready, 5000);
+        QCOMPARE(reopened.settings().values, values);
+        const auto first = directory.path() + "/first.vtt";
+        const auto second = directory.path() + "/second.vtt";
+        QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/simple.vtt", first));
+        QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/simple.vtt", second));
+        QSignalSpy imports(&reopened, &fim::Host::operation_changed);
+        reopened.import_files({first.toStdString(), second.toStdString()});
+        QTRY_COMPARE_WITH_TIMEOUT(imports.count(), 2, 5000);
+        fim::SearchProjection results;
+        bool completed{};
+        QObject::connect(&reopened, &fim::Host::search_changed, &reopened, [&](const auto &p) {
+            if (!p.busy) {
+                results = p;
+                completed = true;
+            }
+        });
+        reopened.search("rollback");
+        QTRY_VERIFY_WITH_TIMEOUT(completed, 5000);
+        QCOMPARE(results.hits.size(), std::size_t(1));
+        QVERIFY(results.has_more);
+        const auto file = QString::fromStdString(reopened.settings().filename);
+        QVERIFY(QFile::remove(file));
+        QVERIFY(
+            QDir().mkdir(file)); // Deterministic write failure, independent of account permissions.
+        reopened.save_settings({});
+        QTRY_VERIFY_WITH_TIMEOUT(!reopened.settings().busy, 5000);
+        QVERIFY(!reopened.settings().error.empty());
+        QCOMPARE(reopened.settings().values, values);
+    }
+    void settings_future_version() {
+        QTemporaryDir directory;
+        const auto filename = directory.path() + "/settings.json";
+        const QByteArray future("{\"version\":2,\"future_preference\":true}");
+        QFile file(filename);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(future), future.size());
+        file.close();
+        fim::Host host(directory.path().toStdString());
+        fim::qt::Window window(host);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(host.settings().ready, 5000);
+        QVERIFY(!host.settings().writable);
+        window.findChild<QAction *>("settingsAction")->trigger();
+        auto *dialog = window.findChild<QDialog *>("settingsWindow");
+        QVERIFY(dialog);
+        QVERIFY(!dialog->findChild<QComboBox *>("defaultSearchMode")->isEnabled());
+        auto *buttons = dialog->findChild<QDialogButtonBox *>("settingsButtons");
+        QVERIFY(!buttons->button(QDialogButtonBox::Save)->isEnabled());
+        QVERIFY(!buttons->button(QDialogButtonBox::Apply)->isEnabled());
+        QVERIFY(dialog->findChild<QLabel *>("settingsStatus")->text().contains("Unsupported"));
+        host.save_settings({});
+        QVERIFY(!host.settings().busy);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), future);
+        dialog->reject();
+    }
+    void settings_presentation() {
+        QTemporaryDir directory;
+        fim::Host host(directory.path().toStdString());
+        fim::qt::Window window(host);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(host.settings().ready, 5000);
+        auto *action = window.findChild<QAction *>("settingsAction");
+        QVERIFY(action);
+        QCOMPARE(action->menuRole(), QAction::PreferencesRole);
+        action->trigger();
+        QPointer<QDialog> dialog = window.findChild<QDialog *>("settingsWindow");
+        QVERIFY(dialog);
+        action->trigger();
+        QCOMPARE(window.findChildren<QDialog *>("settingsWindow").size(), 1);
+        auto *buttons = dialog->findChild<QDialogButtonBox *>("settingsButtons");
+        auto *mode = dialog->findChild<QComboBox *>("defaultSearchMode");
+        auto *live = dialog->findChild<QCheckBox *>("searchAsYouType");
+        auto *limit = dialog->findChild<QSpinBox *>("resultLimit");
+        auto *lead = dialog->findChild<QSpinBox *>("playbackLeadIn");
+        auto *language = dialog->findChild<QLineEdit *>("defaultCaptionLanguage");
+        auto *format = dialog->findChild<QComboBox *>("defaultExportFormat");
+        QVERIFY(buttons && mode && live && limit && lead && language && format);
+        mode->setCurrentIndex(1);
+        live->setChecked(false);
+        limit->setValue(25);
+        lead->setValue(3);
+        language->setText("en;bad");
+        buttons->button(QDialogButtonBox::Save)->click();
+        QVERIFY(dialog->isVisible());
+        QCOMPARE(host.settings().values, fim::Settings{});
+        QVERIFY(dialog->findChild<QLabel *>("settingsStatus")->text().contains("language code"));
+        language->setText("pt-BR");
+        format->setCurrentIndex(3);
+        const fim::Settings values{fim::SearchMode::phrase, false, 25, 3, "pt-BR", "srt"};
+        buttons->button(QDialogButtonBox::Apply)->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!host.settings().busy, 5000);
+        QCOMPARE(host.settings().values, values);
+        QVERIFY(dialog->isVisible());
+        QCOMPARE(window.findChild<QComboBox *>("searchMode")->currentIndex(), 1);
+        bool inspected_language{};
+        QTimer::singleShot(0, &window, [&] {
+            auto *import = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(import);
+            auto *caption_language = import->findChild<QLineEdit *>("captionLanguage");
+            QVERIFY(caption_language);
+            QCOMPARE(caption_language->text(), QString("pt-BR"));
+            inspected_language = true;
+            import->reject();
+        });
+        window.findChild<QAction *>("youtubeImportAction")->trigger();
+        QVERIFY(inspected_language);
+        host.import_files({std::string(FIM_FIXTURES) + "/simple.vtt"});
+        QTRY_COMPARE_WITH_TIMEOUT(window.findChild<QListView *>("library")->model()->rowCount(), 1,
+                                  5000);
+        QSignalSpy searches(&host, &fim::Host::search_changed);
+        auto *query = window.findChild<QLineEdit *>("search");
+        query->setText("rollback");
+        QTest::qWait(300);
+        QCOMPARE(searches.count(), 0);
+        QTest::keyClick(query, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(searches.count(), 2, 5000);
+        auto *export_action = window.findChild<QAction *>("exportAction");
+        QTRY_VERIFY_WITH_TIMEOUT(export_action->isEnabled(), 5000);
+        bool inspected_export{};
+        QTimer::singleShot(0, &window, [&] {
+            auto *export_dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            QVERIFY(export_dialog);
+            QCOMPARE(export_dialog->selectedNameFilter(), QString("SubRip (*.srt)"));
+            QVERIFY(export_dialog->selectedFiles().front().endsWith("transcript.srt"));
+            inspected_export = true;
+            export_dialog->reject();
+        });
+        export_action->trigger();
+        QVERIFY(inspected_export);
+        buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+        QCOMPARE(mode->currentIndex(), 0);
+        QCOMPARE(host.settings().values, values); // Defaults are only a draft until applied.
+        buttons->button(QDialogButtonBox::Cancel)->click();
+        action->trigger(); // Reopen before the old dialog's deferred destruction.
+        QTRY_VERIFY(dialog.isNull());
+        QCOMPARE(host.settings().values, values);
+        dialog = window.findChild<QDialog *>("settingsWindow");
+        QVERIFY(dialog);
+        QVERIFY(dialog->isVisible());
+        QCOMPARE(dialog->findChild<QLineEdit *>("defaultCaptionLanguage")->text(),
+                 QString("pt-BR"));
+        buttons = dialog->findChild<QDialogButtonBox *>("settingsButtons");
+        buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+        buttons->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY_WITH_TIMEOUT(dialog.isNull(), 5000);
+        QCOMPARE(host.settings().values, fim::Settings{});
+        QCOMPARE(fim::read_settings(host.settings().filename).values, fim::Settings{});
+        action->trigger();
+        dialog = window.findChild<QDialog *>("settingsWindow");
+        buttons = dialog->findChild<QDialogButtonBox *>("settingsButtons");
+        dialog->findChild<QSpinBox *>("resultLimit")->setValue(10);
+        QVERIFY(QFile::remove(QString::fromStdString(host.settings().filename)));
+        QVERIFY(QDir().mkdir(QString::fromStdString(host.settings().filename)));
+        buttons->button(QDialogButtonBox::Save)->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!host.settings().busy, 5000);
+        QVERIFY(dialog->isVisible());
+        QCOMPARE(host.settings().values, fim::Settings{});
+        QVERIFY(!dialog->findChild<QLabel *>("settingsStatus")->text().isEmpty());
+        window.close();
+    }
     void sidecar_import() {
         QTemporaryDir directory;
         QFile media(directory.path() + "/talk.mp4");
