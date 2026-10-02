@@ -1,0 +1,11 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0005",
+    "FIM-0006"
+  ],
+  "reserve_for": "qt-settings",
+  "purpose": "",
+  "created": "2026-10-02T16:40:12.189735+00:00",
+  "base": "0e43476d74f06531336abbadf6fef6a505ab15f2"
+}
