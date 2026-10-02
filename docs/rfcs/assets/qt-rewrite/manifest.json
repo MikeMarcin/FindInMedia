@@ -1,0 +1,11 @@
+{
+  "milestone_plan": "milestone-plan.json",
+  "rfcs": [
+    "RFC-FIM-0001"
+  ],
+  "issues": [
+    "FIM-0002",
+    "FIM-0003",
+    "FIM-0004"
+  ]
+}

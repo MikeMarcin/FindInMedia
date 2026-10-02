@@ -1,0 +1,92 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "qt-rewrite",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0001"
+    ],
+    "issues": [
+      "FIM-0002",
+      "FIM-0003",
+      "FIM-0004"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "foundation",
+      "outcome": "Usable Qt-free C++ caption library and CLI",
+      "work": [
+        {
+          "issue": "FIM-0002"
+        },
+        {
+          "rfc": "RFC-FIM-0001",
+          "criteria": [
+            "AC01",
+            "AC02",
+            "AC03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Core-only build and tests run without Qt or SQLite.",
+        "CLI imports a disposable caption, returns an accurate cross-cue phrase timestamp, reopens the durable library and exports its stored transcript.",
+        "Malformed captions, literal FTS syntax, transactions/idempotent reimport, result bounds and deterministic stale rejection pass.",
+        "Verified CPM SQLite and installed CPS package are consumed by an independent minimal CMake project."
+      ],
+      "boundary": "Complete foundation and its upkeep; hand off the next milestone without implementing it."
+    },
+    {
+      "id": "native-app",
+      "outcome": "Native search-first Qt desktop over an imperative worker host",
+      "work": [
+        {
+          "issue": "FIM-0003"
+        },
+        {
+          "rfc": "RFC-FIM-0001",
+          "criteria": [
+            "AC04",
+            "AC05"
+          ]
+        }
+      ],
+      "depends_on": [
+        "foundation"
+      ],
+      "exit_criteria": [
+        "Native desktop imports/searches/reads context/exports and opens at time with clear failures and keyboard/accessibility support.",
+        "Controlled host tests prove worker ownership, serialized typed completions, cancellation, stale rejection and shutdown.",
+        "Optional captioned single-video YouTube and local media sidecar paths are usable with bounded process execution."
+      ],
+      "boundary": "Complete native-app and its upkeep; hand off the next milestone without implementing it."
+    },
+    {
+      "id": "integrated-delivery",
+      "outcome": "Verified public desktop/CLI/install delivery and complete RFC closeout",
+      "work": [
+        {
+          "issue": "FIM-0004"
+        },
+        {
+          "rfc": "RFC-FIM-0001",
+          "criteria": [
+            "AC06"
+          ]
+        }
+      ],
+      "depends_on": [
+        "native-app"
+      ],
+      "exit_criteria": [
+        "Installed desktop and CLI workflows pass on the native host; actual native screenshots and interaction evidence are recorded.",
+        "Representative efficiency and failure/lifetime regressions, CPS consumer and notices/build docs pass.",
+        "Simplification, immutable-baseline diff review, board/RFC acceptance and full closeout are complete."
+      ],
+      "boundary": "Complete integrated-delivery and its upkeep; hand off the next milestone without implementing it."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}

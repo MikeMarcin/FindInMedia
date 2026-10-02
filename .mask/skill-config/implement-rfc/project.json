@@ -1,0 +1,76 @@
+{
+  "schema": "implement-rfc.project.v2",
+  "project": "findinmedia",
+  "display_name": "FindInMedia",
+  "session_prefix": "fim",
+  "origin_repo_name": "FindInMedia",
+  "rfc_root": "docs/rfcs",
+  "issue_root": "docs/issues",
+  "next_id": {
+    "mode": "single-file",
+    "path": "docs/issues/NEXT_ID"
+  },
+  "reservations_dir": "docs/issues/_reservations",
+  "allocate_id_command": "python3 .agents/skills/implement-rfc/scripts/issue_board.py --repo-root . allocate",
+  "lanes": {
+    "inbox": "00-inbox",
+    "backlog": "10-backlog",
+    "ready": "20-ready",
+    "in_progress": "30-in-progress",
+    "parked": "40-parked",
+    "blocked": "50-blocked",
+    "done": "60-done"
+  },
+  "lane_statuses": {
+    "00-inbox": "Inbox",
+    "10-backlog": "Backlog",
+    "20-ready": "Ready",
+    "30-in-progress": "In Progress",
+    "40-parked": "Parked",
+    "50-blocked": "Blocked",
+    "60-done": "Done"
+  },
+  "terminal_rfc_status": "Auto-Verified",
+  "structure_gate": [
+    "python3 .agents/skills/implement-rfc/scripts/audit_board.py --repo-root ."
+  ],
+  "attended_review_skill": null,
+  "station_registry_doc": "docs/developer-guide/remote-stations.md",
+  "workstreams": {
+    "main": {
+      "branch": "main",
+      "platform": "mac"
+    }
+  },
+  "role_addenda": {
+    "rfc-implementer": [
+      "Build the C++20/Qt replacement using the BetterPullReview/aito deterministic core, imperative application host, Qt presentation pattern. The core has no Qt, filesystem, database, process, network, clock, thread or hidden globals. Widgets/models have no persistence, process or network effects.",
+      "The owner authorized unattended implementation and smart scope choices; exact Rust parity is not required. Prioritize reliable caption import, fast timestamped search, transcript context, open-at-time, export, native accessible UX, bounded work and straightforward maintenance. Use CMake with CPS package exports and pinned CPM dependencies.",
+      "Preserve the pre-existing edits to apps/desktop/src/main.rs and apps/desktop/ui/app-window.slint. Do not reset or commit those user changes. Work with fixtures and disposable libraries; do not modify the real user library.",
+      "Work as a non-delegating milestone implementer. Keep board, RFC, durable handoff, acceptance and explicit-path commits coherent. Never push or publish without explicit authorization."
+    ]
+  },
+  "sequencing": "dependency",
+  "bookkeeping": {
+    "deferring_lanes": [
+      "00-inbox",
+      "10-backlog",
+      "50-blocked"
+    ],
+    "parked_on": [
+      "human-review"
+    ],
+    "blocked_by_forbidden_prefixes": [],
+    "link_roots": [
+      "AGENTS.md",
+      "README.md",
+      "docs/issues",
+      "docs/rfcs"
+    ],
+    "protected_globs": [
+      "apps/desktop/src/main.rs",
+      "apps/desktop/ui/app-window.slint"
+    ],
+    "editable_globs": []
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "mapping": {
+    "FIM-0002": "FIM-0002",
+    "FIM-0003": "FIM-0003",
+    "FIM-0004": "FIM-0004",
+    "RFC-FIM-0001": "RFC-FIM-0001"
+  },
+  "plan_path": "docs/rfcs/plans/qt-rewrite/milestone-plan.json",
+  "schema": "implement-rfc.plan-source.v1",
+  "source_sha256": "3df83b1dc86b11e7a35b76c6339381d34d540fb68bedd1ee595ca2f3510c04ed"
+}

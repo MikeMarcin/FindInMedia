@@ -1,0 +1,65 @@
+{
+  "contract_sha256": "8a51463e9274b68a95c4f5db33db208dccc8a8a787f616c1ae425aa2205ef5d3",
+  "coordinate": "agentskills/implement-rfc",
+  "input_paths": {
+    "execution-selection": ".mask/generated/implement-rfc/execution-selection.json",
+    "project-config": ".mask/skill-config/implement-rfc/project.json",
+    "project-rules": ".mask/skill-config/implement-rfc/project.md"
+  },
+  "inputs": {
+    "execution-selection": null,
+    "project-config": "669052d95c555f9a93e5a20f0a318397c0a4739f21f8b31f9729a146350c6409",
+    "project-rules": "958ae2cc19cf21a2d0da093f314343a4c6f7a9fc0133065436b6dcf33aa3f417"
+  },
+  "parameters_sha256": "af5c532cc1f9691784b11a327bce2bbca2923eabfab1d9cc6db2fb4919cc170c",
+  "role_inputs_sha256": "2c827f24582e971f7cae978cd7e097134353727eb9e8ee1a1a5bdfa857b4fcac",
+  "roles": [
+    {
+      "agent": "codex",
+      "name": "rfc-implementer",
+      "sha256": "2c786de512162cd6b97ea9c02cc453dcbbf4e3213b1421df1324442f769272c7"
+    },
+    {
+      "agent": "codex",
+      "name": "rfc-integrator",
+      "sha256": "ca9c7ec1152846218640983bda199cfa1a923693303f72d6da2139b75d01c5fe"
+    },
+    {
+      "agent": "codex",
+      "name": "rfc-reviewer",
+      "sha256": "b05b801a7e83274ea55951b864245325264985858892e1a876c47c3dc05ca072"
+    },
+    {
+      "agent": "codex",
+      "name": "rfc-reviewer-critical",
+      "sha256": "09c02613a06ae51af0ac4c5f62c3586deb82578889a730b1b1ff868b73bd248b"
+    },
+    {
+      "agent": "codex",
+      "name": "rfc-scout",
+      "sha256": "24845c565bf9c88b65e9e2455b47e44580f4352d6f30f81c73bab393a6a0688b"
+    },
+    {
+      "agent": "codex",
+      "name": "rfc-test-runner",
+      "sha256": "89b826ff31916230171d77e46d910576db9ba20e3a6990d9b98bb6654d86461a"
+    },
+    {
+      "agent": "codex",
+      "name": "rfc-utility",
+      "sha256": "69834c4114c6e5f59b7ac4002b606e2ad9336012e718798d1e768ccf90ff2b8e"
+    },
+    {
+      "agent": "codex",
+      "name": "rfc-worker",
+      "sha256": "ff864c629b91e184e3ac1518474fd1aab355b422dd2dcc760a8d607f2ca6f1fc"
+    },
+    {
+      "agent": "codex",
+      "name": "rfc-worker-deep",
+      "sha256": "dc20b28a3b1c0bfc99bf1e936e0ddd35835145d9f5a0b75744595f2e2248b4e4"
+    }
+  ],
+  "schema": "mask.native-role-lock.v1",
+  "schema_version": 1
+}

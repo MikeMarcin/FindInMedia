@@ -1,0 +1,29 @@
+{
+  "default_agents": [
+    "claude",
+    "codex"
+  ],
+  "schema_version": 2,
+  "skills": [
+    {
+      "agents": [
+        "codex"
+      ],
+      "id": "code-simplifier",
+      "source": "agentskills"
+    },
+    {
+      "agents": [
+        "codex"
+      ],
+      "id": "implement-rfc",
+      "source": "agentskills"
+    }
+  ],
+  "sources": {
+    "agentskills": {
+      "packages": "skills",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git"
+    }
+  }
+}

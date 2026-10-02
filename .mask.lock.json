@@ -1,0 +1,33 @@
+{
+  "packages": [
+    {
+      "commit": "08cde8d82f248970fe76d42896832010aee2e5c1",
+      "git_object_format": "sha1",
+      "id": "code-simplifier",
+      "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "path": "skills/code-simplifier",
+      "payload_digest": "sha256:4a35a7a74188dc860c6c44563801d6ba7988330457622e5db62c4bbe80cf990e",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git",
+      "selector": {
+        "ref": "refs/heads/main"
+      },
+      "source": "agentskills"
+    },
+    {
+      "commit": "08cde8d82f248970fe76d42896832010aee2e5c1",
+      "git_object_format": "sha1",
+      "id": "implement-rfc",
+      "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "path": "skills/implement-rfc",
+      "payload_digest": "sha256:3efdb6758555e0d4ba97650c45f50d2583747fac8f1488ce298b8c4608904e47",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git",
+      "selector": {
+        "ref": "refs/heads/main"
+      },
+      "source": "agentskills"
+    }
+  ],
+  "resolver": "mask-lock-v1",
+  "schema_version": 1,
+  "selection_digest": "sha256:5b2b9911458bf1203865ddb5d434fa66e3bede835e4998e128f46e378c2aaf3b"
+}
