@@ -1,0 +1,24 @@
+{
+  "approved": true,
+  "decision": "done",
+  "records": [
+    {
+      "criterion": "AC04",
+      "outcome": "pass",
+      "revision": "e8ccb410efa751ea780d45142c33b0015d8fdaa0",
+      "evidence": {
+        "kind": "command",
+        "detail": "worker and host_and_presentation pass: bounded/coalesced queues, cancelled exactly-one terminals, owning-thread cleanup, stale search/context admission, atomic export failure and shutdown with queued callbacks."
+      }
+    },
+    {
+      "criterion": "AC05",
+      "outcome": "pass",
+      "revision": "e8ccb410efa751ea780d45142c33b0015d8fdaa0",
+      "evidence": {
+        "kind": "command",
+        "detail": "Native Qt target builds; Qt tests exercise import, library, keyboard search, transcript context, export, selection by identity without resets, sidecar linkage and missing files. Offline yt-dlp fixture exercises canonical URL/language admission and real bounded process adapter. Live YouTube service availability is not certified; actual native rendering/install belong to integrated-delivery."
+      }
+    }
+  ]
+}
