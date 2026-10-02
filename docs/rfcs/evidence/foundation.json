@@ -1,0 +1,33 @@
+{
+  "approved": true,
+  "decision": "done",
+  "records": [
+    {
+      "criterion": "AC01",
+      "outcome": "pass",
+      "revision": "9aeffe04e6e5e752983533e94f5e098cbd8e6562",
+      "evidence": {
+        "kind": "command",
+        "detail": "Qt-free core-only build/tests (2/2), pinned CPM SQLite 3.53.4 with FTS5, real install(PACKAGE_INFO) and standalone CPS consumer built and ran."
+      }
+    },
+    {
+      "criterion": "AC02",
+      "outcome": "pass",
+      "revision": "9aeffe04e6e5e752983533e94f5e098cbd8e6562",
+      "evidence": {
+        "kind": "command",
+        "detail": "Core tests pass for malformed timing, UTF-8, normalization, literal query syntax, cross-cue spans, bounded queries, stale/duplicate completion, cancellation and shutdown."
+      }
+    },
+    {
+      "criterion": "AC03",
+      "outcome": "pass",
+      "revision": "9aeffe04e6e5e752983533e94f5e098cbd8e6562",
+      "evidence": {
+        "kind": "command",
+        "detail": "Library and public CLI tests pass for durable reopen, exact cross-cue 00:00:03 anchor, Unicode search, scoped/limited results, idempotent reimport, atomic rollback, legacy DB refusal, transcript export and failures."
+      }
+    }
+  ]
+}
