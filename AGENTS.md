@@ -1,0 +1,27 @@
+# FindInMedia
+
+The C++20/Qt rewrite is the active product. Read README.md, the current RFC and
+the live plan in docs/rfcs/plans/qt-rewrite before changing code.
+
+The core decides. The host performs. Qt presents.
+
+- src/core contains deterministic domain C++ only, with explicit inputs and compact state.
+- src/application owns jobs, effects, cancellation, serialized completions and lifecycle.
+- src/adapters/sqlite owns retained captions and the FTS5 index.
+- src/adapters/qt owns native widgets, models, actions and intent translation. It performs no I/O.
+- src/app and src/cli compose concrete capabilities.
+
+Use the system font, palette and style. Keep result and transcript pages bounded,
+preserve selection by semantic identity, and keep SQLite connections on their
+owning worker. Use fixtures and disposable data directories for verification.
+Never silently open or migrate a Rust library as a Qt library.
+
+The owner prefers direct implementation without model delegation. Use the
+MASK-managed implement-rfc workflow and its direct strategy. Do not push or
+publish without authorization. Preserve unrelated Rust UI edits.
+
+Run cmake --preset dev, cmake --build --preset dev and ctest --preset dev.
+Core-only must continue to build without Qt or SQLite. Format touched C++ with
+the checked-in clang-format configuration.
+
+When calling request_user_input, never set autoResolutionMs; wait for the owner.

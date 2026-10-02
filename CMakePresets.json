@@ -1,0 +1,21 @@
+{
+  "version": 10,
+  "configurePresets": [
+    {
+      "name": "dev", "displayName": "Desktop development", "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/dev",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "FIM_BUILD_DESKTOP": "OFF", "CPM_SOURCE_CACHE": "${sourceDir}/build/source-cache"}
+    },
+    {
+      "name": "core-only", "displayName": "Deterministic core, no Qt or database", "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/core",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "FIM_BUILD_LIBRARY": "OFF", "FIM_BUILD_DESKTOP": "OFF"}
+    },
+    {
+      "name": "release", "inherits": "dev", "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "BUILD_TESTING": "OFF"}
+    }
+  ],
+  "buildPresets": [{"name": "dev", "configurePreset": "dev"}, {"name": "core-only", "configurePreset": "core-only"}, {"name": "release", "configurePreset": "release"}],
+  "testPresets": [{"name": "dev", "configurePreset": "dev", "output": {"outputOnFailure": true}}, {"name": "core-only", "configurePreset": "core-only", "output": {"outputOnFailure": true}}]
+}

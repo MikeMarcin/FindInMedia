@@ -1,0 +1,77 @@
+#include "fim/core.hpp"
+#include <iostream>
+
+namespace {
+int failures{};
+#define CHECK(x)                                                                                   \
+    do {                                                                                           \
+        if (!(x)) {                                                                                \
+            std::cerr << __LINE__ << ": " #x "\n";                                                 \
+            ++failures;                                                                            \
+        }                                                                                          \
+    } while (false)
+template <class F> bool rejects(F f) {
+    try {
+        f();
+    } catch (const fim::Error &) {
+        return true;
+    }
+    return false;
+}
+} // namespace
+int main() {
+    CHECK(fim::parse_time("01:02:03.456") == 3'723'456);
+    CHECK(fim::parse_time("02:03,456 align:start") == 123'456);
+    CHECK(rejects([] { fim::parse_time("00:99:00.000"); }));
+    CHECK(rejects([] { fim::parse_time("00:00:00.12"); }));
+    CHECK(fim::timecode(3'723'456, true) == "01:02:03.456");
+    CHECK(fim::clean_caption("<v Alex>Rollback&nbsp;<i>networking</i> &amp; &#x3bb;</v>") ==
+          "Rollback networking & λ");
+    const auto track =
+        fim::parse_captions("\xef\xbb\xbfWEBVTT\r\n\r\nNOTE ignored\r\nstuff\r\n\r\nid\r\n"
+                            "00:00:02.000 --> 00:00:03.000 align:start\r\nnetworking\r\n\r\n"
+                            "00:00:01.000 --> 00:00:02.000\r\nrollback\r\n\r\n"
+                            "00:00:04.000 --> 00:00:03.000\r\nbad\r\n",
+                            fim::CaptionFormat::vtt);
+    CHECK(track.cues.size() == 2);
+    CHECK(track.cues.front().start_ms == 1000);
+    CHECK(track.cues.back().ordinal == 1);
+    CHECK(track.warnings.size() == 1);
+    const auto passages = fim::build_passages(track.cues);
+    CHECK(passages.size() == 1);
+    CHECK(passages[0].text == "rollback networking");
+    CHECK(passages[0].spans[1].begin == 9);
+    CHECK(rejects([] { fim::parse_captions("not captions", fim::CaptionFormat::srt); }));
+    CHECK(rejects([] { fim::parse_captions("WEBVTT\n\n\xff", fim::CaptionFormat::vtt); }));
+    CHECK(rejects([] { fim::plan_query("\"***\""); }));
+    CHECK(fim::plan_query("rollback OR networking").match ==
+          "\"rollback\" AND \"OR\" AND \"networking\"");
+    CHECK(fim::plan_query("rollback \"networking\"", fim::SearchMode::phrase).match ==
+          "\"rollback networking\"");
+    CHECK(fim::plan_query("term", fim::SearchMode::all_words, 0, 999).limit == fim::max_results);
+    CHECK(rejects([] { fim::plan_query(std::string(513, 'x')); }));
+    CHECK(fim::valid_utf8("中文 café λ"));
+    CHECK(!fim::valid_utf8("\xc0\x80"));
+    CHECK(!fim::valid_utf8("\xed\xa0\x80"));
+    fim::Session session;
+    const auto first = session.begin(fim::Channel::search);
+    const auto next = session.begin(fim::Channel::search);
+    CHECK(!session.complete(first));
+    CHECK(session.complete(next));
+    CHECK(!session.complete(next));
+    const auto context = session.begin(fim::Channel::context);
+    session.cancel(fim::Channel::context);
+    CHECK(!session.current(context));
+    const auto last = session.begin(fim::Channel::library);
+    session.shutdown();
+    CHECK(!session.complete(last));
+    CHECK(session.begin(fim::Channel::search).generation == 0);
+    const fim::Media media{1, "Demo", "", "", 2, 3000};
+    CHECK(fim::parse_captions(fim::export_transcript(media, track.cues, "vtt"),
+                              fim::CaptionFormat::vtt)
+              .cues == track.cues);
+    CHECK(fim::parse_captions(fim::export_transcript(media, track.cues, "srt"),
+                              fim::CaptionFormat::srt)
+              .cues == track.cues);
+    return failures ? 1 : 0;
+}

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 4.3)
+project(FimConsumer LANGUAGES CXX)
+find_package(FindInMedia 0.1 REQUIRED COMPONENTS core)
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE FindInMedia::core)

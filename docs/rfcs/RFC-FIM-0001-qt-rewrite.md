@@ -51,4 +51,4 @@ Public desktop/CLI/install workflows, efficiency/failure evidence, actual native
 
 ## Delivery
 
-Three milestones: foundation, native app, integrated delivery. See [authored plan](milestone-plan.json). Final acceptance uses automated evidence and actual native observation; no invented human-review gate.
+Three milestones: foundation, native app, integrated delivery. See [live plan](plans/qt-rewrite/milestone-plan.json). Final acceptance uses automated evidence and actual native observation; no invented human-review gate. The owner prefers direct implementation; the primary owns all remaining milestones.
