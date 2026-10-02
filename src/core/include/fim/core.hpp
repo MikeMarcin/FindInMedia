@@ -84,7 +84,7 @@ struct Hit {
     double rank{};
 };
 
-enum class Channel : std::size_t { search, context, library, mutation, count };
+enum class Channel : std::size_t { search, context, library, mutation, opening, count };
 struct Ticket {
     Channel channel{Channel::search};
     std::uint64_t generation{};
@@ -96,6 +96,7 @@ class Session {
   public:
     Ticket begin(Channel channel);
     bool current(Ticket ticket) const;
+    bool pending(Channel channel) const;
     bool complete(Ticket ticket);
     void cancel(Channel channel);
     void shutdown();

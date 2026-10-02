@@ -66,6 +66,13 @@ int main() {
     session.shutdown();
     CHECK(!session.complete(last));
     CHECK(session.begin(fim::Channel::search).generation == 0);
+    fim::Session imports;
+    const auto import = imports.begin(fim::Channel::mutation);
+    CHECK(imports.pending(fim::Channel::mutation));
+    CHECK(imports.begin(fim::Channel::mutation).generation == 0);
+    CHECK(imports.complete(import));
+    CHECK(!imports.pending(fim::Channel::mutation));
+    CHECK(imports.begin(fim::Channel::mutation).generation != 0);
     const fim::Media media{1, "Demo", "", "", 2, 3000};
     CHECK(fim::parse_captions(fim::export_transcript(media, track.cues, "vtt"),
                               fim::CaptionFormat::vtt)

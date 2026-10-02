@@ -19,7 +19,9 @@ WAL configuration; the statement lifetime was corrected and both public/database
 tests then passed. SQLite 3.53.4 was verified against its official SHA3-256 before
 recording the CPM archive SHA-256.
 
-Next: native-app host and Qt presentation. All commands for foundation are
+Native-app now implements two bounded worker lanes, worker-owned SQLite connections, typed GUI-lane publication, latest-generation admission, cancellation and owning-thread cleanup. The native Qt search/library/context/export interface builds with inherited system style. Six test groups pass, including public host, incremental models, keyboard/context/export, pending shutdown, URL admission and an offline yt-dlp caption fixture. Local-media sidecar imports and missing-file diagnostics pass. Native visual inspection and installed delivery remain the integrated-delivery milestone.
+
+Next: integrated delivery, native observation, packaging and performance. All commands for foundation are
 accounted for. Pre-existing Rust UI edits and the real user library are preserved.
 Semantic/AI models, ASR, diarization, playlists, embedded playback and legacy
 database migration remain deliberate scope deferrals.

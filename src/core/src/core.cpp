@@ -383,6 +383,8 @@ Ticket Session::begin(Channel channel) {
     const auto index = static_cast<std::size_t>(channel);
     if (!alive_ || index >= static_cast<std::size_t>(Channel::count))
         return {channel, 0};
+    if (channel == Channel::mutation && pending_[index])
+        return {channel, 0};
     pending_[index] = true;
     return {channel, ++generations_[index]};
 }
@@ -390,6 +392,10 @@ bool Session::current(Ticket ticket) const {
     const auto index = static_cast<std::size_t>(ticket.channel);
     return alive_ && ticket.generation != 0 && index < static_cast<std::size_t>(Channel::count) &&
            pending_[index] && ticket.generation == generations_[index];
+}
+bool Session::pending(Channel channel) const {
+    const auto index = static_cast<std::size_t>(channel);
+    return alive_ && index < static_cast<std::size_t>(Channel::count) && pending_[index];
 }
 bool Session::complete(Ticket ticket) {
     if (!current(ticket))
