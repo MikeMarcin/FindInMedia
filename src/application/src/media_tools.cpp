@@ -19,9 +19,31 @@ namespace {
 QString q(std::string_view s) {
     return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
 }
+QString find_tool(const QString &name) {
+    auto executable = QStandardPaths::findExecutable(name);
+#ifdef Q_OS_MACOS
+    // Finder launches may omit Homebrew from PATH.
+    if (executable.isEmpty())
+        executable = QStandardPaths::findExecutable(name, {"/opt/homebrew/bin", "/usr/local/bin"});
+#endif
+    return executable;
+}
 bool id_character(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
            c == '-';
+}
+void check_download_files(const QString &directory) {
+    const auto entries = QDir(directory).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
+    if (entries.size() > 32)
+        throw Error("yt-dlp exceeded its temporary file limit");
+    qint64 total{};
+    for (const auto &entry : entries) {
+        if (!entry.isFile() || entry.isSymLink())
+            throw Error("yt-dlp produced an unexpected temporary entry");
+        total += entry.size();
+        if (total > 64 * 1024 * 1024)
+            throw Error("yt-dlp exceeded its temporary size limit");
+    }
 }
 } // namespace
 std::string canonical_youtube_url(std::string_view input) {
@@ -59,7 +81,7 @@ DownloadedCaptions download_captions(std::string_view url, std::string_view lang
         throw Error("Use a caption language code such as en, es or pt-BR");
     if (stop.stop_requested())
         throw Error("Cancelled");
-    const auto executable = program.empty() ? QStandardPaths::findExecutable("yt-dlp") : q(program);
+    const auto executable = program.empty() ? find_tool("yt-dlp") : q(program);
     if (executable.isEmpty())
         throw Error("YouTube import needs yt-dlp. Install it, then try again.");
     QTemporaryDir directory;
@@ -107,6 +129,13 @@ DownloadedCaptions download_captions(std::string_view url, std::string_view lang
             refusal = "YouTube caption download timed out";
         else if (observed > 1024 * 1024)
             refusal = "yt-dlp exceeded its output limit";
+        if (refusal.empty()) {
+            try {
+                check_download_files(directory.path());
+            } catch (const Error &error) {
+                refusal = error.what();
+            }
+        }
         if (!refusal.empty()) {
             process.kill();
             process.waitForFinished(3000);
@@ -122,6 +151,7 @@ DownloadedCaptions download_captions(std::string_view url, std::string_view lang
         tail = tail.right(4096);
     if (stop.stop_requested())
         throw Error("Cancelled");
+    check_download_files(directory.path());
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
         throw Error("YouTube import failed: " + QString::fromUtf8(tail).trimmed().toStdString());
     const auto files = QDir(directory.path()).entryList({"captions*.vtt"}, QDir::Files, QDir::Name);
@@ -159,7 +189,7 @@ std::string open_playback(std::string_view uri, Milliseconds time) {
         std::u8string(reinterpret_cast<const char8_t *>(uri.data()), uri.size()));
     if (!std::filesystem::is_regular_file(path))
         throw Error("The linked media file is missing");
-    const auto player = QStandardPaths::findExecutable("ffplay");
+    const auto player = find_tool("ffplay");
     if (!player.isEmpty()) {
         const auto seconds =
             QString::number(static_cast<double>(std::max<Milliseconds>(0, time)) / 1000.0, 'f', 3);

@@ -1,6 +1,7 @@
 import subprocess
 import sys
 import tempfile
+import os
 from pathlib import Path
 
 exe, fixtures = Path(sys.argv[1]), Path(sys.argv[2])
@@ -13,6 +14,13 @@ with tempfile.TemporaryDirectory(prefix="fim-cli-") as temporary:
     media_id = imported.split("\t")[0]
     assert run("import", str(fixtures / "simple.vtt")).stdout.split("\t")[0] == media_id
     assert len(run("list").stdout.splitlines()) == 1
+    assert run("list", "--offset", "0").stdout == run("list").stdout
+    # An explicit directory must work without a user profile (e.g. a service).
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in {"HOME", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"}}
+    isolated = subprocess.run([str(exe), "--data-dir", temporary, "doctor"],
+                              env=environment, capture_output=True, text=True)
+    assert isolated.returncode == 0, isolated.stderr
     assert "00:00:03\t" in run("search", "Rollback networking", "--phrase").stdout
     assert not run("search", "rollback OR networking").stdout
     exported = run("transcript", media_id, "--format", "srt").stdout

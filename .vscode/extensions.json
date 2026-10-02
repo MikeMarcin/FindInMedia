@@ -1,7 +1,7 @@
 {
   "recommendations": [
-    "rust-lang.rust-analyzer",
-    "Slint.slint",
+    "llvm-vs-code-extensions.vscode-clangd",
+    "ms-vscode.cmake-tools",
     "vadimcn.vscode-lldb"
   ]
 }

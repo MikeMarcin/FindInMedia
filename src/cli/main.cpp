@@ -4,11 +4,12 @@
 #include <iostream>
 
 namespace {
-std::int64_t integer(std::string_view value) {
+std::int64_t integer(std::string_view value, bool allow_zero = false) {
     std::int64_t n{};
     const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), n);
-    if (ec != std::errc{} || ptr != value.data() + value.size() || n <= 0)
-        throw fim::Error("Expected a positive number");
+    if (ec != std::errc{} || ptr != value.data() + value.size() || n < (allow_zero ? 0 : 1))
+        throw fim::Error(allow_zero ? "Expected a nonnegative number"
+                                    : "Expected a positive number");
     return n;
 }
 void help() {
@@ -31,13 +32,14 @@ int main(int argc, char **argv) {
             help();
             return 0;
         }
-        auto directory = fim::default_data_directory();
+        std::filesystem::path directory;
         if (args.front() == "--data-dir") {
             if (args.size() < 3)
                 throw fim::Error("--data-dir needs a path and command");
             directory = utf8_path(args[1]);
             args.erase(args.begin(), args.begin() + 2);
-        }
+        } else
+            directory = fim::default_data_directory();
         const auto command = args.front();
         args.erase(args.begin());
         fim::Library library(directory / "library.sqlite3");
@@ -90,7 +92,7 @@ int main(int argc, char **argv) {
             if (!args.empty()) {
                 if (args.size() != 2 || args[0] != "--offset")
                     throw fim::Error("Use list [--offset N]");
-                offset = static_cast<std::size_t>(integer(args[1]));
+                offset = static_cast<std::size_t>(integer(args[1], true));
             }
             for (const auto &media : library.list_media(offset).media)
                 std::cout << media.id << "\t" << media.title << "\t" << media.cue_count << "\t"

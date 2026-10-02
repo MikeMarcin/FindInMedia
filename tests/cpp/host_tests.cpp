@@ -1,9 +1,13 @@
+#include "fim/accessibility.hpp"
 #include "fim/host.hpp"
 #include "fim/media_tools.hpp"
 #include "fim/models.hpp"
 #include "fim/window.hpp"
 
+#include <QAccessible>
+#include <QComboBox>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -11,6 +15,8 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <chrono>
+#include <thread>
 
 class HostTests final : public QObject {
     Q_OBJECT
@@ -127,12 +133,19 @@ class HostTests final : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(transcript->model()->rowCount(), 4, 5000);
         QVERIFY(results->currentIndex().isValid());
         QCOMPARE(resets.count(), 0);
+        auto *status = window.findChild<QLabel *>("status");
+        QVERIFY(status);
+        QSignalSpy searches(&host, &fim::Host::search_changed);
+        host.import_files({(directory.path() + "/missing.mp4").toStdString()});
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("File is missing"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(searches.count() >= 2, 5000);
+        QVERIFY(status->text().contains("File is missing"));
         QTest::keyClick(query, Qt::Key_A, Qt::ControlModifier);
         QTest::keyClicks(query, "missing phrase");
         QTest::keyClick(query, Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 0, 5000);
         QCOMPARE(resets.count(), 0);
-        QVERIFY(window.findChild<QLabel *>("status") != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("0 matches"), 5000);
     }
     void incremental_model() {
         fim::qt::MediaModel model;
@@ -141,12 +154,21 @@ class HostTests final : public QObject {
         QPersistentModelIndex selected(model.index(1));
         QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
         QSignalSpy moves(&model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
         model.apply({b, a});
         QVERIFY(selected.isValid());
         QCOMPARE(selected.row(), 0);
         QCOMPARE(model.data(selected, Qt::DisplayRole).toString(), QString("B"));
         QCOMPARE(resets.count(), 0);
         QCOMPARE(moves.count(), 1);
+        QCOMPARE(changes.count(), 0);
+        model.apply({b, a});
+        QCOMPARE(changes.count(), 0);
+        auto renamed = b;
+        renamed.title = "Renamed";
+        model.apply({renamed, a});
+        QCOMPARE(changes.count(), 1);
+        QCOMPARE(model.data(selected, Qt::DisplayRole).toString(), QString("Renamed"));
     }
     void shutdown_pending() {
         QTemporaryDir directory;
@@ -158,6 +180,44 @@ class HostTests final : public QObject {
         QCoreApplication::processEvents();
         QVERIFY(true); // Under sanitizers this exercises queued callbacks after owning host
                        // destruction.
+    }
+    void row_accessibility() {
+        fim::qt::MediaModel model;
+        const fim::Media a{1, "A", "", "", 1, 1000}, b{2, "B", "", "", 1, 1000};
+        model.apply({a, b});
+        auto view = std::make_unique<QListView>();
+        view->setModel(&model);
+        view->setAccessibleName("Fixture library");
+        fim::qt::enable_row_accessibility(view.get());
+        auto *rows = QAccessible::queryAccessibleInterface(view.get());
+        QVERIFY(rows);
+        QCOMPARE(rows->role(), QAccessible::List);
+        QVERIFY(!rows->tableInterface());
+        QCOMPARE(rows->childCount(), 2);
+        auto *selected = rows->child(1);
+        const auto selected_id = QAccessible::uniqueId(selected);
+        selected->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+        QCOMPARE(rows->selectionInterface()->selectedItemCount(), 1);
+        model.apply({b, a});
+        QCOMPARE(QAccessible::uniqueId(rows->child(0)), selected_id);
+        QCOMPARE(rows->selectionInterface()->selectedItems().front()->text(QAccessible::Name),
+                 QString("B"));
+        model.apply({a});
+        QVERIFY(!QAccessible::accessibleInterface(selected_id));
+        const auto remaining_id = QAccessible::uniqueId(rows->child(0));
+        view.reset();
+        QVERIFY(!QAccessible::accessibleInterface(remaining_id));
+
+        QComboBox mode;
+        mode.addItems({"All words", "Exact phrase", "Any word"});
+        fim::qt::enable_row_accessibility(mode.view());
+        auto *options = QAccessible::queryAccessibleInterface(mode.view());
+        QCOMPARE(options->childCount(), 3);
+        QVERIFY(!options->tableInterface());
+        mode.show();
+        mode.showPopup();
+        options->child(1)->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+        QCOMPARE(mode.currentIndex(), 1);
     }
     void youtube_port() {
         QCOMPARE(fim::canonical_youtube_url("https://youtu.be/abcdefghijk?t=10"),
@@ -192,6 +252,56 @@ class HostTests final : public QObject {
         QVERIFY_THROWS_EXCEPTION(fim::Error,
                                  fim::download_captions("https://youtu.be/abcdefghijk", "en",
                                                         stop.get_token(), script.toStdString()));
+    }
+    void downloader_failure_limits() {
+        QTemporaryDir directory;
+        const auto script = directory.path() + "/fixture-downloader";
+        auto write_script = [&](const QByteArray &body) {
+            QFile file(script);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return false;
+            file.write("#!/usr/bin/env python3\n");
+            file.write(body);
+            file.close();
+            return file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        };
+        auto refusal = [&](std::stop_token stop = {}) {
+            try {
+                fim::download_captions("https://youtu.be/abcdefghijk", "en", stop,
+                                       script.toStdString());
+                return std::string{};
+            } catch (const fim::Error &error) {
+                return std::string(error.what());
+            }
+        };
+        QVERIFY(write_script("import sys\nsys.stdout.write('x'*2097152)\nsys.stdout.flush()\n"));
+        QVERIFY(refusal().find("output limit") != std::string::npos);
+        QVERIFY(write_script("import sys\nfrom pathlib import Path\n"
+                             "base=sys.argv[sys.argv.index('-o')+1]\n"
+                             "with open(base+'.en.vtt','wb') as f: f.truncate(70*1024*1024)\n"));
+        QVERIFY(refusal().find("size limit") != std::string::npos);
+        QVERIFY(write_script("import sys\nfrom pathlib import Path\n"
+                             "base=sys.argv[sys.argv.index('-o')+1]\n"
+                             "for i in range(33): Path(base+str(i)).write_text('x')\n"));
+        QVERIFY(refusal().find("file limit") != std::string::npos);
+        QVERIFY(write_script("import sys\nprint('fixture failure');sys.exit(17)\n"));
+        QVERIFY(refusal().find("fixture failure") != std::string::npos);
+        QVERIFY(write_script("import time\nfrom pathlib import Path\n"
+                             "Path(__file__+'.started').touch()\n"
+                             "while True: time.sleep(0.05)\n"));
+        std::stop_source stop;
+        const auto marker = script + ".started";
+        std::jthread canceller([&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (!QFileInfo::exists(marker) && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            stop.request_stop();
+        });
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QCOMPARE(refusal(stop.get_token()), std::string("Cancelled"));
+        QVERIFY(QFileInfo::exists(marker));
+        QVERIFY(elapsed.elapsed() < 5000);
     }
 };
 QTEST_MAIN(HostTests)

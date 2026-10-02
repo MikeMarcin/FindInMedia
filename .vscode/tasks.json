@@ -2,54 +2,47 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "desktop: run",
-      "type": "shell",
-      "command": "open -W target/debug/FindInMedia.app",
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "dependsOn": "desktop: build macOS app",
+      "label": "desktop: configure",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--preset",
+        "dev"
+      ],
       "problemMatcher": []
     },
     {
-      "label": "desktop: build macOS app",
-      "type": "shell",
-      "command": "./scripts/build-macos-app.sh",
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "group": "build",
-      "problemMatcher": ["$rustc"]
-    },
-    {
       "label": "desktop: build",
-      "type": "shell",
-      "command": "cargo build -p findinmedia-desktop",
-      "options": {
-        "cwd": "${workspaceFolder}"
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--build",
+        "--preset",
+        "dev"
+      ],
+      "dependsOn": "desktop: configure",
+      "group": {
+        "kind": "build",
+        "isDefault": true
       },
-      "group": "build",
-      "problemMatcher": ["$rustc"]
+      "problemMatcher": [
+        "$gcc"
+      ]
     },
     {
-      "label": "rust: cargo check desktop",
-      "type": "shell",
-      "command": "cargo check -p findinmedia-desktop",
-      "options": {
-        "cwd": "${workspaceFolder}"
+      "label": "desktop: test",
+      "type": "process",
+      "command": "ctest",
+      "args": [
+        "--preset",
+        "dev"
+      ],
+      "dependsOn": "desktop: build",
+      "group": {
+        "kind": "test",
+        "isDefault": true
       },
-      "group": "build",
-      "problemMatcher": ["$rustc"]
-    },
-    {
-      "label": "rust: cargo test workspace",
-      "type": "shell",
-      "command": "cargo test --workspace",
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "group": "test",
-      "problemMatcher": ["$rustc"]
+      "problemMatcher": []
     }
   ]
 }

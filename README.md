@@ -1,130 +1,147 @@
-# Find in Media
+# FindInMedia
 
-Find in Media is a local searchable index for spoken media. The current
-implementation is a Rust workspace with a CLI and Slint desktop app
-for importing captions into a retained SQLite/FTS5 index, searching timestamped
-segments, opening results, and exporting stored transcripts.
+Find the moment in spoken media. FindInMedia is a C++20/Qt desktop app and CLI
+that retains captions locally, searches their words, and takes you to the matching
+timestamp.
 
-## Implemented
+Import VTT or SRT transcripts, or a media file with a matching caption sidecar.
+Search all words, an exact phrase, or any word across the library or one recording.
+Select a timestamped result to read the surrounding transcript. Export the retained
+transcript as text, Markdown, VTT or SRT. Reimporting a source replaces its captions
+atomically and keeps its identity.
 
-- Rust Cargo workspace with core, caption, database, ingest, query, export, CLI,
-  and desktop crates.
-- `fim doctor` for data directory, database, and optional `yt-dlp` checks.
-- `fim import-caption <path> --title <title>` for local VTT/SRT files.
-- `fim import <path>` for local `.vtt` and `.srt` caption files.
-- `fim import <youtube-video-url>` for captioned YouTube videos via `yt-dlp`.
-- `fim import <youtube-playlist-url> [--limit n]` for YouTube playlists.
-- `fim import <media-file> --transcribe --whisper-model <path>` for local
-  media ASR through `ffmpeg` and whisper.cpp.
-- `fim search <query>` with auto, lexical, phrase, terms, semantic, and hybrid
-  mode flags. `--semantic`, `--hybrid`, `--profile`, `--offline`, and
-  `--explain` are available when built with `--features semantic`;
-  `--hybrid --allow-degraded` falls back to lexical search.
-- `fim search <query> --collection <id>` for scoped collection search.
-- `fim transcript media <id> --format markdown|txt|json|vtt|srt`.
-- `fim transcript media <id> --cleanup-command <program>` for explicit
-  local-command cleanup of Markdown/Text exports.
-- `fim open segment <id>` and `fim open media <id> --time MM:SS`.
-- `fim list media` and `fim list collections`.
-- `fim speakers` diagnostics and maintenance commands for source/speaker
-  identities, aliases, hints, VTT voice-tag turn rebuilds, diarization turn
-  imports, and segment inspection.
-- Feature-gated semantic search support with profile/model provenance, retrieval
-  document indexing, offline fake-local and explicit local FastEmbed providers,
-  exact SQLite vector search, hybrid RRF fusion, rerank diagnostics, derived
-  keyword storage, local `fim ask`, eval runs, and desktop semantic defaults.
-- Slint desktop app with a search-first conversational result feed, small
-  embedded YouTube playback, transcript context, click-to-collapse results,
-  open-at-time, export, Library, and Settings views.
-- Desktop local-LLM clip context is compiled by default. It uses a trained-model
-  manifest from the local library when present and reports whether that manifest
-  is current, stale, untrained, or unavailable.
+The desktop uses native widgets, the system font and palette, keyboard shortcuts,
+and accessible controls. Searches and imports run on workers. Results, library
+pages and transcript context are bounded; stale completions cannot replace a newer
+search.
 
-AI cleanup is export-time only: raw cues stay in the local index, and cleanup
-runs only when an explicit local command is provided.
+## Build and run
 
-Local media ASR keeps the parsed VTT as the text-track source and stores the raw
-whisper.cpp JSON output as the `asr_output` provenance artifact.
+Requirements: CMake 4.3+, Ninja, a C++20 compiler, and Python 3.10+ for tests.
+On macOS, CPM downloads a pinned, hash-verified official Qt 6.8.3 SDK.
+Other platforms need Qt 6.8+ Core/Gui/Widgets (Qt Test for development tests).
+CPM and SQLite FTS5 are also pinned and hash verified. A release build does not
+need Python or Qt Test.
 
-## Development
+On macOS with Homebrew:
 
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets
-cargo test --workspace
-cargo test --workspace --features semantic
-cargo build -p findinmedia-desktop
-cargo run -p findinmedia-desktop
+```sh
+brew install cmake ninja
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev
+open build/dev/src/app/findinmedia.app
 ```
 
-### VS Code
+On Linux or Windows, make Qt discoverable through `CMAKE_PREFIX_PATH` when needed,
+then use the same presets. Run `build/dev/src/app/findinmedia` on Linux or
+`build/dev/src/app/findinmedia.exe` on Windows. Native delivery has been verified
+on macOS; other platforms still need native qualification.
 
-Open the repository root in VS Code, install the recommended extensions, then
-run the `desktop: run` task or use the `Run Desktop App` launch profile. The
-checked-in desktop build enables local-LLM clip context by default.
+Install a release build:
 
-## Local Library LLM
-
-Export the current library into chat-training examples, run a local trainer, and
-check that the manifest still matches the indexed library:
-
-```bash
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-llm export-training --out .fim-data/local-llm/training.jsonl
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-llm train --dataset .fim-data/local-llm/training.jsonl --model-key findinmedia-library --command ./train-local-llm
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-llm status
+```sh
+cmake --preset release
+cmake --build --preset release
+cmake --install build/release --prefix "$PWD/build/package/release"
 ```
 
-For MLX LoRA fine-tuning, use:
+On macOS, the installed `build/package/release/findinmedia.app` includes its Qt
+runtime and dependency notices. `scripts/build-macos-app.sh --release` performs
+these steps. The bundle is for local use; distribution signing and notarization
+are separate release work. Windows deployment uses Qt's deployment helper. On
+Linux, install the matching Qt runtime from your system packages. Set
+`-DFIM_DEPLOY_QT=OFF` to manage deployment yourself.
 
-```bash
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic local-llm train-mlx-lora --model mlx-community/Qwen2.5-1.5B-Instruct-4bit --model-key findinmedia-library-mlx-lora
+VS Code tasks and the macOS LLDB launch profile target the C++ app. Run the
+`desktop: build` task before debugging.
+
+## Local library and CLI
+
+The Qt product uses its own `FindInMediaQt` data directory: Application Support
+on macOS, XDG data home on Linux, or Local AppData on Windows. The desktop
+File menu shows the exact library location. Both executables accept
+`--data-dir PATH` for a separate library.
+
+```sh
+build/dev/fim --data-dir build/example-library import tests/fixtures/simple.vtt --title "Demo"
+build/dev/fim --data-dir build/example-library search "rollback networking" --phrase
+build/dev/fim --data-dir build/example-library list
+build/dev/fim --data-dir build/example-library transcript 1 --format vtt
+build/dev/fim --data-dir build/example-library doctor
 ```
 
-The desktop Settings view shows whether the trained manifest is current for the
-indexed library. Expanded results use the trained local model for conversational
-clip context when a compatible local endpoint is running.
+The CLI imports caption files; `--media PATH_OR_URL` links playback for the
+desktop. Matching sidecars and YouTube import are available through the desktop.
+On macOS, tools are also discovered in the standard Homebrew bin directories.
+Local playback seeks automatically when `ffplay` is on PATH. Otherwise the
+default player opens and the status shows the timestamp to seek to. YouTube
+results open in the browser at the matching time.
 
-## Speaker/Source Evidence
+For captioned single YouTube videos, install `yt-dlp` on PATH, then choose
+File → Import YouTube video. Enter an HTTPS video URL and a caption language
+such as `en` or `pt-BR`. Captions remain searchable offline after import.
+Availability depends on the video's captions and the service. The tool limits
+runtime to 90 seconds and monitors process output and temporary files.
 
-Speaker/source evidence is local metadata layered onto existing captions and
-segments. VTT voice tags such as `<v Alex>` can be rebuilt into timestamped
-speaker turns, and YouTube uploader/channel metadata is stored as source
-identity evidence. Metadata source hints do not claim timestamp speaker truth.
+Caption imports are limited to 32 MiB, 200,000 cues and 16 KiB per cue. Queries
+are literal text, limited to 512 bytes and 32 terms. The desktop displays up to
+100 results; the CLI allows up to 200. Refine broad queries when more matches are
+available. Transcript and library pages contain at most 100 rows in the desktop.
 
-```bash
-cargo run -p fim-cli -- --data-dir .fim-data speakers list
-cargo run -p fim-cli -- --data-dir .fim-data speakers upsert "Alex Smith" --canonical-name alex-smith
-cargo run -p fim-cli -- --data-dir .fim-data speakers alias 1 "SPEAKER_00"
-cargo run -p fim-cli -- --data-dir .fim-data speakers rebuild-vtt --media 1
-cargo run -p fim-cli -- --data-dir .fim-data speakers import-turns 1 --json diarization.json --source diarization --model-key local-clusters-v1
-cargo run -p fim-cli -- --data-dir .fim-data speakers inspect-media 1
+## Architecture and verification
+
+The core decides. The host performs. Qt presents.
+
+- `src/core`: deterministic standard C++ domain logic, caption parsing, bounded
+  passages, literal query planning and request generations.
+- `src/application`: bounded jobs, cancellation, worker-owned connections and
+  serialized typed completions.
+- `src/adapters/sqlite`: retained captions, versioned transactions and FTS5 token
+  offsets mapped back to cue timestamps.
+- `src/adapters/qt`: native widgets/models and intent translation.
+- `src/app` and `src/cli`: concrete composition.
+
+The core builds without Qt or SQLite:
+
+```sh
+cmake --preset core-only
+cmake --build --preset core-only
+ctest --preset core-only
 ```
 
-Diarization imports cluster speaker turns, but clusters are labels only. A label
-such as `SPEAKER_00` becomes a real person only after a user alias or hint maps
-it to a speaker identity.
+The installed core exports a real CMake CPS package with `FindInMedia::core`.
+An independent consumer is included:
 
-## CLI Example
-
-```bash
-cargo run -p fim-cli -- --data-dir .fim-data import-caption tests/fixtures/simple.vtt --title "Simple Demo"
-cargo run -p fim-cli -- --data-dir .fim-data search "rollback networking"
-cargo run -p fim-cli -- --data-dir .fim-data search "prediction rollback" --hybrid --allow-degraded --explain
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic models import --kind embedding --model-key fake-embedding --path ./models/fake-embedding
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic models import --kind reranker --model-key fake-reranker --path ./models/fake-reranker
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic profiles create default-local-v1 --embedding fake-embedding --reranker fake-reranker
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic index --profile default-local-v1 --offline
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data search "client predict" --hybrid --profile default-local-v1 --explain --offline
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data ask "where did someone explain rollback networking?" --profile default-local-v1 --offline
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data eval cases add --query "rollback networking" --kind exact --expected-segment 1
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data eval run --mode hybrid --profile default-local-v1
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic models import --kind embedding --model-key bge-m3 --provider fastembed-local --dims 1024 --path ./models/bge-m3
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic profiles create fastembed-local-v1 --embedding bge-m3 --provider fastembed-local
-cargo run -p fim-cli --features semantic -- --data-dir .fim-data semantic clear --profile default-local-v1 --derived-only
-cargo run -p fim-cli -- --data-dir .fim-data transcript media 1 --format markdown
-cargo run -p fim-cli -- --data-dir .fim-data transcript media 1 --format markdown --cleanup-command ./cleanup-transcript
-cargo run -p fim-cli -- --data-dir .fim-data open segment 1 --print
-cargo run -p fim-cli -- --data-dir .fim-data import "https://www.youtube.com/watch?v=VIDEO_ID"
-cargo run -p fim-cli -- --data-dir .fim-data import "https://www.youtube.com/playlist?list=PLAYLIST_ID" --limit 5
-cargo run -p fim-cli -- --data-dir .fim-data import ./video_without_captions.mp4 --transcribe --whisper-model ./models/ggml-base.en.bin
+```sh
+cmake --install build/core --prefix "$PWD/build/core-install"
+cmake -S tests/cps-consumer -B build/cps-consumer -G Ninja \
+  -DCMAKE_PREFIX_PATH="$PWD/build/core-install"
+cmake --build build/cps-consumer
+build/cps-consumer/consumer
 ```
+
+Run `python3 scripts/benchmark_library.py build/package/release/bin/fim` for a
+disposable 20,000-cue import/search/reimport/export benchmark. Enable
+`FIM_SANITIZERS` in a separate build for address/undefined-behavior checks.
+`FIM_OFFLINE=ON` permits builds from an already populated dependency cache.
+The macOS Qt SDK is isolated in the CPM cache. Set `FIM_PINNED_MAC_QT=OFF`
+and configure `CMAKE_PREFIX_PATH` to select another Qt toolchain. Native
+qualification exposed Cocoa accessibility lifetime failures in Qt's generated
+table children. The qualified configuration uses Qt 6.8.3 and bounded accessible
+rows through public Qt APIs, retaining text, selection and actions.
+Format C++ with the checked-in `.clang-format`.
+
+See the [rewrite RFC](docs/rfcs/RFC-FIM-0001-qt-rewrite.md),
+[delivery evidence](docs/rfcs/qt-rewrite-closeout.md), and
+[dependency notices](third_party/notices/DEPENDENCIES.md).
+
+## Legacy Rust product
+
+The Rust workspace is retained for reference and existing users. Its source and
+library are separate. The Qt app refuses an unrecognized or newer database;
+it never silently opens or migrates a Rust library.
+
+Semantic/AI search, ASR, model training, speakers/diarization, playlists/collections,
+and embedded playback are outside this rewrite's current scope. The active
+product focuses on fast, reliable local caption search.

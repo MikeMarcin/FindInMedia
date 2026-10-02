@@ -3,6 +3,7 @@
 #include "fim/window.hpp"
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QIcon>
 #include <QMessageBox>
 
 int main(int argc, char **argv) {
@@ -10,6 +11,7 @@ int main(int argc, char **argv) {
     QApplication::setApplicationName("FindInMedia");
     QApplication::setApplicationVersion("0.1");
     QApplication::setOrganizationName("FindInMedia");
+    QApplication::setWindowIcon(QIcon(":/brand/FindInMedia.png"));
     QCommandLineParser parser;
     parser.setApplicationDescription("Local, timestamped search for spoken media");
     parser.addHelpOption();

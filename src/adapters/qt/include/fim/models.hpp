@@ -67,8 +67,10 @@ template <class Row> class RowsModel : public QAbstractListModel {
                     endMoveRows();
                 }
             }
-            rows_[i] = std::move(next[i]);
-            emit dataChanged(index(static_cast<int>(i)), index(static_cast<int>(i)));
+            if (rows_[i] != next[i]) {
+                rows_[i] = std::move(next[i]);
+                emit dataChanged(index(static_cast<int>(i)), index(static_cast<int>(i)));
+            }
         }
         if (rows_.size() > next.size()) {
             beginRemoveRows({}, static_cast<int>(next.size()), static_cast<int>(rows_.size() - 1));

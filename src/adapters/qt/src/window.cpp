@@ -1,4 +1,5 @@
 #include "fim/window.hpp"
+#include "fim/accessibility.hpp"
 #include "fim/models.hpp"
 
 #include <QAccessible>
@@ -77,6 +78,7 @@ class HitDelegate final : public QStyledItemDelegate {
 };
 QLabel *label(QString text, QWidget *parent, bool heading = false) {
     auto *result = new QLabel(std::move(text), parent);
+    result->setTextFormat(Qt::PlainText);
     if (heading) {
         auto font = result->font();
         font.setBold(true);
@@ -121,6 +123,7 @@ struct Window::Impl {
     std::size_t library_offset{};
     std::int64_t library_total{};
     bool applying{};
+    bool operation_error{};
 
     Impl(Window *w, Host &h) : window(w), host(h) {
         window->setWindowTitle("FindInMedia");
@@ -150,6 +153,7 @@ struct Window::Impl {
         mode->setObjectName("searchMode");
         mode->setAccessibleName("Search matching mode");
         mode->addItems({"All words", "Exact phrase", "Any word"});
+        enable_row_accessibility(mode->view());
         auto *search = new QPushButton("Search", root);
         search->setAccessibleName("Run search");
         search_row->addWidget(query, 1);
@@ -170,6 +174,7 @@ struct Window::Impl {
         library->setObjectName("library");
         library->setAccessibleName("Media library");
         library->setModel(media_model);
+        enable_row_accessibility(library);
         library->setEditTriggers(QAbstractItemView::NoEditTriggers);
         library->setSpacing(3);
         left_layout->addWidget(library, 1);
@@ -201,6 +206,7 @@ struct Window::Impl {
         results->setObjectName("results");
         results->setAccessibleName("Timestamped search results");
         results->setModel(result_model);
+        enable_row_accessibility(results);
         results->setItemDelegate(new HitDelegate(results));
         results->setEditTriggers(QAbstractItemView::NoEditTriggers);
         results->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -228,6 +234,7 @@ struct Window::Impl {
         transcript->setObjectName("transcript");
         transcript->setAccessibleName("Transcript captions and timestamps");
         transcript->setModel(cue_model);
+        enable_row_accessibility(transcript);
         transcript->setEditTriggers(QAbstractItemView::NoEditTriggers);
         transcript->setSelectionBehavior(QAbstractItemView::SelectRows);
         transcript->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -364,6 +371,18 @@ struct Window::Impl {
             if (!context.cues.empty())
                 host.show_context(context.media.id, context.cues.back().ordinal + 1);
         });
+        bind_projections();
+        open->setEnabled(false);
+        export_button->setEnabled(false);
+        export_action->setEnabled(false);
+        earlier->setEnabled(false);
+        later->setEnabled(false);
+        previous_library->setEnabled(false);
+        next_library->setEnabled(false);
+        query->setFocus();
+        host.load_library();
+    }
+    void bind_projections() {
         QObject::connect(&host, &Host::library_changed, window, [this](const LibraryProjection &p) {
             applying = true;
             media_model->apply(p.media);
@@ -395,10 +414,12 @@ struct Window::Impl {
             applying = true;
             result_model->apply(p.hits);
             applying = false;
-            result_label->setText(
-                p.query.empty() ? "Search results"
-                                : QString::number(p.hits.size()) +
-                                      (p.has_more ? "+ matches · refine to see more" : " matches"));
+            const auto count_label =
+                QString::number(p.hits.size()) +
+                (p.has_more ? "+ matches" : (p.hits.size() == 1 ? " match" : " matches"));
+            result_label->setText(p.query.empty()
+                                      ? "Search results"
+                                      : count_label + (p.has_more ? " · refine to see more" : ""));
             result_stack->setCurrentIndex(p.hits.empty() ? 0 : 1);
             if (!p.error.empty()) {
                 empty->setText(q(p.error));
@@ -410,9 +431,8 @@ struct Window::Impl {
                 empty->setText(library_total ? "Search for a word or phrase.\n\nChoose media in "
                                                "the library to read its transcript."
                                              : "Import captions to start searching.");
-            if (p.error.empty() && !p.query.empty())
-                show_status(std::to_string(p.hits.size()) +
-                            (p.has_more ? "+ matches" : " matches") + " for “" + p.query + "”");
+            if (!operation_error && p.error.empty() && !p.query.empty())
+                show_status(count_label.toStdString() + " for “" + p.query + "”");
             if (!p.hits.empty()) {
                 if (!results->currentIndex().isValid())
                     results->setCurrentIndex(result_model->index(0));
@@ -455,17 +475,9 @@ struct Window::Impl {
                              youtube_action->setEnabled(!p.busy);
                              export_button->setEnabled(!p.busy && context.media.id);
                              export_action->setEnabled(!p.busy && context.media.id);
+                             operation_error = p.error;
                              show_status(p.message);
                          });
-        open->setEnabled(false);
-        export_button->setEnabled(false);
-        export_action->setEnabled(false);
-        earlier->setEnabled(false);
-        later->setEnabled(false);
-        previous_library->setEnabled(false);
-        next_library->setEnabled(false);
-        query->setFocus();
-        host.load_library();
     }
     void show_status(const std::string &message) {
         auto full = q(message);
@@ -480,6 +492,7 @@ struct Window::Impl {
     }
     void run_search() {
         debounce->stop();
+        operation_error = false;
         host.search(query->text().toStdString(), static_cast<SearchMode>(mode->currentIndex()),
                     scope);
     }

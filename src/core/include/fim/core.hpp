@@ -82,6 +82,7 @@ struct Hit {
     int match_begin{};
     int match_end{};
     double rank{};
+    bool operator==(const Hit &) const = default;
 };
 
 enum class Channel : std::size_t { search, context, library, mutation, opening, count };

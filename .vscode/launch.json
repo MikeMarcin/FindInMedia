@@ -2,14 +2,12 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run Desktop App",
+      "name": "Run Qt Desktop (macOS)",
       "type": "lldb",
       "request": "launch",
-      "program": "${workspaceFolder}/target/debug/FindInMedia.app/Contents/MacOS/FindInMedia",
+      "program": "${workspaceFolder}/build/dev/src/app/findinmedia.app/Contents/MacOS/findinmedia",
       "cwd": "${workspaceFolder}",
-      "preLaunchTask": "desktop: build macOS app",
-      "terminal": "integrated",
-      "internalConsoleOptions": "openOnSessionStart"
+      "preLaunchTask": "desktop: build"
     }
   ]
 }
