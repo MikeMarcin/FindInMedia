@@ -2,7 +2,7 @@
 schema: implement-rfc.card.v1
 id: FIM-0006
 title: Native settings with durable validated preferences
-status: Ready
+status: "In Progress"
 rfcs: ["RFC-FIM-0005"]
 depends_on: []
 priority: P1
