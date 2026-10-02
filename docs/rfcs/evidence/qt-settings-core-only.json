@@ -1,0 +1,13 @@
+{
+  "criterion": "AC03",
+  "outcome": "pass",
+  "revision": "d38b9d7bdddc1003d05e9e7766f5172413210430",
+  "evidence": {
+    "kind": "command",
+    "detail": "[\"ctest\", \"--preset\", \"core-only\"]",
+    "exit_code": 0,
+    "elapsed_seconds": 0.033,
+    "stdout_tail": "Test project /Users/jaeger/Documents/GitHub/FindInMedia/build/core\n    Start 1: core\n1/2 Test #1: core .............................   Passed    0.00 sec\n    Start 2: architecture\n2/2 Test #2: architecture .....................   Passed    0.02 sec\n\n100% tests passed out of 2\n\nTotal Test time (real) =   0.03 sec\n",
+    "stderr_tail": ""
+  }
+}

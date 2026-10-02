@@ -1,0 +1,13 @@
+{
+  "criterion": "AC03",
+  "outcome": "pass",
+  "revision": "d38b9d7bdddc1003d05e9e7766f5172413210430",
+  "evidence": {
+    "kind": "command",
+    "detail": "[\"codesign\", \"--verify\", \"--deep\", \"--strict\", \"build/package/release/findinmedia.app\"]",
+    "exit_code": 0,
+    "elapsed_seconds": 0.142,
+    "stdout_tail": "",
+    "stderr_tail": ""
+  }
+}

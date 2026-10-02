@@ -1,0 +1,109 @@
+{
+  "schema": "findinmedia.qt-settings-evidence.v1",
+  "revision": "d38b9d7bdddc1003d05e9e7766f5172413210430",
+  "date": "2026-10-02",
+  "execution": "direct; primary design, implementation, verification and self-review; no delegated or independent review claimed",
+  "native": {
+    "platform": "macOS arm64",
+    "qt": "6.8.3",
+    "bundle": "build/package/release/findinmedia.app",
+    "build_testing": false,
+    "course_root": "/var/folders/k7/43dlvy3n3v969dd3_xqz8w4m0000gn/T/fim-qt-settings-kqib5c2w",
+    "outcomes": [
+      "Cmd+, opens the native single-instance Settings window; native fonts, palette and style retained.",
+      "Native combo selections and keyboard-edited numeric controls saved phrase matching, manual search, 25 results, 3-second lead-in, pt-BR and SRT.",
+      "Apply left the window open. Restore Defaults followed by Cancel preserved saved custom preferences.",
+      "The installed app was quit, updated and restarted against the same disposable data root; all six custom preferences were restored.",
+      "Invalid caption language stayed in the dialog and produced an accessible description and visible error; Cancel discarded it.",
+      "Manual search did not run until Return. A sidecar import of a silent synthetic WAV and four captions produced the server hit at 8500 ms; Open at time launched ffplay with lead-in and status Playing media from 00:00:05.",
+      "Native YouTube import prefilled pt-BR and was canceled without network work. Native export defaulted to transcript.srt / SubRip; a saved SRT contained all four original cues and timestamps.",
+      "Library and preferences paths pointed to the fixture; optional yt-dlp and ffplay paths were visible and Refresh tools completed.",
+      "Restored defaults were explicitly applied, accessible Preferences saved feedback appeared, Save closed the window and Cmd+, reopened the default values.",
+      "App and detached fixture playback were stopped; selected live files compared unchanged."
+    ],
+    "live_comparison": {
+      "changes": [],
+      "live_files": [
+        "/Users/jaeger/Documents/GitHub/FindInMedia/apps/desktop/src/main.rs",
+        "/Users/jaeger/Documents/GitHub/FindInMedia/apps/desktop/ui/app-window.slint",
+        "/Users/jaeger/Documents/GitHub/FindInMedia/.mask/skill-config/implement-rfc/project.json",
+        "/Users/jaeger/Library/Application Support/FindInMediaQt/settings.json",
+        "/Users/jaeger/Library/Application Support/FindInMediaQt/library.sqlite3"
+      ],
+      "fixture": "/var/folders/k7/43dlvy3n3v969dd3_xqz8w4m0000gn/T/fim-qt-settings-kqib5c2w",
+      "all_native_writers_stopped": true
+    },
+    "artifacts": [
+      {
+        "path": "build/verification/qt-settings/import-export.ax.txt",
+        "sha256": "bdff82ce45614fbbf048a0c7062b9eb3a803fcc7a8058b840a11242cf15660f2"
+      },
+      {
+        "path": "build/verification/qt-settings/import-export.png",
+        "sha256": "57142384b4621702e6e95a3b0968b750f1ee78965440aedd5aabcf2acb59bda0"
+      },
+      {
+        "path": "build/verification/qt-settings/library-tools.ax.txt",
+        "sha256": "16f8a206b424964dfa263bbada2f02a1c7284fdc342f17da703473e6fd455936"
+      },
+      {
+        "path": "build/verification/qt-settings/library-tools.png",
+        "sha256": "3f67820007e384f74d202e99dea0b9f364bff6965ac0fc4ad6eadb1d1bfc1dea"
+      },
+      {
+        "path": "build/verification/qt-settings/restored-defaults.json",
+        "sha256": "e5655e6b16f1cb02f43fa39e638b0d40aa140e3076a8511a7765e0008f3349d4"
+      },
+      {
+        "path": "build/verification/qt-settings/search-settings.ax.txt",
+        "sha256": "15c19adfff19f9b3b6d10fff8279f3d93f807431f0e6083e3232f1934574df4c"
+      },
+      {
+        "path": "build/verification/qt-settings/search-settings.png",
+        "sha256": "fbbeca3c4c7fc24de9701632df7c0680f4ed0e2525f827168fe5f317376aa732"
+      },
+      {
+        "path": "build/verification/qt-settings/settings-check.srt",
+        "sha256": "1b359c4194e068df0c72f7bf3005e1e911ef72a62cdd4b5bfd72b007645a1e52"
+      }
+    ]
+  },
+  "automated": {
+    "development": "six CTest groups passed; Qt host/presentation reports 14 passed, zero failed/skipped",
+    "core_only": "two CTest groups passed, with desktop and library disabled",
+    "sanitizers": "six groups passed with address/undefined sanitizers; no reported errors",
+    "package": "Release build, CMake install and strict deep ad-hoc signature verification passed",
+    "settings_cases": [
+      "missing file uses defaults without creating storage",
+      "validated settings round trip in a new library directory",
+      "cancelled or invalid save preserves file bytes",
+      "future version is preserved by store, host and disabled native controls",
+      "malformed values/types and oversized files produce defaults plus visible errors",
+      "explicit save repairs malformed supported files",
+      "host completions stay on the owning GUI thread",
+      "a second save cannot supersede an in-flight save",
+      "saved result limit changes actual library search output",
+      "write failure preserves applied preferences and leaves the draft/window available",
+      "Apply, Save, Cancel and draft-only Restore Defaults",
+      "rapid reopen before deferred dialog destruction",
+      "search-as-you-type toggle changes query execution",
+      "caption language and selected export filter flow into actual dialogs"
+    ]
+  },
+  "review": {
+    "baseline": "1317f1f868f7fa0c3cfb76f7b5dec5b777b3bbcf",
+    "result": "Scoped final diff directly reviewed. Native inspection fixes include literal tab ampersands, accessible status feedback and rapid close/reopen. Settings remain bounded standard C++ policy, worker effects and projection-only Qt. Existing Rust UI hashes preserved.",
+    "failed_attempts": [
+      "A new test initially omitted QDialog include; compilation was fixed and the current tests rebuilt/passed. The stale pre-fix test run is not accepted as new-settings evidence.",
+      "The native automation AX setter did not commit QSpinBox numeric edits; values were entered with native keyboard editing and confirmed in the file and after restart.",
+      "Early native close/reopen inspection exposed a deferred-delete pointer reuse; the finished signal clears the cached dialog and a targeted regression plus native reopening pass."
+    ],
+    "limits": [
+      "Native qualification is macOS only; Windows/Linux presentation remains unqualified.",
+      "YouTube download behavior and browser playback reuse the accepted rewrite; no live service/network import was performed for this settings follow-up.",
+      "Silent synthetic playback verifies launch and requested/status timestamp, not audible content timing.",
+      "The live-file comparison is cooperative and limited to its declared files; it is not a filesystem sandbox."
+    ]
+  },
+  "publication": "none"
+}

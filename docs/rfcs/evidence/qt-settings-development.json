@@ -1,0 +1,13 @@
+{
+  "criterion": "AC03",
+  "outcome": "pass",
+  "revision": "d38b9d7bdddc1003d05e9e7766f5172413210430",
+  "evidence": {
+    "kind": "command",
+    "detail": "[\"ctest\", \"--preset\", \"dev\"]",
+    "exit_code": 0,
+    "elapsed_seconds": 2.476,
+    "stdout_tail": "Test project /Users/jaeger/Documents/GitHub/FindInMedia/build/dev\n    Start 1: core\n1/6 Test #1: core .............................   Passed    0.00 sec\n    Start 2: architecture\n2/6 Test #2: architecture .....................   Passed    0.02 sec\n    Start 3: library\n3/6 Test #3: library ..........................   Passed    0.01 sec\n    Start 4: cli\n4/6 Test #4: cli ..............................   Passed    0.08 sec\n    Start 5: worker\n5/6 Test #5: worker ...........................   Passed    0.00 sec\n    Start 6: host_and_presentation\n6/6 Test #6: host_and_presentation ............   Passed    2.32 sec\n\n100% tests passed out of 6\n\nTotal Test time (real) =   2.45 sec\n",
+    "stderr_tail": ""
+  }
+}
