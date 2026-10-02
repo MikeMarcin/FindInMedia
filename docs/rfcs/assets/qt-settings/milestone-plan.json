@@ -1,0 +1,40 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "qt-settings",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0005"
+    ],
+    "issues": [
+      "FIM-0006"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "settings",
+      "outcome": "Native settings with durable validated preferences and observable application behavior",
+      "work": [
+        {
+          "issue": "FIM-0006"
+        },
+        {
+          "rfc": "RFC-FIM-0005",
+          "criteria": [
+            "AC01",
+            "AC02",
+            "AC03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "A native single-instance Settings window supports Save, Apply, Cancel and Restore Defaults; keyboard and accessibility remain usable.",
+        "Validated preferences persist atomically within the selected Qt data directory and control search, caption import defaults, export defaults and playback lead-in. Failure preserves the last applied preferences.",
+        "Development and core-only builds/tests pass, installed macOS settings are exercised across a restart, documentation and direct diff review are complete."
+      ],
+      "boundary": "Complete settings and its verification without modifying legacy Rust edits or publishing."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}

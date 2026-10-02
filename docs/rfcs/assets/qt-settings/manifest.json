@@ -1,0 +1,10 @@
+{
+  "id": "qt-settings",
+  "rfcs": [
+    "RFC-FIM-0005"
+  ],
+  "issues": [
+    "FIM-0006"
+  ],
+  "milestone_plan": "milestone-plan.json"
+}
