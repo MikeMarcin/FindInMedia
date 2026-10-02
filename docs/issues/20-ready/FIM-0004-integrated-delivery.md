@@ -2,7 +2,7 @@
 schema: implement-rfc.card.v1
 id: FIM-0004
 title: Verified public desktop/CLI/install delivery and complete RFC closeout
-status: Backlog
+status: "Ready"
 rfcs: ["RFC-FIM-0001"]
 depends_on: ["FIM-0003"]
 priority: P1
