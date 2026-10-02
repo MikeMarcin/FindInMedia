@@ -91,8 +91,9 @@ construction, suppressed unchanged-row notifications and ensured titles remain
 plain text. The primary reviewed the final scoped diff against the immutable
 baseline, including persistence, lifecycle, presentation, build/deployment,
 dependency provenance and portable workflow records. No known critical in-scope
-failure remains. Copied upstream notices retain their original whitespace;
-authored C++ passes clang-format and authored diffs pass whitespace checks.
+failure remains. Copied upstream notices and immutable imported cards retain
+their original whitespace; authored C++ passes clang-format and the delivery
+edits pass whitespace checks.
 
 The original edits to `apps/desktop/src/main.rs` and
 `apps/desktop/ui/app-window.slint` remain byte-for-byte unchanged and uncommitted.

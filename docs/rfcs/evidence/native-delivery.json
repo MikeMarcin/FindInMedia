@@ -19,8 +19,9 @@
       "exit_code": 0
     },
     {
-      "command": "ctest --preset dev (6/6)",
-      "exit_code": 0
+      "command": "ctest --preset dev",
+      "exit_code": 0,
+      "tests_passed": 6
     },
     {
       "command": "cmake --preset core-only",
@@ -31,8 +32,9 @@
       "exit_code": 0
     },
     {
-      "command": "ctest --preset core-only (2/2)",
-      "exit_code": 0
+      "command": "ctest --preset core-only",
+      "exit_code": 0,
+      "tests_passed": 2
     },
     {
       "command": "cmake --fresh -S . -B build/sanitizers -G Ninja -DCMAKE_BUILD_TYPE=Debug -DFIM_SANITIZERS=ON -DCPM_SOURCE_CACHE=$PWD/build/source-cache",
@@ -43,8 +45,9 @@
       "exit_code": 0
     },
     {
-      "command": "ctest --test-dir build/sanitizers --output-on-failure (6/6)",
-      "exit_code": 0
+      "command": "ctest --test-dir build/sanitizers --output-on-failure",
+      "exit_code": 0,
+      "tests_passed": 6
     },
     {
       "command": "cmake --preset release",
@@ -77,6 +80,16 @@
     {
       "command": "build/cps-consumer/consumer",
       "exit_code": 0
+    },
+    {
+      "command": "python3 .agents/skills/implement-rfc/scripts/audit_board.py --repo-root $PWD --rfc RFC-FIM-0001",
+      "exit_code": 0,
+      "result": "No violations or warnings"
+    },
+    {
+      "command": "python3 .agents/skills/implement-rfc/scripts/issue_board.py --repo-root $PWD validate --rfc RFC-FIM-0001 --json",
+      "exit_code": 0,
+      "result": "valid, three cards"
     }
   ],
   "native_observations": [
@@ -223,7 +236,7 @@
   "review": {
     "type": "primary self-review, direct strategy",
     "baseline": "f1943cb3b781763a03368d780121a79d6361944c",
-    "detail": "Reviewed scoped final source/build/UX/data-lifetime changes, dependency provenance and portable workflow records. Extracted projection wiring, suppressed unchanged-row notifications and preserved plain-text titles; no known critical in-scope failure remains. Upstream notices preserve original whitespace; authored code passes diff whitespace and clang-format checks."
+    "detail": "Reviewed scoped final source/build/UX/data-lifetime changes, dependency provenance and portable workflow records. Extracted projection wiring, suppressed unchanged-row notifications and preserved plain-text titles; no known critical in-scope failure remains. Immutable imported cards and upstream notices preserve original whitespace; authored C++ passes clang-format and delivery edits pass whitespace checks."
   },
   "limits": [
     "Actual native qualification is macOS arm64; Windows/Linux still need native qualification.",
@@ -231,5 +244,21 @@
     "This is a local ad-hoc signed bundle, without distribution identity or notarization.",
     "Semantic/AI search, ASR/model training, speakers/diarization, playlists/collections, embedded playback and Rust database migration are deliberate deferrals.",
     "The qualification guard compares only declared selected live files; it is not a process sandbox. Native courses used explicit disposable libraries; original Rust edit checksums match."
-  ]
+  ],
+  "cleanup": {
+    "removed_task_owned": [
+      "/var/folders/k7/43dlvy3n3v969dd3_xqz8w4m0000gn/T/findinmedia-native-rop1zs6t",
+      "/Users/jaeger/Documents/GitHub/FindInMedia/build/package/qt68",
+      "/Users/jaeger/Documents/GitHub/FindInMedia/build/package/qualified",
+      "/Users/jaeger/Documents/GitHub/FindInMedia/build/qt-installer",
+      "/Users/jaeger/Documents/GitHub/FindInMedia/build/qt",
+      "/Users/jaeger/Documents/GitHub/FindInMedia/build/dependency-downloads/qt-6.8.3"
+    ],
+    "retained": [
+      "build/package/release",
+      "build/source-cache",
+      "build/verification"
+    ],
+    "app_processes": "stopped"
+  }
 }

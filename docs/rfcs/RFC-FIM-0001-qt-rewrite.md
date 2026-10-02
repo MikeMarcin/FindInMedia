@@ -1,7 +1,7 @@
 ---
 id: RFC-FIM-0001
 title: C++ and Qt local spoken-media search rewrite
-status: Proposed
+status: Auto-Verified
 metadata: {"milestone_plan":{"id":"qt-rewrite","path":"docs/rfcs/plans/qt-rewrite/milestone-plan.json"}}
 ---
 
@@ -52,3 +52,7 @@ Public desktop/CLI/install workflows, efficiency/failure evidence, actual native
 ## Delivery
 
 Three milestones: foundation, native app, integrated delivery. See [live plan](plans/qt-rewrite/milestone-plan.json). Final acceptance uses automated evidence and actual native observation; no invented human-review gate. The owner prefers direct implementation; the primary owns all remaining milestones.
+
+## Verification and execution record
+
+All three milestones and AC01–AC06 are accepted through direct implementation. The delivery source revision is `925b44cfadf9865f146914dcd0df7f07edfd9c59`. See the [complete closeout](qt-rewrite-closeout.md) and [native delivery evidence](evidence/native-delivery.json) for public workflows, source revisions, native observations, measured efficiency, failure dispositions and platform limitations. The primary confirms the scoped final diff against the immutable RFC baseline. No push or publication was performed.
