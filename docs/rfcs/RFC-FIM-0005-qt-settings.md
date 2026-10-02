@@ -35,6 +35,6 @@ Development and core-only checks pass. The installed macOS app is actually inspe
 
 One milestone, settings. See the [live plan](plans/qt-settings/milestone-plan.json). The primary implements and verifies directly; no model delegation or invented human approval gate.
 
-## Verification
+## Verification and execution record
 
 The settings milestone is accepted through direct implementation and installed macOS observation at product revision `d38b9d7bdddc1003d05e9e7766f5172413210430`. See the [closeout](qt-settings-closeout.md) and [native evidence](evidence/qt-settings-native.json). Development, core-only and address/undefined sanitizer suites pass. The authorized primary/integrator confirms this local acceptance; no publication was performed.

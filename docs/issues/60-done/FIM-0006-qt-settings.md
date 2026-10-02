@@ -24,4 +24,6 @@ RFC_BASE_SHA: `1317f1f868f7fa0c3cfb76f7b5dec5b777b3bbcf`
 
 Mandate: qt-settings-owner-2026-10-02-v1. The owner requested a settings window and prefers direct work. The primary owns implementation, tests, native observation, explicit-path commits and closeout. Preserve the unrelated Rust UI edits. No push or publication.
 
+## Execution record
+
 The native settings milestone is verified at product revision `d38b9d7bdddc1003d05e9e7766f5172413210430`; all checks and installed-app observation are complete. See [closeout](../../rfcs/qt-settings-closeout.md) for evidence, native discoveries, limits and cleanup. No further work remains in this follow-up.
