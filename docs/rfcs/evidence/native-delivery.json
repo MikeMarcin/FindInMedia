@@ -1,0 +1,235 @@
+{
+  "schema": "findinmedia.delivery-evidence.v1",
+  "revision": "925b44cfadf9865f146914dcd0df7f07edfd9c59",
+  "platform": "macOS 26.6.2 / arm64",
+  "build": {
+    "compiler": "AppleClang 21",
+    "cmake": "4.4.3",
+    "qt": "6.8.3",
+    "sqlite": "3.53.4",
+    "build_testing_release": false
+  },
+  "commands": [
+    {
+      "command": "cmake --preset dev",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --build --preset dev",
+      "exit_code": 0
+    },
+    {
+      "command": "ctest --preset dev (6/6)",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --preset core-only",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --build --preset core-only",
+      "exit_code": 0
+    },
+    {
+      "command": "ctest --preset core-only (2/2)",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --fresh -S . -B build/sanitizers -G Ninja -DCMAKE_BUILD_TYPE=Debug -DFIM_SANITIZERS=ON -DCPM_SOURCE_CACHE=$PWD/build/source-cache",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --build build/sanitizers --clean-first",
+      "exit_code": 0
+    },
+    {
+      "command": "ctest --test-dir build/sanitizers --output-on-failure (6/6)",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --preset release",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --build --preset release",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --install build/release --prefix $PWD/build/package/release",
+      "exit_code": 0
+    },
+    {
+      "command": "codesign --verify --deep --strict build/package/release/findinmedia.app",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --install build/core --prefix $PWD/build/core-install",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --fresh -S tests/cps-consumer -B build/cps-consumer -G Ninja -DCMAKE_PREFIX_PATH=$PWD/build/core-install",
+      "exit_code": 0
+    },
+    {
+      "command": "cmake --build build/cps-consumer",
+      "exit_code": 0
+    },
+    {
+      "command": "build/cps-consumer/consumer",
+      "exit_code": 0
+    }
+  ],
+  "native_observations": [
+    "Native file picker imported a synthetic 12-second MP4 with a matching four-cue VTT sidecar into an explicit disposable library.",
+    "All words and Exact phrase searches for rollback networking returned one result at 00:00:03 spanning two cues; surrounding transcript selected Rollback.",
+    "Accessible row actions switched the native mode picker, selected results and scoped the library without Cocoa crashes.",
+    "A missing phrase displayed a clear empty state; keyboard focus and new search recovered the result.",
+    "Open at time launched /opt/homebrew/bin/ffplay -autoexit -ss 3.000 -i the synthetic MP4 and displayed Playing media from 00:00:03.",
+    "Native export wrote all four retained captions as Markdown; installed CLI independently checked its content.",
+    "Removing the essential caption sidecar produced Imported 0 items and an actionable sidecar error. It remained visible after the automatic search refresh; a user search cleared it.",
+    "The installed ad-hoc signed bundle reopened the retained disposable library, searched and displayed context, then quit; task-owned app and ffplay processes exited."
+  ],
+  "artifacts": [
+    {
+      "path": "build/package/release/findinmedia.app/Contents/MacOS/findinmedia",
+      "sha256": "3adda962db3bc8c0e4c614e228e4acdb32687454d40b492ee603b679a60e61c0"
+    },
+    {
+      "path": "build/package/release/bin/fim",
+      "sha256": "fba2ee8fb7a5f46a85994efc7603332fc955be95228b109be43c76dad620fee5"
+    },
+    {
+      "path": "build/verification/native-search.png",
+      "sha256": "7505df94819a7a3a0dd0d5dc242da2b918f782f61ac3a2775d9ca208084c2682"
+    },
+    {
+      "path": "build/verification/native-error.png",
+      "sha256": "3fe43bfdbba77bbbc31f35fa0d7ec7762f0e09c8d96b0166d8582215a2a4917c"
+    },
+    {
+      "path": "build/verification/native-search.ax.txt",
+      "sha256": "e307d0f0d793f490d6d8f93234cc0b1edb827dd455d4eda38314db76117e6b53"
+    },
+    {
+      "path": "build/verification/native-error.ax.txt",
+      "sha256": "e02622aae48cc07f95c0d56446713c6355af54f5159f71f692cdc3d6b393b1c2"
+    }
+  ],
+  "benchmarks": [
+    {
+      "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+      "machine": "arm64",
+      "caption_count": 20000,
+      "caption_bytes": 1448897,
+      "database_bytes": 3538944,
+      "import_ms": 45.33,
+      "reimport_ms": 107.95,
+      "rare_query_ms": 3.68,
+      "cross_cue_phrase_ms": 3.15,
+      "broad_query_median_ms": 8.23,
+      "broad_query_max_ms": 9.06,
+      "export_ms": 10.13,
+      "measurement": "Wall time includes process startup; eight broad-query samples.",
+      "checks": "Durable reopen, exact timestamp, 200-result cap, stable reimport identity, complete export.",
+      "child_peak_rss_mib": 18.08
+    },
+    {
+      "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+      "machine": "arm64",
+      "caption_count": 100000,
+      "caption_bytes": 7288897,
+      "database_bytes": 20115456,
+      "import_ms": 246.49,
+      "reimport_ms": 562.4,
+      "rare_query_ms": 4.08,
+      "cross_cue_phrase_ms": 3.42,
+      "broad_query_median_ms": 18.05,
+      "broad_query_max_ms": 18.32,
+      "export_ms": 40.18,
+      "measurement": "Wall time includes process startup; eight broad-query samples.",
+      "checks": "Durable reopen, exact timestamp, 200-result cap, stable reimport identity, complete export.",
+      "child_peak_rss_mib": 57.89
+    }
+  ],
+  "qualification_guard": {
+    "allowed_roots": [
+      "/private/var/folders/k7/43dlvy3n3v969dd3_xqz8w4m0000gn/T/findinmedia-native-rop1zs6t"
+    ],
+    "command_returncode": 0,
+    "live_files": [
+      {
+        "after": {
+          "exists": true,
+          "sha256": "f6da5419613afee7fdc452698bfd07551c178bd126ab87f0d4ae02ab5c9c6a14"
+        },
+        "before": {
+          "exists": true,
+          "sha256": "f6da5419613afee7fdc452698bfd07551c178bd126ab87f0d4ae02ab5c9c6a14"
+        },
+        "path": "/Users/jaeger/Documents/GitHub/FindInMedia/.mask.json",
+        "unchanged": true
+      },
+      {
+        "after": {
+          "exists": true,
+          "sha256": "669052d95c555f9a93e5a20f0a318397c0a4739f21f8b31f9729a146350c6409"
+        },
+        "before": {
+          "exists": true,
+          "sha256": "669052d95c555f9a93e5a20f0a318397c0a4739f21f8b31f9729a146350c6409"
+        },
+        "path": "/Users/jaeger/Documents/GitHub/FindInMedia/.mask/skill-config/implement-rfc/project.json",
+        "unchanged": true
+      },
+      {
+        "after": {
+          "exists": true,
+          "sha256": "47ff4a66905d5141462881517ea6a626f9ea6d3c23dc26507bec0e59dfe5ee9f"
+        },
+        "before": {
+          "exists": true,
+          "sha256": "47ff4a66905d5141462881517ea6a626f9ea6d3c23dc26507bec0e59dfe5ee9f"
+        },
+        "path": "/Users/jaeger/Documents/GitHub/FindInMedia/apps/desktop/src/main.rs",
+        "unchanged": true
+      },
+      {
+        "after": {
+          "exists": true,
+          "sha256": "860da3f0ad03da5e98ae670489c921833230dd95445ba182d3662a1f94b9b434"
+        },
+        "before": {
+          "exists": true,
+          "sha256": "860da3f0ad03da5e98ae670489c921833230dd95445ba182d3662a1f94b9b434"
+        },
+        "path": "/Users/jaeger/Documents/GitHub/FindInMedia/apps/desktop/ui/app-window.slint",
+        "unchanged": true
+      }
+    ],
+    "live_roots": [
+      "/Users/jaeger/Documents/GitHub/FindInMedia"
+    ],
+    "status": "passed",
+    "target_root": "/private/var/folders/k7/43dlvy3n3v969dd3_xqz8w4m0000gn/T/findinmedia-native-rop1zs6t"
+  },
+  "failures_and_dispositions": [
+    "Qt 6.11.2 and an initial Qt 6.8.3 configuration crashed in Cocoa generated table-child accessibility. Public bounded row interfaces now retain text, selection/actions and stable cached row identities; native interactions and sanitizer lifetime tests pass.",
+    "An installed Qt 6.8 bundle initially lacked its Frameworks rpath; install rpath corrected and native relaunch passed.",
+    "The local bundle initially had an incomplete resource signature; install now applies ad-hoc signing through macdeployqt and strict deep signature verification passes.",
+    "Automatic search refresh initially hid import failure; presentation now preserves the operation error until a user action, with regression and native negative-control evidence.",
+    "A Finder-launched fixture under Documents stalled at kernel file open; qualification moved to an explicit disposable OS temp directory. No privacy settings were changed; OS permission and inaccessible-filesystem behavior remain environmental limits.",
+    "Two disposable CLI-course assertions used the wrong output vocabulary (cues/ok); corrected to the actual captions/SQLite FTS5: ready contract. The completed guard reports no selected live-file drift."
+  ],
+  "review": {
+    "type": "primary self-review, direct strategy",
+    "baseline": "f1943cb3b781763a03368d780121a79d6361944c",
+    "detail": "Reviewed scoped final source/build/UX/data-lifetime changes, dependency provenance and portable workflow records. Extracted projection wiring, suppressed unchanged-row notifications and preserved plain-text titles; no known critical in-scope failure remains. Upstream notices preserve original whitespace; authored code passes diff whitespace and clang-format checks."
+  },
+  "limits": [
+    "Actual native qualification is macOS arm64; Windows/Linux still need native qualification.",
+    "Live YouTube service availability is not certified; controlled real-process fixtures verify URL/language admission, success, failure, cancellation, output/file limits.",
+    "This is a local ad-hoc signed bundle, without distribution identity or notarization.",
+    "Semantic/AI search, ASR/model training, speakers/diarization, playlists/collections, embedded playback and Rust database migration are deliberate deferrals.",
+    "The qualification guard compares only declared selected live files; it is not a process sandbox. Native courses used explicit disposable libraries; original Rust edit checksums match."
+  ]
+}

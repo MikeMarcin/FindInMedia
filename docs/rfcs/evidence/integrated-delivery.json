@@ -1,0 +1,15 @@
+{
+  "approved": true,
+  "decision": "done",
+  "records": [
+    {
+      "criterion": "AC06",
+      "outcome": "pass",
+      "revision": "925b44cfadf9865f146914dcd0df7f07edfd9c59",
+      "evidence": {
+        "kind": "observation",
+        "detail": "Installed macOS desktop and CLI, native search/context/sidecar-negative-control/playback/export/shutdown, bounded accessible row lifetime, development/core-only/sanitizer suites, independent CPS consumer, pinned dependency notices and representative 20k/100k-cue efficiency pass. Direct simplification and scoped immutable-baseline review complete. Details and candid limits: docs/rfcs/evidence/native-delivery.json; final acceptance reconciliation: docs/rfcs/qt-rewrite-closeout.md."
+      }
+    }
+  ]
+}
