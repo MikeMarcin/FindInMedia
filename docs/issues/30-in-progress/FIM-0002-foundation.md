@@ -2,7 +2,7 @@
 schema: implement-rfc.card.v1
 id: FIM-0002
 title: Usable Qt-free C++ caption library and CLI
-status: Ready
+status: "In Progress"
 rfcs: ["RFC-FIM-0001"]
 depends_on: []
 priority: P1
