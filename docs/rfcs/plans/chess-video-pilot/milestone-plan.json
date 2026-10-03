@@ -1,0 +1,147 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "chess-video-pilot",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0007",
+      "RFC-FIM-0008"
+    ],
+    "issues": [
+      "FIM-0009",
+      "FIM-0010",
+      "FIM-0011",
+      "FIM-0012",
+      "FIM-0013",
+      "FIM-0014"
+    ]
+  },
+  "coverage": "complete",
+  "unplanned_work": [],
+  "milestones": [
+    {
+      "id": "corpus-integration",
+      "outcome": "A permission-qualified, manually labeled small branching corpus and verified active-product integration contract are frozen.",
+      "work": [
+        {
+          "issue": "FIM-0009"
+        },
+        {
+          "rfc": "RFC-FIM-0007",
+          "criteria": [
+            "AC01"
+          ]
+        },
+        {
+          "rfc": "RFC-FIM-0008",
+          "criteria": [
+            "AC09"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Current C++/Qt baseline and sidecar/caption compatibility assumptions are verified without changing accepted RFCs or legacy data.",
+        "Two or three authorized Alex segments totaling at most 30 analyzed minutes meet the manual gold counts, branching phenomena and frozen split in the protocol.",
+        "Local tool/code/template or model license/version evidence and source clock/byte identities are recorded; unavailable prerequisites remain explicit."
+      ],
+      "boundary": "Corpus and integration preparation only; no channel crawler, paid source or invented ground truth."
+    },
+    {
+      "id": "retained-query",
+      "outcome": "Original retained observations can be queried, corrected and reopened through public CLI contracts with conservative match reasons.",
+      "work": [
+        {
+          "issue": "FIM-0010"
+        },
+        {
+          "rfc": "RFC-FIM-0007",
+          "criteria": [
+            "AC02",
+            "AC03",
+            "AC04",
+            "AC05"
+          ]
+        }
+      ],
+      "depends_on": [
+        "corpus-integration"
+      ],
+      "exit_criteria": [
+        "Caption-free source identity, partial state, explicit unknown fields and source timestamps persist in a disposable Qt sidecar.",
+        "Public original-fixture query/import/review prove exact versus placement/related separation, transpositions, hidden-field conflicts and repeated branch occurrences.",
+        "Atomic generation publication, corrections/descendant repair, restart, failed reindex and stale cursor/context behavior preserve published evidence."
+      ],
+      "boundary": "A usable original-fixture index; no claim of real video recognition accuracy."
+    },
+    {
+      "id": "measured-extraction",
+      "outcome": "Authorized local footage produces bounded stable board observations through reusable adapters, with frozen sampling/calibration and recoverable lifecycle.",
+      "work": [
+        {
+          "issue": "FIM-0011"
+        },
+        {
+          "rfc": "RFC-FIM-0007",
+          "criteria": [
+            "AC06",
+            "AC07"
+          ]
+        },
+        {
+          "rfc": "RFC-FIM-0008",
+          "criteria": [
+            "AC10"
+          ]
+        }
+      ],
+      "depends_on": [
+        "retained-query"
+      ],
+      "exit_criteria": [
+        "Two layout configurations use identical observation/query contracts, preserving orientation/square ambiguity, overlays, animation and observed branch breaks.",
+        "Actual PTS sampling/refinement and dense audit are frozen independently of untouched holdout; original public-entrypoint fixture expectations pass.",
+        "Hard sample/memory/storage/time/process caps, stop/child exit, checkpoints, source/config drift and failed publication are demonstrated with actual faults."
+      ],
+      "boundary": "A measured local extraction path, with unsupported intervals visible; final holdout qualification remains next."
+    },
+    {
+      "id": "study-qualification",
+      "outcome": "The existing native application supports a useful position-to-video study loop, and the bounded pilot is qualified with complete scoped evidence.",
+      "work": [
+        {
+          "issue": "FIM-0012"
+        },
+        {
+          "issue": "FIM-0013"
+        },
+        {
+          "issue": "FIM-0014"
+        },
+        {
+          "rfc": "RFC-FIM-0007",
+          "criteria": [
+            "AC08"
+          ]
+        },
+        {
+          "rfc": "RFC-FIM-0008",
+          "criteria": [
+            "AC11",
+            "AC12",
+            "AC13"
+          ]
+        }
+      ],
+      "depends_on": [
+        "measured-extraction"
+      ],
+      "exit_criteria": [
+        "Native Qt/CLI reasons, state/context warnings, repeated timestamps, correction/restart and keyboard/accessibility are observed through public workflows.",
+        "Untouched real holdout meets every precision, coverage, timing, branch and hidden-state gate with raw denominators/intervals and separately reported abstentions/corrections.",
+        "Actual hardware-specific resource/query/indexing/cancellation measurements and development/core-only regressions meet the envelope.",
+        "Both RFC closeouts preserve complete acceptance evidence, source/label/config/implementation identity, supported layouts and unqualified channels without publishing."
+      ],
+      "boundary": "Complete bounded pilot and truthful go/no-go report; no broader channel/product implementation."
+    }
+  ]
+}

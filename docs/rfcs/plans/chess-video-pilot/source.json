@@ -1,0 +1,15 @@
+{
+  "mapping": {
+    "DRAFT-0001": "FIM-0009",
+    "DRAFT-0002": "FIM-0010",
+    "DRAFT-0003": "FIM-0011",
+    "DRAFT-0004": "FIM-0012",
+    "DRAFT-0005": "FIM-0013",
+    "DRAFT-0006": "FIM-0014",
+    "RFC-DRAFT-0001": "RFC-FIM-0007",
+    "RFC-DRAFT-0002": "RFC-FIM-0008"
+  },
+  "plan_path": "docs/rfcs/plans/chess-video-pilot/milestone-plan.json",
+  "schema": "implement-rfc.plan-source.v1",
+  "source_sha256": "4861cc928ccc35b285a30805a5fd9b7c9b99e8254ed781ce30a56e4ae7a73330"
+}

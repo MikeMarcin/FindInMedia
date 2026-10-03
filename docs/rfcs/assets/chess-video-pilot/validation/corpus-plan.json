@@ -1,0 +1,89 @@
+{
+  "schema": "findinmedia.chess-corpus-plan.v1",
+  "status": "unselected-unverified-authoring-proposal",
+  "analyzed_duration_limit_ms": 1800000,
+  "segment_limit_ms": 1200000,
+  "selection_count": [
+    2,
+    3
+  ],
+  "candidates": [
+    {
+      "source_url": "https://www.youtube.com/watch?v=xanstVQfUY8",
+      "creator_hint": "Alex Banzea",
+      "metadata_verified": false,
+      "local_acquisition_basis": null,
+      "selected_start_ms": null,
+      "selected_end_ms": null,
+      "supplied_unverified_chapter_hints": [
+        {
+          "title": "Exchange",
+          "start_ms": 108000
+        },
+        {
+          "title": "Advance",
+          "start_ms": 1335000
+        },
+        {
+          "title": "Tartakower",
+          "start_ms": 2260000
+        }
+      ]
+    },
+    {
+      "source_url": "https://www.youtube.com/watch?v=PEifKbMbYAI",
+      "creator_hint": "Alex Banzea",
+      "metadata_verified": false,
+      "local_acquisition_basis": null,
+      "selected_start_ms": null,
+      "selected_end_ms": null,
+      "supplied_unverified_chapter_hints": [
+        {
+          "title": "Jobava",
+          "start_ms": 0
+        },
+        {
+          "title": "Caro",
+          "start_ms": 661000
+        },
+        {
+          "title": "Jobava sideline",
+          "start_ms": 1324000
+        },
+        {
+          "title": "Caro",
+          "start_ms": 1984000
+        }
+      ]
+    }
+  ],
+  "required_observed_phenomena": [
+    "Caro-Kann",
+    "Jobava London",
+    "sideline excursion",
+    "return/backtrack",
+    "reset/jump",
+    "overlay",
+    "animation/no-board",
+    "repeated separated position"
+  ],
+  "minimum_gold": {
+    "stable_dwells_total": 120,
+    "stable_dwells_holdout": 40,
+    "branch_boundaries_holdout": 12,
+    "challenge_dwells_total": 12,
+    "no_board_or_animation_windows": 20,
+    "layout_configurations": 2
+  },
+  "sampling_audit": {
+    "seed": 20261003,
+    "window_count": 6,
+    "window_ms": 30000,
+    "development_windows": 4,
+    "holdout_windows": 2,
+    "inspection_hz": 10
+  },
+  "actual_sources_downloaded": 0,
+  "actual_labels_authored": 0,
+  "notes": "Chapter hints and access are unverified. Select bounded contiguous excerpts only after permitted manual viewing and lawful local acquisition."
+}

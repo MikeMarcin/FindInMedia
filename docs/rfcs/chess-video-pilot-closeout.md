@@ -1,0 +1,11 @@
+# Chess video pilot execution frontier
+
+Mandate: implement the supplied pack directly, resolving evidence prerequisites before dependent milestones. Intake baseline is `c7dfd39f91249efc2d6f7278964261949c87e580`. No model delegation, installation, push or publication is performed. Existing MASK modifications are unrelated and preserved.
+
+## Corpus-integration: pending
+
+Pack hashes verified; canonical plan discovered as structurally valid and adopted with collision-free live IDs. Direct preflight reports declared readiness only, not observed host-role loading. Current HEAD matches the authored baseline. Code inspection confirms nonempty caption requirements, caption-derived duration, schema-1 FIMQ identity, caption-only skip-download tooling and architecture separation. The sidecar integration boundary is appropriate; this inspection is not implementation of AC01's future admission contract.
+
+Required evidence remains absent: permission-qualified local Alex bytes and analysis/cache basis; observed Caro-Kann/Jobava selections and branch phenomena; content hashes/source PTS mapping; 120 manually labeled stable dwells, 40 holdout dwells and 12 held-out boundaries; blind repeat/adjudication with the protocol's gap; frozen split/audit; qualified tool/code/template versions and licenses. The supplied corpus plan is candidate metadata, and gold-label.example.json is synthetic. Neither is an admitted corpus. No model or dependency has been selected or loaded.
+
+The owner has been asked for source paths and permitted-use basis. Do not decode/acquire candidate URLs without that evidence. Resume by validating supplied local assets and recording private manifests/labels; then freeze corpus, split and dependency evidence. All milestone exits and RFC criteria remain pending. Retained-query, measured-extraction and study-qualification are dependent and have not started. No criteria or gates were weakened, and synthetic success must not substitute for Alex proof.

@@ -1,0 +1,5 @@
+# Chess video pilot live import
+
+Authorized implementation intake on 2026-10-03. Immutable RFC baseline: `c7dfd39f91249efc2d6f7278964261949c87e580`. The complete original pack is retained in `assets/chess-video-pilot`; its SHA256SUMS verified before copying. The adjacent id-map maps two draft RFCs to RFC-FIM-0007/0008 and six draft cards to FIM-0009–0014. Allocation used the live counter/history guard on main. All four milestone identities, criteria and dependencies remain intact. Live plan adoption uses the canonical helper.
+
+The user's current instruction authorizes implementation and prerequisite resolution; historical authoring-only warnings remain provenance. No scope or acceptance amendment is made. Existing accepted RFCs/plans and dirty MASK files are preserved. Runtime logs, private source bytes/labels and build outputs will remain excluded from Git. Source permission, actual Alex bytes, manual gold, tool/template pins and calibration are still pending; no dependent milestone is accepted by import.

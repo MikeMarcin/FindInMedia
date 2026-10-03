@@ -1,0 +1,46 @@
+{
+  "schema": "findinmedia.authoring-checks.v1",
+  "purpose": "Draft-only structural, provenance and specification checks; not implementation acceptance",
+  "performed_on": "2026-10-03",
+  "result": "pass",
+  "findings": {
+    "offline_plan_validator": {
+      "command": [
+        "/opt/homebrew/opt/python@3.14/bin/python3.14",
+        "/Users/jaeger/Documents/GitHub/FindInMedia/.agents/skills/implement-rfc/examples/milestone-plans/validate.py",
+        "/Users/jaeger/Documents/Codex/2026-10-03/task-3/findinmedia-chess-pilot-rfc-pack-v1/milestone-plan.json"
+      ],
+      "exit_code": 0,
+      "stdout": "Structurally valid; references and semantic coverage unchecked.",
+      "stderr": ""
+    },
+    "generated_view_matches": true,
+    "canonical_schema_byte_identical": true,
+    "json_files_parsed": 9,
+    "pack_reference_coverage": {
+      "rfcs": 2,
+      "cards": 6,
+      "authoritative_criteria": 13,
+      "planned_criteria": 13,
+      "closeout_per_rfc": 1,
+      "complete_declared_scope": true,
+      "live_selectors_checked": false
+    },
+    "local_links_and_anchors_checked": 107,
+    "original_fixture_consistency": {
+      "query_specs": 25,
+      "projection_specs": 8,
+      "tuple_oracles_checked": 20,
+      "real_extraction_or_rules_replay_tested": false
+    },
+    "gold_example_shape_inspected": true,
+    "independent_draft_2020_12_schema_engine_run": false,
+    "recorded_baseline_files_unchanged": true,
+    "checkout_head_unchanged": true,
+    "checkout_status_unchanged": true,
+    "max_existing_artifact_bytes": 20980,
+    "production_code_or_media_in_pack": false,
+    "companion_pack_catalog_check_passed": true
+  },
+  "errors": []
+}

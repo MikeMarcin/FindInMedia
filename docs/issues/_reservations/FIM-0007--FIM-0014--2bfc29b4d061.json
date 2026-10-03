@@ -1,0 +1,17 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0007",
+    "FIM-0008",
+    "FIM-0009",
+    "FIM-0010",
+    "FIM-0011",
+    "FIM-0012",
+    "FIM-0013",
+    "FIM-0014"
+  ],
+  "reserve_for": "chess-video-pilot",
+  "purpose": "",
+  "created": "2026-10-03T23:04:23.929356+00:00",
+  "base": "c7dfd39f91249efc2d6f7278964261949c87e580"
+}
