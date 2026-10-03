@@ -1,0 +1,32 @@
+{
+  "schema": "findinmedia.chess-prerequisites.v1",
+  "revision": "a371b743a3e1396812a9d9110d1d23a39884e50d",
+  "date": "2026-10-03",
+  "pack_hashes": "all 30 listed artifacts verified before import",
+  "direct_preflight": "ready; host loading not verified",
+  "corpus": "blocked: no local asset paths or permission basis supplied",
+  "labels": "pending; example is synthetic",
+  "dependencies": "unselected pending authorized corpus/style",
+  "checks": [
+    {
+      "preset": "dev",
+      "configure_exit": 0,
+      "build_exit": 0,
+      "ctest_exit": 0,
+      "passed": 6,
+      "failed": 0,
+      "log": "build/dev/Testing/Temporary/LastTest.log",
+      "sha256": "63c5304c3ea4ae6fd3cc1f350c0f597fac9ca9a954c075d7fd07e6258632c628"
+    },
+    {
+      "preset": "core-only",
+      "configure_exit": 0,
+      "build_exit": 0,
+      "ctest_exit": 0,
+      "passed": 2,
+      "failed": 0,
+      "log": "build/core/Testing/Temporary/LastTest.log",
+      "sha256": "fde29a310e8e94b7e4f84a6a662574ff24a02b78a815a864cea481a194277b61"
+    }
+  ]
+}

@@ -76,4 +76,4 @@ A scoped closeout records exact implementation/config/label identities, all gate
 
 ## Work and implementation handoff
 
-[Corpus/integration](../issues/30-in-progress/FIM-0009-corpus-integration.md), [extraction](../issues/10-backlog/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) own the proof work. [Pilot closeout](../issues/10-backlog/FIM-0014-pilot-closeout.md) covers this RFC in full. See the [canonical plan](plans/chess-video-pilot/milestone-plan.json), [generated view](plans/chess-video-pilot/MILESTONES.md) and [future entrypoint](assets/chess-video-pilot/IMPLEMENTATION_PROMPT.md).
+[Corpus/integration](../issues/50-blocked/FIM-0009-corpus-integration.md), [extraction](../issues/10-backlog/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) own the proof work. [Pilot closeout](../issues/10-backlog/FIM-0014-pilot-closeout.md) covers this RFC in full. See the [canonical plan](plans/chess-video-pilot/milestone-plan.json), [generated view](plans/chess-video-pilot/MILESTONES.md) and [future entrypoint](assets/chess-video-pilot/IMPLEMENTATION_PROMPT.md).
