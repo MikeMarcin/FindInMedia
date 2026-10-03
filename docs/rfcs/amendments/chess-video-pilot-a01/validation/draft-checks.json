@@ -1,0 +1,14 @@
+{
+  "schema": "findinmedia.amendment-checks.v1",
+  "amendment": "A01",
+  "structural": "pass: installed offline validator; final five-milestone plan",
+  "implementation": "not performed",
+  "generated_view": "regenerated from final JSON",
+  "live_selectors": "unchecked pending explicit live amendment",
+  "preserved_chess_milestone_ids": [
+    "corpus-integration",
+    "retained-query",
+    "measured-extraction",
+    "study-qualification"
+  ]
+}

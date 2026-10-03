@@ -1,0 +1,48 @@
+{
+  "schema": "findinmedia.chess-gold-label.v1",
+  "origin": "synthetic_example",
+  "label_id": "original-example-return-2",
+  "source_ref": "original-fixture:no-external-video",
+  "asset_sha256": null,
+  "segment_id": "original-segment",
+  "board_track": "board-1",
+  "episode_id": "original-return-episode",
+  "onset_interval_ms": [
+    12000,
+    12000
+  ],
+  "end_interval_ms": [
+    14000,
+    14000
+  ],
+  "orientation": "white_bottom",
+  "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+  "unknown_squares": [],
+  "hidden_state": {
+    "side_to_move": null,
+    "castling": null,
+    "en_passant": null,
+    "halfmove_clock": null,
+    "fullmove_number": null
+  },
+  "field_evidence": {
+    "placement": [
+      "Original synthetic example authored as starting placement"
+    ],
+    "orientation": [
+      "Original synthetic white-bottom configuration"
+    ]
+  },
+  "purpose": "unknown",
+  "purpose_evidence": null,
+  "phenomena": [
+    "separated-return"
+  ],
+  "annotation": {
+    "status": "example_only",
+    "annotator": null,
+    "pass_count": 0,
+    "version": 1,
+    "notes": "Shape example only; no real source was acquired, viewed or labeled. Starting piece locations do not establish turn, rights, EP or clocks."
+  }
+}

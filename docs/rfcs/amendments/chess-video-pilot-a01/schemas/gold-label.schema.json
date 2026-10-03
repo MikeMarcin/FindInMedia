@@ -1,0 +1,342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:findinmedia:chess-gold-label:v1",
+  "title": "Manual gold label or explicitly synthetic shape example",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "origin",
+    "label_id",
+    "source_ref",
+    "asset_sha256",
+    "segment_id",
+    "board_track",
+    "episode_id",
+    "onset_interval_ms",
+    "end_interval_ms",
+    "orientation",
+    "placement",
+    "unknown_squares",
+    "hidden_state",
+    "field_evidence",
+    "purpose",
+    "purpose_evidence",
+    "phenomena",
+    "annotation"
+  ],
+  "properties": {
+    "schema": {
+      "const": "findinmedia.chess-gold-label.v1"
+    },
+    "origin": {
+      "enum": [
+        "manual_source_label",
+        "synthetic_example"
+      ]
+    },
+    "label_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "source_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "asset_sha256": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      ]
+    },
+    "segment_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "board_track": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "episode_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "onset_interval_ms": {
+      "$ref": "#/$defs/interval"
+    },
+    "end_interval_ms": {
+      "$ref": "#/$defs/interval"
+    },
+    "orientation": {
+      "enum": [
+        "white_bottom",
+        "black_bottom",
+        "unknown"
+      ]
+    },
+    "placement": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 80
+    },
+    "unknown_squares": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-h][1-8]$"
+      }
+    },
+    "hidden_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "side_to_move",
+        "castling",
+        "en_passant",
+        "halfmove_clock",
+        "fullmove_number"
+      ],
+      "properties": {
+        "side_to_move": {
+          "enum": [
+            "w",
+            "b",
+            null
+          ]
+        },
+        "castling": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "K",
+                  "Q",
+                  "k",
+                  "q"
+                ]
+              }
+            }
+          ]
+        },
+        "en_passant": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^(-|[a-h][36])$"
+            }
+          ]
+        },
+        "halfmove_clock": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "fullmove_number": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "field_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "placement": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "orientation": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "side_to_move": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "castling": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "en_passant": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "halfmove_clock": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "fullmove_number": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      }
+    },
+    "purpose": {
+      "enum": [
+        "actual_game",
+        "demonstration",
+        "unknown"
+      ]
+    },
+    "purpose_evidence": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 512
+    },
+    "phenomena": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "annotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "annotator",
+        "pass_count",
+        "version",
+        "notes"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "example_only",
+            "draft",
+            "adjudicated"
+          ]
+        },
+        "annotator": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "pass_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      }
+    }
+  },
+  "$defs": {
+    "interval": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "origin": {
+            "const": "manual_source_label"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "asset_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "annotation": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "draft",
+                  "adjudicated"
+                ]
+              },
+              "annotator": {
+                "type": "string",
+                "minLength": 1
+              },
+              "pass_count": {
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$comment": "Syntax only. Annotator must check interval order/source containment, placement rank/square validity, evidence for supplied fields, blindness/split and adjudication. Synthetic instances are not gold evidence."
+}
