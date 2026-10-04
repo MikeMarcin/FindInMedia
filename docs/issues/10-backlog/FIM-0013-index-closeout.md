@@ -13,4 +13,4 @@ metadata: {"milestone_plan": {"id": "chess-video-pilot", "path": "docs/rfcs/plan
 
 Cover **every** [index acceptance criterion](../../rfcs/RFC-FIM-0007-observed-chess-index.md#acceptance), including permission, compatibility, partial state, matching, branches, correction/lifecycle, adapters and public delivery. Reconcile exact implemented revision/config and dependencies. Preserve failed/pending obligations; workflow status is not proof. No baseline SHA, accepted revision or passing acceptance is invented during authoring. See [canonical plan](../../rfcs/plans/chess-video-pilot/milestone-plan.json).
 
-RFC_BASE_SHA: `c7dfd39f91249efc2d6f7278964261949c87e580`. Execution frontier: [pilot closeout](../../rfcs/chess-video-pilot-closeout.md).
+RFC_BASE_SHA: `c7dfd39f91249efc2d6f7278964261949c87e580`.

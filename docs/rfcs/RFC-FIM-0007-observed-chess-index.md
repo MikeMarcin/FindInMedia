@@ -11,13 +11,13 @@ metadata: {"milestone_plan": {"id": "chess-video-pilot", "path": "docs/rfcs/plan
 
 Michael already has a separate PGN downloader and Stockfish analysis workflow. He wants to query recurring positions from his games and jump to useful instructional moments, initially Alex Banzea Caro-Kann and Jobava London. This extension does not rebuild game statistics, engine analysis or a PGN downloader.
 
-The live C++20/Qt product retains captions and searches literal words through SQLite FTS5. Its deterministic core, imperative application host and Qt presentation boundaries are authoritative. `Library::import_track` requires nonempty captions; media duration is the last caption end. The optional YouTube operation downloads captions with `--skip-download`; it is not a board/video extractor. `MediaId` and caption `ResultKey` cannot be assumed to identify independent board observations. These are observed code facts at the [recorded baseline](assets/chess-video-pilot/sources/BASELINE.md).
+The live C++20/Qt product retains captions and searches literal words through SQLite FTS5. Its deterministic core, imperative application host and Qt presentation boundaries are authoritative. `Library::import_track` requires nonempty captions; media duration is the last caption end. The optional YouTube operation downloads captions with `--skip-download`; it is not a board/video extractor. `MediaId` and caption `ResultKey` cannot be assumed to identify independent board observations. These are observed code facts at the [recorded baseline](amendments/chess-video-pilot-a01/sources/BASELINE.md).
 
 Instructional videos backtrack, reset and jump between actual games and demonstrations. A single inferred PGN would falsely impose continuity and often invent hidden FEN fields. This RFC retains what appeared, when it appeared and which contextual branch it belongs to. Legal continuity is optional corroborating evidence.
 
 ## Goals and boundaries
 
-All inference, indexing and query work runs locally without paid APIs or subscriptions. The first envelope is two or three explicitly selected videos/segments, at most 30 analyzed minutes total. Selection is data, not a channel allowlist in code. No channel crawler, paid course scraping, remote recognition service, engine analysis or full product rebuild is included.
+All inference, indexing and query work runs locally without paid APIs or subscriptions. The first envelope is two or three explicitly selected videos/segments, at most 30 analyzed minutes total. Selection is data, not a channel allowlist in code. No unbounded channel crawler, paid course scraping, remote recognition service, engine analysis or full product rebuild is included.
 
 Only orthodox chess is supported by the pilot. Variant inputs, including Chess960, return `unsupported_variant`. One FEN or partial position per query is sufficient; multi-game PGN ingestion can later call the same query interface. Captions can improve the explanation snippet, but board correctness must come from visual/manual evidence. All boards can have useful timestamps even when side-to-move or rights are unknown.
 
@@ -42,11 +42,11 @@ flowchart LR
   E --> C
 ```
 
-The [index contract](assets/chess-video-pilot/specifications/index-contract.md) defines source identity, database isolation, revision publication and queries. The [extraction contract](assets/chess-video-pilot/specifications/extraction-contract.md) defines stable-board detection, adapter ports, lifecycle and limits. They are normative parts of this RFC.
+The [index contract](amendments/chess-video-pilot-a01/specifications/index-contract.md) defines source identity, database isolation, revision publication and queries. The [extraction contract](amendments/chess-video-pilot-a01/specifications/extraction-contract.md) defines stable-board detection, adapter ports, lifecycle and limits. They are normative parts of this RFC.
 
 ### Access and source provenance
 
-Local authorized files are the pilot's default input. A public YouTube page is a source reference, not proof of permission to download or automate it. Record rights/access basis, permitted local analysis and minimal cache retention, acquisition method, source URL/creator, content identity, requested segment boundaries and absolute source time mapping before processing. Unknown authorization blocks extraction for that source. A downloader is an optional future effect route only when both content rights and service access permit that route. The policy follows the [source notes](assets/chess-video-pilot/sources/EVIDENCE.md); no login/cookie harvesting, paywall/DRM/access-control bypass or retry to evade denial is allowed.
+Local files and ordinary public YouTube video, playlist or channel intake are supported inputs. A public YouTube page is a source reference, not proof of permission to download or automate it. Record rights/access basis, permitted local analysis and minimal cache retention, acquisition method, source URL/creator, content identity, requested segment boundaries and absolute source time mapping before processing. Unknown authorization blocks extraction for that source. A downloader is an optional future effect route only when both content rights and service access permit that route. The policy follows the [source notes](amendments/chess-video-pilot-a01/sources/EVIDENCE.md); no login/cookie harvesting, paywall/DRM/access-control bypass or retry to evade denial is allowed.
 
 The shared pack and exported hit reports contain source links, timestamps, original position records and minimal context references. Third-party video, audio, screenshots, large caption excerpts and model training material stay out unless separately authorized. Permission metadata is sensitive local data and need not be exported. Unavailable access is a visible prerequisite, not a license to silently substitute synthetic footage for the real Alex validation.
 
@@ -85,7 +85,7 @@ Cancel/resume, disk limits, malformed inputs, unsupported schema versions, stale
 
 ### AC01
 
-An authorized local source manifest is required before extraction; unknown/denied access, out-of-budget segments and unsupported variants return visible typed failures without bypass or hidden network calls. Active C++/Qt integration, existing caption behavior and isolated Rust data remain intact.
+Video, playlist and channel inputs resolve through bounded public YouTube intake or local files into an immutable selected-source manifest before extraction. Discovery, deduplication, frozen membership, segment selection, typed access failures, cancellation and acquisition caps are proved without unbounded crawl or bypass. Active C++/Qt integration, existing caption behavior and isolated Rust data remain intact.
 
 ### AC02
 
@@ -113,8 +113,8 @@ Controlled cancellation, crash, timeout, source/config change, low disk and stal
 
 ### AC08
 
-The public `fim` position query/import outputs and native Qt review support match-level separation, reasons, missing-state/context warnings, correction, branch/timestamp selection and open-at-time. Bounded pages, selection identity, system styling, keyboard/accessibility and core-only independence are demonstrated through real entrypoints.
+The public `fim` source discovery, scoped position query/import outputs and native Qt review support match-level separation, reasons, missing-state/context warnings, correction, branch/timestamp selection and open-at-time. Bounded pages, selection identity, system styling, keyboard/accessibility and core-only independence are demonstrated through real entrypoints.
 
 ## Work and implementation handoff
 
-[Corpus/integration](../issues/50-blocked/FIM-0009-corpus-integration.md), [retained query](../issues/10-backlog/FIM-0010-retained-query.md), [extraction](../issues/10-backlog/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) derive from these criteria. [Closeout](../issues/10-backlog/FIM-0013-index-closeout.md) covers this RFC in full. The [canonical plan](plans/chess-video-pilot/milestone-plan.json) and [future entrypoint](assets/chess-video-pilot/IMPLEMENTATION_PROMPT.md) are proposals only.
+[Corpus/integration](../issues/10-backlog/FIM-0009-corpus-integration.md), [retained query](../issues/10-backlog/FIM-0010-retained-query.md), [extraction](../issues/10-backlog/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) derive from these criteria. [Closeout](../issues/10-backlog/FIM-0013-index-closeout.md) covers this RFC in full. The [canonical plan](plans/chess-video-pilot/milestone-plan.json) and [future entrypoint](amendments/chess-video-pilot-a01/IMPLEMENTATION_PROMPT.md) are proposals only.
