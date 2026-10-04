@@ -1,0 +1,48 @@
+{
+  "schema": "findinmedia.chess-prerequisite-recheck.v1",
+  "date": "2026-10-04",
+  "revision": "6d65e16a69092060456dc9db2975b6944c774b5e",
+  "mandate": "Implement supplied v1 pack directly, resolve prerequisites first; no commit or push without asking.",
+  "strategy": "direct; no delegation; existing selection retained",
+  "pack": {
+    "path": "/Users/jaeger/Documents/Codex/2026-10-03/task-3/findinmedia-chess-pilot-rfc-pack-v1",
+    "verified_hashes": 30,
+    "hash_failures": 0,
+    "plan_validation": "structurally valid; semantic acceptance not implied"
+  },
+  "reconciliation": "Existing live import mapping retained. HEAD advanced through prerequisite/discovery records and proposed A01; no product implementation added. A01 is not adopted by this recheck; scope clarification requested.",
+  "integration": "Caption imports still require nonempty cues, duration derives from captions, caption database remains FIMQ/schema 1, YouTube path skips media download. Separate visual-source identity/sidecar remains necessary.",
+  "status": "blocked at corpus-integration; no milestone accepted",
+  "missing": [
+    "authorized local Alex source paths and permitted analysis/cache basis",
+    "actual source hashes and verified source clock mapping",
+    "manual gold and blind repeat/adjudication, frozen split and sample audit",
+    "qualified decoder/recognizer/template versions and licenses"
+  ],
+  "checks": [
+    {
+      "preset": "dev",
+      "configure_exit": 0,
+      "build_exit": 0,
+      "ctest_exit": 0,
+      "passed": 6,
+      "failed": 0,
+      "log": "build/dev/Testing/Temporary/LastTest.log",
+      "sha256": "21a081a90338ee221d649b1dd019bf2d08b3e1efe5d4f4c5c298a1f7cee6f501"
+    },
+    {
+      "preset": "core-only",
+      "configure_exit": 0,
+      "build_exit": 0,
+      "ctest_exit": 0,
+      "passed": 2,
+      "failed": 0,
+      "log": "build/core/Testing/Temporary/LastTest.log",
+      "sha256": "55df8155d349b79576e84fbead8f4a4f095a0d6f455c5aa0c910e2d40ec50bad"
+    }
+  ],
+  "board_audit": "no violations or warnings",
+  "preflight": "declared readiness passes; host loading not verified",
+  "product_code_changed": false,
+  "commit_or_push_performed": false
+}

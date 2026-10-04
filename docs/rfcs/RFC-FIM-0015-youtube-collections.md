@@ -1,7 +1,7 @@
 ---
 id: "RFC-FIM-0015"
 title: "Port YouTube collection intake and scoped caption search to C++/Qt"
-status: "Proposed"
+status: "Auto-Verified"
 metadata: {"milestone_plan": {"id": "chess-video-pilot", "path": "docs/rfcs/plans/chess-video-pilot/milestone-plan.json"}}
 ---
 
@@ -31,4 +31,4 @@ Native Qt/CLI source entry, selection, scope, progress/cancel/resume and errors 
 
 ## Work
 
-[Port](../issues/60-done/FIM-0016-youtube-collections.md) and [closeout](../issues/30-in-progress/FIM-0017-youtube-collections-closeout.md) form the independently eligible first milestone. The [plan](plans/chess-video-pilot/milestone-plan.json) retains all four chess milestone identities/dependencies after shared intake.
+[Port](../issues/60-done/FIM-0016-youtube-collections.md) and [closeout](../issues/60-done/FIM-0017-youtube-collections-closeout.md) form the independently eligible first milestone. The [plan](plans/chess-video-pilot/milestone-plan.json) retains all four chess milestone identities/dependencies after shared intake.
