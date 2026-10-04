@@ -27,6 +27,12 @@ struct SourcePage {
     bool has_more{};
     std::string snapshot;
 };
+struct VideoSegment {
+    YouTubeSource source;
+    Milliseconds start_ms{};
+    Milliseconds end_ms{};
+};
+Milliseconds validate_pilot_selection(const std::vector<VideoSegment> &segments);
 struct Collection {
     std::string id;
     std::string kind;

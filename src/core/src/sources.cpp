@@ -1,6 +1,5 @@
 #include "fim/sources.hpp"
 #include <algorithm>
-#include <cctype>
 
 namespace fim {
 namespace {
@@ -96,5 +95,25 @@ YouTubeSource plan_youtube_source(std::string_view input, bool playlist_scope) {
                         (suffix == "/playlists" ? suffix : "/videos")};
     }
     throw Error("Use a YouTube video, playlist, @channel or /channel/ID URL");
+}
+Milliseconds validate_pilot_selection(const std::vector<VideoSegment> &segments) {
+    if (segments.size() < 2 || segments.size() > 3)
+        throw Error("invalid_selection: Pilot requires 2–3 explicit selections");
+    Milliseconds analyzed{};
+    std::vector<std::string> seen;
+    for (const auto &segment : segments) {
+        if (segment.source.kind != SourceKind::video ||
+            plan_youtube_source(segment.source.url) != segment.source ||
+            std::find(seen.begin(), seen.end(), segment.source.url) != seen.end())
+            throw Error("invalid_selection: Choose distinct canonical videos");
+        if (segment.start_ms < 0 || segment.end_ms <= segment.start_ms ||
+            segment.end_ms - segment.start_ms > 20 * 60 * 1000)
+            throw Error("budget_exceeded: Selection must be positive and at most 20 minutes");
+        analyzed += segment.end_ms - segment.start_ms;
+        seen.push_back(segment.source.url);
+    }
+    if (analyzed > 30 * 60 * 1000)
+        throw Error("budget_exceeded: Pilot exceeds 30 analyzed minutes");
+    return analyzed;
 }
 } // namespace fim

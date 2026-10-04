@@ -123,6 +123,19 @@ retain the 90-second single-video limits; batches admit at most 200 selections a
 video's captions and the service. The source catalog is bound to its Qt library
 folder; moving it alone to another folder is rejected.
 
+The experimental chess corpus intake uses `source acquire --selection FILE --json`.
+Its private JSON selection has schema `findinmedia.pilot-selection.v1`, an
+`access_basis`, a `cache_policy`, and 2–3 `selections`. Each selection specifies
+`url`, `source_url`, the discovered `snapshot`, and `start_ms`/`end_ms`. Selected
+analysis totals at most 30 minutes, with 20 minutes per selection. The current
+route retains a complete selected video stream at up to 720p to preserve its
+original clock, then analyzes only the declared interval. It rejects staging
+above 1 GiB, source cache above 5 GiB, insufficient free disk, changed membership,
+and unverified clocks. Failed selections publish no decode-eligible asset.
+Rerunning the same selection verifies completed hashes and explicitly resumes
+unfinished work; access denial receives no automatic retry. This intake does not
+implement or qualify chess recognition.
+
 Caption imports are limited to 32 MiB, 200,000 cues and 16 KiB per cue. Queries
 are literal text, limited to 512 bytes and 32 terms. The desktop displays up to
 100 results; the CLI allows up to 200. Refine broad queries when more matches are

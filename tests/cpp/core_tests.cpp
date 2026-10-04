@@ -125,5 +125,17 @@ int main() {
           "https://youtube.com:444/watch?v=abcdefghijk", "https://youtube.com/@user/evil",
           "https://youtu.be/a", "https://youtube.com/playlist?list=bad%26id"})
         CHECK(rejects([&] { fim::plan_youtube_source(url); }));
+    std::vector<fim::VideoSegment> selections{
+        {fim::plan_youtube_source("https://youtu.be/abcdefghijk"), 0, 600000},
+        {fim::plan_youtube_source("https://youtu.be/lmnopqrstuv"), 1000, 601000}};
+    CHECK(fim::validate_pilot_selection(selections) == 1200000);
+    selections[1].source = selections[0].source;
+    CHECK(rejects([&] { fim::validate_pilot_selection(selections); }));
+    selections[1].source = fim::plan_youtube_source("https://youtu.be/lmnopqrstuv");
+    selections[0].end_ms = 1200001;
+    CHECK(rejects([&] { fim::validate_pilot_selection(selections); }));
+    selections[0].end_ms = 1200000;
+    selections[1].end_ms = 1201000;
+    CHECK(rejects([&] { fim::validate_pilot_selection(selections); }));
     return failures ? 1 : 0;
 }

@@ -7,6 +7,25 @@ import sys
 import time
 
 args = sys.argv[1:]
+if args == ['--version'] or args == ['-version']:
+    print('controlled acquisition fixture v1')
+    sys.exit(0)
+if '-show_entries' in args:
+    print(json.dumps({'streams':[{'width':1280,'height':720,'start_time':('1.000000' if os.environ.get('FIM_VIDEO_FAULT') == 'clock' else '0.000000'),'duration':'12.000000','time_base':'1/90000'}]}))
+    sys.exit(0)
+if '--max-filesize' in args:
+    fault = os.environ.get('FIM_VIDEO_FAULT')
+    if fault == 'large':
+        with open(args[args.index('--output') + 1], 'wb') as file:
+            file.truncate(1024*1024*1024+1)
+        sys.exit(0)
+    if fault == 'hang':
+        time.sleep(120)
+    if 'missing0001' in args[-1]:
+        print('Video access denied', file=sys.stderr)
+        sys.exit(1)
+    Path(args[args.index('--output') + 1]).write_bytes(b'controlled-video-asset-v1')
+    sys.exit(0)
 url = args[-1]
 video_ids = ['abcdefghijk', 'lmnopqrstuv', 'missing0001']
 if 'PLhang' in url:

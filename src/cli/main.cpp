@@ -1,6 +1,7 @@
 #include "fim/library.hpp"
 #include "fim/source_catalog.hpp"
 #ifdef FIM_YOUTUBE
+#include "fim/video_acquisition.hpp"
 #include "fim/youtube_sources.hpp"
 #include <QCoreApplication>
 #include <QFile>
@@ -11,9 +12,17 @@
 
 #include <algorithm>
 #include <charconv>
+#include <csignal>
 #include <iostream>
+#include <thread>
 
 namespace {
+#ifdef FIM_YOUTUBE
+volatile std::sig_atomic_t interrupted{};
+void interrupt_signal(int) {
+    interrupted = 1;
+}
+#endif
 std::int64_t integer(std::string_view value, bool allow_zero = false) {
     std::int64_t n{};
     const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), n);
@@ -73,6 +82,7 @@ void help() {
                  "fim [--data-dir PATH] import-youtube URL [--selection FILE|--limit N] "
                  "[--language en] [--refresh] --json\n"
                  "fim [--data-dir PATH] import-youtube --resume BATCH --json\n"
+                 "fim [--data-dir PATH] source acquire --selection PILOT_JSON --json\n"
                  "fim [--data-dir PATH] collections [--offset N] --json\n"
                  "Search scopes: --scope-video URL, --scope-playlist URL, --scope-channel URL\n";
 }
@@ -103,6 +113,50 @@ int main(int argc, char **argv) {
         args.erase(args.begin());
         fim::Library library(directory / "library.sqlite3");
 #ifdef FIM_YOUTUBE
+        if (command == "source" && !args.empty() && args.front() == "acquire") {
+            std::string selection, downloader, probe;
+            for (std::size_t i = 1; i < args.size(); ++i) {
+                if (args[i] == "--selection" && i + 1 < args.size())
+                    selection = args[++i];
+                else if (args[i] == "--downloader" && i + 1 < args.size())
+                    downloader = args[++i];
+                else if (args[i] == "--probe" && i + 1 < args.size())
+                    probe = args[++i];
+                else if (args[i] != "--json")
+                    throw fim::Error("Unknown acquisition option: " + args[i]);
+            }
+            interrupted = 0;
+            const auto previous = std::signal(SIGINT, interrupt_signal);
+            std::stop_source cancellation;
+            std::jthread observe_interrupt([&](std::stop_token done) {
+                while (!done.stop_requested()) {
+                    if (interrupted) {
+                        cancellation.request_stop();
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+            });
+            std::string result;
+            try {
+                result = fim::acquire_pilot_sources(utf8_path(selection),
+                                                    directory / "chess-acquisition",
+                                                    cancellation.get_token(), downloader, probe);
+            } catch (...) {
+                observe_interrupt.request_stop();
+                std::signal(SIGINT, previous);
+                throw;
+            }
+            observe_interrupt.request_stop();
+            std::signal(SIGINT, previous);
+            std::cout << result;
+            return QJsonDocument::fromJson(QByteArray::fromStdString(result))
+                           .object()
+                           .value("complete")
+                           .toBool()
+                       ? 0
+                       : 1;
+        }
         if (command == "source") {
             if (args.empty() || args.front() != "resolve")
                 throw fim::Error("Use source resolve --url URL");
