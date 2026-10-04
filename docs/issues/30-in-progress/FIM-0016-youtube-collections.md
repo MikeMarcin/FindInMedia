@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0016"
 title: "Port shared YouTube collections and scoped caption search"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0015"]
 depends_on: []
 metadata: {"milestone_plan": {"id": "chess-video-pilot", "path": "docs/rfcs/plans/chess-video-pilot/milestone-plan.json"}}
