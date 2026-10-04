@@ -1,0 +1,12 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0015",
+    "FIM-0016",
+    "FIM-0017"
+  ],
+  "reserve_for": "youtube-collections-a01",
+  "purpose": "",
+  "created": "2026-10-04T20:17:35.714990+00:00",
+  "base": "04d631ed4a820c8ac82867430d29237424216d90"
+}
