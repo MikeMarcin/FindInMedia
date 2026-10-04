@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0017"
 title: "Close out shared YouTube collection parity"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0015"]
 depends_on: ["FIM-0016"]
 closeout_for: ["RFC-FIM-0015"]
