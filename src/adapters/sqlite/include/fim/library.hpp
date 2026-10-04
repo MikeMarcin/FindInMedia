@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fim/core.hpp"
+#include "fim/sources.hpp"
 #include <filesystem>
 #include <memory>
 #include <stop_token>
@@ -14,6 +15,7 @@ struct ImportSpec {
 struct SearchPage {
     std::vector<Hit> hits;
     bool has_more{};
+    std::string warning;
 };
 struct MediaPage {
     std::vector<Media> media;
@@ -28,7 +30,9 @@ class Library {
     Library(const Library &) = delete;
     Library &operator=(const Library &) = delete;
     Media import_track(const ImportSpec &source, const Track &track, std::stop_token stop = {});
-    SearchPage search(const Query &query, std::stop_token stop = {});
+    SearchPage search(const Query &query, std::stop_token stop = {},
+                      const std::vector<MediaBinding> *scope = nullptr);
+    std::optional<Media> find_source(std::string_view source_key);
     MediaPage list_media(std::size_t offset = 0, std::size_t limit = 100);
     Media media(MediaId id);
     std::vector<Cue> cues(MediaId id, int from = 0, std::size_t limit = 200);

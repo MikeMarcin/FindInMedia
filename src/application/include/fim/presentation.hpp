@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fim/core.hpp"
+#include "fim/sources.hpp"
 #include <string>
 #include <vector>
 
@@ -28,6 +29,16 @@ struct OperationProjection {
     bool busy{};
     bool error{};
     std::string message;
+};
+struct SourceProjection {
+    SourcePage page;
+    bool busy{};
+    std::string error;
+};
+struct CollectionsProjection {
+    std::vector<Collection> collections;
+    std::size_t offset{};
+    std::string error;
 };
 struct SettingsProjection {
     Settings values;

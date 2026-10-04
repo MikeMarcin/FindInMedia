@@ -67,7 +67,15 @@ class AccessibleRow final : public QAccessibleInterface, public QAccessibleActio
             state.invalid = true;
             return state;
         }
-        state.focusable = state.selectable = state.readOnly = true;
+        state.focusable = state.selectable = true;
+        state.checkable = (index_.flags().testFlag(Qt::ItemIsUserCheckable) &&
+                           index_.data(Qt::CheckStateRole).isValid());
+        state.readOnly = !state.checkable;
+        if (state.checkable) {
+            const auto checked = index_.data(Qt::CheckStateRole).toInt();
+            state.checked = checked == Qt::Checked;
+            state.checkStateMixed = checked == Qt::PartiallyChecked;
+        }
         state.selected = view_->selectionModel()->isSelected(index_);
         state.focused = view_->hasFocus() && view_->currentIndex().row() == index_.row();
         state.invisible = !view_->isVisible();
@@ -80,11 +88,27 @@ class AccessibleRow final : public QAccessibleInterface, public QAccessibleActio
                    : nullptr;
     }
     QStringList actionNames() const override {
+        if (isValid() && (index_.flags().testFlag(Qt::ItemIsUserCheckable) &&
+                          index_.data(Qt::CheckStateRole).isValid()))
+            return {pressAction(), setFocusAction(), toggleAction()};
         return {pressAction(), setFocusAction()};
     }
     void doAction(const QString &action) override {
         if (!isValid() || !view_->isEnabled())
             return;
+        if (action == toggleAction() && (index_.flags().testFlag(Qt::ItemIsUserCheckable) &&
+                                         index_.data(Qt::CheckStateRole).isValid())) {
+            auto *model = view_->model();
+            model->setData(index_,
+                           index_.data(Qt::CheckStateRole).toInt() == Qt::Checked ? Qt::Unchecked
+                                                                                  : Qt::Checked,
+                           Qt::CheckStateRole);
+            QAccessible::State changed;
+            changed.checked = true;
+            QAccessibleStateChangeEvent event(this, changed);
+            QAccessible::updateAccessibility(&event);
+            return;
+        }
         if (action == pressAction() || action == setFocusAction()) {
             view_->setFocus();
             view_->setCurrentIndex(index_);

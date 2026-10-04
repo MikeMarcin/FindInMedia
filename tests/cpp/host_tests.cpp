@@ -4,6 +4,7 @@
 #include "fim/models.hpp"
 #include "fim/settings_store.hpp"
 #include "fim/window.hpp"
+#include "fim/youtube_sources.hpp"
 
 #include <QAccessible>
 #include <QAction>
@@ -28,8 +29,10 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QtTest>
 #include <chrono>
+#include <future>
 #include <thread>
 
 class HostTests final : public QObject {
@@ -473,6 +476,102 @@ class HostTests final : public QObject {
         mode.showPopup();
         options->child(1)->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
         QCOMPARE(mode.currentIndex(), 1);
+    }
+    void source_catalog_and_cancellation() {
+        QTemporaryDir directory;
+        const auto catalog_path = (directory.path() + "/youtube-sources.sqlite").toStdString();
+        fim::SourceCatalog catalog(catalog_path);
+        const auto fixture = std::string(FIM_FIXTURES) + "/../cpp/youtube_fixture.py";
+        auto page = fim::resolve_youtube_source("https://www.youtube.com/playlist?list=PLfixture",
+                                                0, false, {}, fixture);
+        auto batch = fim::create_caption_batch(catalog, page, {page.entries.front().source.url},
+                                               "en", false);
+        auto changed = batch;
+        changed.language = "es";
+        QVERIFY_THROWS_EXCEPTION(fim::Error, catalog.save_batch(changed));
+        changed = batch;
+        changed.items.clear();
+        QVERIFY_THROWS_EXCEPTION(fim::Error, catalog.save_batch(changed));
+        fim::Library library((directory.path() + "/library.sqlite3").toStdString());
+        std::stop_source stopped;
+        stopped.request_stop();
+        auto cancelled =
+            fim::run_caption_batch(catalog, library, batch, stopped.get_token(), {}, fixture);
+        QCOMPARE(cancelled.items.front().state, std::string("cancelled"));
+        auto resumed =
+            fim::run_caption_batch(catalog, library, catalog.batch(batch.id), {}, {}, fixture);
+        QCOMPARE(resumed.items.front().state, std::string("imported"));
+        QCOMPARE(library.list_media().total, std::int64_t(1));
+        // Checkpoint admission budget survives a crash and cannot reset on resume.
+        auto budget =
+            fim::create_caption_batch(catalog, page, {page.entries[1].source.url}, "en", false);
+        budget.elapsed_ms = 120 * 60 * 1000;
+        catalog.save_batch(budget);
+        auto exhausted =
+            fim::run_caption_batch(catalog, library, catalog.batch(budget.id), {}, {}, fixture);
+        QVERIFY(exhausted.items.front().error.find("budget") != std::string::npos);
+        QCOMPARE(library.list_media().total, std::int64_t(1));
+        std::stop_source stop;
+        auto future = std::async(std::launch::async, [&] {
+            try {
+                fim::resolve_youtube_source("https://www.youtube.com/playlist?list=PLhang", 0,
+                                            false, stop.get_token(), fixture);
+            } catch (const fim::Error &e) {
+                return std::string(e.what());
+            }
+            return std::string{};
+        });
+        QTest::qWait(150);
+        const auto began = std::chrono::steady_clock::now();
+        stop.request_stop();
+        QCOMPARE(future.get(), std::string("Cancelled"));
+        QVERIFY(std::chrono::steady_clock::now() - began < std::chrono::seconds(3));
+    }
+    void youtube_collection_dialog() {
+        QTemporaryDir directory;
+        const auto old_path = qgetenv("PATH");
+        const auto tool = directory.path() + "/yt-dlp";
+        QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/../cpp/youtube_fixture.py", tool));
+        QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                                QFileDevice::ExeOwner));
+        qputenv("PATH", directory.path().toUtf8() + ":" + old_path);
+        fim::Host host((directory.path() + "/data").toStdString());
+        fim::qt::Window window(host);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(host.settings().ready, 5000);
+        bool done{};
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *url = dialog->findChild<QLineEdit *>("youtubeUrl");
+            auto *discover = dialog->findChild<QPushButton *>("youtubeDiscover");
+            auto *entries = dialog->findChild<QTreeWidget *>("youtubeEntries");
+            QVERIFY(url && discover && entries);
+            url->setText("https://www.youtube.com/playlist?list=PLoverlap");
+            discover->click();
+            QTRY_COMPARE_WITH_TIMEOUT(entries->topLevelItemCount(), 1, 5000);
+            QVERIFY(QAccessible::queryAccessibleInterface(entries));
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            buttons->button(QDialogButtonBox::Ok)->click();
+            QTRY_VERIFY_WITH_TIMEOUT(entries->topLevelItem(0)->text(2).contains("imported"), 5000);
+            done = true;
+            dialog->reject();
+        });
+        window.findChild<QAction *>("youtubeImportAction")->trigger();
+        QVERIFY(done);
+        auto *scopes = window.findChild<QComboBox *>("sourceScopes");
+        QVERIFY(scopes);
+        QTRY_VERIFY_WITH_TIMEOUT(scopes->count() > 1, 5000);
+        const auto index =
+            scopes->findData(QString("https://www.youtube.com/playlist?list=PLoverlap"));
+        QVERIFY(index > 0);
+        scopes->setCurrentIndex(index);
+        auto *query = window.findChild<QLineEdit *>("search");
+        query->setText("rollback");
+        QTest::keyClick(query, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(window.findChild<QListView *>("results")->model()->rowCount(), 1,
+                                  5000);
+        qputenv("PATH", old_path);
     }
     void youtube_port() {
         QCOMPARE(fim::canonical_youtube_url("https://youtu.be/abcdefghijk?t=10"),

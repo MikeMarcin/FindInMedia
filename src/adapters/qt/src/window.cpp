@@ -2,6 +2,7 @@
 #include "fim/accessibility.hpp"
 #include "fim/models.hpp"
 #include "fim/settings_window.hpp"
+#include "fim/youtube_dialog.hpp"
 
 #include <QAccessible>
 #include <QAction>
@@ -13,6 +14,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -100,6 +102,10 @@ struct Window::Impl {
     QTableView *transcript;
     QLineEdit *query;
     QComboBox *mode;
+    QComboBox *source_scopes;
+    QPushButton *previous_collections;
+    QPushButton *next_collections;
+    std::string source_scope;
     QTimer *debounce;
     QLabel *scope_label;
     QLabel *result_label;
@@ -175,6 +181,62 @@ struct Window::Impl {
         auto *all = new QPushButton("All media", left);
         all->setObjectName("allMedia");
         left_layout->addWidget(all);
+        source_scopes = new QComboBox(left);
+        source_scopes->setObjectName("sourceScopes");
+        source_scopes->setAccessibleName("Retained YouTube source scope");
+        source_scopes->addItem("All sources", QString{});
+        enable_row_accessibility(source_scopes->view());
+        left_layout->addWidget(source_scopes);
+        auto *collection_pages = new QHBoxLayout;
+        previous_collections = new QPushButton("Previous sources", left);
+        next_collections = new QPushButton("More sources", left);
+        collection_pages->addWidget(previous_collections);
+        collection_pages->addWidget(next_collections);
+        left_layout->addLayout(collection_pages);
+        previous_collections->setEnabled(false);
+        next_collections->setEnabled(false);
+        QObject::connect(
+            source_scopes, qOverload<int>(&QComboBox::currentIndexChanged), window, [this] {
+                source_scope = source_scopes->currentData().toString().toStdString();
+                scope = 0;
+                scope_label->setText(source_scope.empty() ? "All media"
+                                                          : "In " + source_scopes->currentText());
+                library->clearSelection();
+                run_search();
+            });
+        QObject::connect(
+            &host, &Host::collections_changed, window, [this](const CollectionsProjection &p) {
+                if (!p.error.empty()) {
+                    show_status(p.error);
+                    return;
+                }
+                const auto chosen = q(source_scope);
+                const auto previous = source_scopes->currentText();
+                QSignalBlocker block(source_scopes);
+                source_scopes->clear();
+                source_scopes->addItem("All sources", QString{});
+                for (const auto &c : p.collections)
+                    source_scopes->addItem(q(c.title) + " · " + q(c.kind) + " · " +
+                                               QString::number(c.imported) + " imported",
+                                           q(c.id));
+                auto index = source_scopes->findData(chosen);
+                if (index < 0 && !chosen.isEmpty()) {
+                    source_scopes->addItem(previous, chosen);
+                    index = source_scopes->count() - 1;
+                }
+                source_scopes->setCurrentIndex(std::max(0, index));
+                previous_collections->setEnabled(p.offset > 0);
+                next_collections->setEnabled(p.collections.size() == 50);
+                previous_collections->setProperty(
+                    "offset", static_cast<qulonglong>(p.offset >= 50 ? p.offset - 50 : 0));
+                next_collections->setProperty("offset", static_cast<qulonglong>(p.offset + 50));
+            });
+        QObject::connect(previous_collections, &QPushButton::clicked, window, [this] {
+            host.load_collections(previous_collections->property("offset").toULongLong());
+        });
+        QObject::connect(next_collections, &QPushButton::clicked, window, [this] {
+            host.load_collections(next_collections->property("offset").toULongLong());
+        });
         library = new QListView(left);
         library->setObjectName("library");
         library->setAccessibleName("Media library");
@@ -278,8 +340,16 @@ struct Window::Impl {
         auto *file = window->menuBar()->addMenu("&File");
         import_action = file->addAction("&Import captions or media…");
         import_action->setShortcut(QKeySequence::Open);
-        youtube_action = file->addAction("Import &YouTube video…");
+        youtube_action = file->addAction("Import &YouTube…");
         youtube_action->setObjectName("youtubeImportAction");
+        auto *resume_youtube = file->addAction("Resume YouTube import…");
+        QObject::connect(resume_youtube, &QAction::triggered, window, [this] {
+            bool ok{};
+            auto id = QInputDialog::getText(window, "Resume YouTube import", "Batch ID",
+                                            QLineEdit::Normal, {}, &ok);
+            if (ok && !id.isEmpty())
+                host.resume_youtube(id.toStdString());
+        });
         export_action = file->addAction("&Export selected transcript…");
         export_action->setObjectName("exportAction");
         export_action->setShortcut(QKeySequence("Ctrl+Shift+E"));
@@ -358,6 +428,8 @@ struct Window::Impl {
         });
         QObject::connect(all, &QPushButton::clicked, window, [this] {
             scope = 0;
+            source_scope.clear();
+            source_scopes->setCurrentIndex(0);
             scope_label->setText("All media");
             library->clearSelection();
             run_search();
@@ -368,6 +440,11 @@ struct Window::Impl {
                                  return;
                              if (const auto *media = media_model->at(index.row())) {
                                  scope = media->id;
+                                 source_scope.clear();
+                                 {
+                                     QSignalBlocker block(source_scopes);
+                                     source_scopes->setCurrentIndex(0);
+                                 }
                                  scope_label->setText("In " + q(media->title));
                                  if (query->text().isEmpty())
                                      host.show_context(media->id);
@@ -412,6 +489,7 @@ struct Window::Impl {
         next_library->setEnabled(false);
         query->setFocus();
         host.load_library();
+        host.load_collections();
     }
     void bind_projections() {
         QObject::connect(&host, &Host::settings_changed, window,
@@ -550,7 +628,7 @@ struct Window::Impl {
         debounce->stop();
         operation_error = false;
         host.search(query->text().toStdString(), static_cast<SearchMode>(mode->currentIndex()),
-                    scope);
+                    scope, source_scope);
     }
     void import_files() {
         const auto files =
@@ -563,31 +641,8 @@ struct Window::Impl {
         host.import_files(std::move(paths));
     }
     void import_youtube() {
-        QDialog dialog(window);
-        dialog.setObjectName("youtubeImport");
-        dialog.setWindowTitle("Import YouTube captions");
-        auto *form = new QFormLayout(&dialog);
-        auto *url = new QLineEdit(&dialog);
-        url->setPlaceholderText("https://youtu.be/…");
-        url->setMinimumWidth(420);
-        url->setAccessibleName("YouTube video URL");
-        auto *language = new QLineEdit(q(preferences.caption_language), &dialog);
-        language->setObjectName("captionLanguage");
-        language->setMaxLength(16);
-        language->setAccessibleName("Caption language");
-        form->addRow("Video URL", url);
-        form->addRow("Language", language);
-        auto *explanation = label("Imports available captions. Video stays on YouTube.", &dialog);
-        explanation->setWordWrap(true);
-        form->addRow(explanation);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        buttons->button(QDialogButtonBox::Ok)->setText("Import");
-        form->addRow(buttons);
-        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        if (dialog.exec() == QDialog::Accepted)
-            host.import_youtube(url->text().toStdString(), language->text().toStdString());
+        YouTubeDialog dialog(host, preferences.caption_language, window);
+        dialog.exec();
     }
     void export_transcript() {
         if (!context.media.id)

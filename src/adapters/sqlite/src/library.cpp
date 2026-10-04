@@ -1,5 +1,5 @@
 #include "fim/library.hpp"
-#include <sqlite3.h>
+#include "db_support.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -9,93 +9,7 @@
 
 namespace fim {
 namespace {
-void check(int code, sqlite3 *db) {
-    if (code != SQLITE_OK && code != SQLITE_ROW && code != SQLITE_DONE)
-        throw Error(code == SQLITE_INTERRUPT ? "Cancelled" : sqlite3_errmsg(db));
-}
-void execute(sqlite3 *db, const char *sql) {
-    check(sqlite3_exec(db, sql, nullptr, nullptr, nullptr), db);
-}
-class Statement {
-  public:
-    Statement(sqlite3 *db, const char *sql) : db_(db) {
-        check(sqlite3_prepare_v2(db, sql, -1, &stmt_, nullptr), db);
-    }
-    ~Statement() {
-        sqlite3_finalize(stmt_);
-    }
-    void bind(int i, std::int64_t value) {
-        check(sqlite3_bind_int64(stmt_, i, value), db_);
-    }
-    void bind(int i, std::string_view value) {
-        check(sqlite3_bind_text(stmt_, i, value.data(), static_cast<int>(value.size()),
-                                SQLITE_TRANSIENT),
-              db_);
-    }
-    bool step() {
-        auto code = sqlite3_step(stmt_);
-        check(code, db_);
-        return code == SQLITE_ROW;
-    }
-    void reset() {
-        check(sqlite3_reset(stmt_), db_);
-        check(sqlite3_clear_bindings(stmt_), db_);
-    }
-    std::int64_t integer(int i) const {
-        return sqlite3_column_int64(stmt_, i);
-    }
-    double real(int i) const {
-        return sqlite3_column_double(stmt_, i);
-    }
-    std::string text(int i) const {
-        const auto *bytes = reinterpret_cast<const char *>(sqlite3_column_text(stmt_, i));
-        return bytes ? std::string(bytes, static_cast<std::size_t>(sqlite3_column_bytes(stmt_, i)))
-                     : std::string{};
-    }
-    sqlite3_stmt *get() {
-        return stmt_;
-    }
-
-  private:
-    sqlite3 *db_;
-    sqlite3_stmt *stmt_{};
-};
-class Transaction {
-  public:
-    explicit Transaction(sqlite3 *db) : db_(db) {
-        execute(db_, "BEGIN IMMEDIATE");
-    }
-    ~Transaction() {
-        if (!committed_)
-            sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
-    }
-    void commit() {
-        execute(db_, "COMMIT");
-        committed_ = true;
-    }
-
-  private:
-    sqlite3 *db_;
-    bool committed_{};
-};
-class Cancellation {
-  public:
-    Cancellation(sqlite3 *db, std::stop_token stop) : db_(db), stop_(stop) {
-        sqlite3_progress_handler(
-            db_, 1000,
-            [](void *self) {
-                return static_cast<Cancellation *>(self)->stop_.stop_requested() ? 1 : 0;
-            },
-            this);
-    }
-    ~Cancellation() {
-        sqlite3_progress_handler(db_, 0, nullptr, nullptr);
-    }
-
-  private:
-    sqlite3 *db_;
-    std::stop_token stop_;
-};
+using namespace sqlite_detail;
 void cancelled(std::stop_token stop) {
     if (stop.stop_requested())
         throw Error("Cancelled");
@@ -316,18 +230,34 @@ Media Library::import_track(const ImportSpec &source, const Track &track, std::s
             duration};
 }
 
-SearchPage Library::search(const Query &query, std::stop_token stop) {
+SearchPage Library::search(const Query &query, std::stop_token stop,
+                           const std::vector<MediaBinding> *scope) {
     cancelled(stop);
     // Revalidate at the adapter boundary; callers cannot smuggle raw MATCH syntax.
     const auto plan = plan_query(query.literal, query.mode, query.media_id, query.limit);
     auto *db = impl_->db;
     Cancellation cancellation(db, stop);
+    execute(db, "CREATE TEMP TABLE IF NOT EXISTS query_scope(id INTEGER,source_key TEXT,PRIMARY "
+                "KEY(id,source_key)); DELETE FROM query_scope;");
+    if (scope) {
+        if (scope->size() > 50'000)
+            throw Error("Too many retained source bindings");
+        Statement member(db, "INSERT OR IGNORE INTO query_scope VALUES(?1,?2)");
+        for (const auto &binding : *scope) {
+            cancelled(stop);
+            member.bind(1, binding.id);
+            member.bind(2, binding.source_key);
+            member.step();
+            member.reset();
+        }
+    }
     Statement statement(db, R"sql(
 WITH matches AS MATERIALIZED(
  SELECT p.id,p.media_id,p.text,bm25(fim_fts) AS score,
  fim_anchor(fim_fts) AS anchor,fim_match_end(fim_fts) AS match_end
  FROM fim_fts JOIN passages p ON p.id=fim_fts.rowid
  WHERE fim_fts MATCH ?1 AND (?2=0 OR p.media_id=?2)
+ AND (?3=0 OR EXISTS(SELECT 1 FROM query_scope qs JOIN media sm ON sm.id=qs.id AND sm.source_key=qs.source_key WHERE qs.id=p.media_id))
  ORDER BY rank LIMIT 2001)
 SELECT m.id,m.title,m.playback_uri,c.ordinal,c.start_ms,c.end_ms,
  matches.text,matches.anchor,matches.match_end,s.begin_byte,matches.score
@@ -338,7 +268,18 @@ ORDER BY matches.score,m.id,c.ordinal,matches.anchor
 )sql");
     statement.bind(1, plan.match);
     statement.bind(2, plan.media_id);
+    statement.bind(3, scope ? 1 : 0);
     SearchPage page;
+    if (scope) {
+        Statement stale(db, "SELECT count(*) FROM query_scope qs LEFT JOIN media m ON m.id=qs.id "
+                            "AND m.source_key=qs.source_key WHERE m.id IS NULL");
+        stale.step();
+        if (stale.integer(0) > 0)
+            page.warning =
+                "Some retained source bindings are stale; reimport the source to repair them";
+        else if (scope->empty())
+            page.warning = "No imported captions in this source scope; coverage is incomplete";
+    }
     std::set<std::tuple<MediaId, int, int>> seen;
     std::size_t candidates{};
     while (statement.step()) {
@@ -367,6 +308,15 @@ ORDER BY matches.score,m.id,c.ordinal,matches.anchor
     if (candidates >= 2001)
         page.has_more = true;
     return page;
+}
+
+std::optional<Media> Library::find_source(std::string_view source_key) {
+    Statement s(impl_->db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM "
+                           "media WHERE source_key=?1");
+    s.bind(1, source_key);
+    if (s.step())
+        return read_media(s);
+    return {};
 }
 
 MediaPage Library::list_media(std::size_t offset, std::size_t limit) {

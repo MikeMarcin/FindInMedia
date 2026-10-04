@@ -1,5 +1,6 @@
 #include "fim/media_tools.hpp"
 #include "fim/library.hpp"
+#include "fim/process_control.hpp"
 
 #include <QDesktopServices>
 #include <QDir>
@@ -87,6 +88,7 @@ DownloadedCaptions download_captions(std::string_view url, std::string_view lang
     if (!directory.isValid())
         throw Error("Could not create a temporary caption directory");
     QProcess process;
+    isolate_process(process);
     process.setProcessChannelMode(QProcess::MergedChannels);
     process.start(executable, {"--ignore-config",
                                "--no-playlist",
@@ -136,8 +138,7 @@ DownloadedCaptions download_captions(std::string_view url, std::string_view lang
             }
         }
         if (!refusal.empty()) {
-            process.kill();
-            process.waitForFinished(3000);
+            kill_process_tree(process);
             throw Error(refusal);
         }
     }

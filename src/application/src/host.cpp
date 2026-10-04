@@ -3,6 +3,7 @@
 #include "fim/media_tools.hpp"
 #include "fim/settings_store.hpp"
 #include "fim/worker.hpp"
+#include "fim/youtube_sources.hpp"
 
 #include <QDesktopServices>
 #include <QMetaObject>
@@ -47,6 +48,8 @@ struct Host::Impl {
     Session session;
     std::unique_ptr<Library> read_connection;
     std::unique_ptr<Library> write_connection;
+    std::unique_ptr<SourceCatalog> read_catalog;
+    std::unique_ptr<SourceCatalog> write_catalog;
     Worker reads;
     Worker writes;
     Worker preferences;
@@ -54,10 +57,18 @@ struct Host::Impl {
     std::string last_query;
     SearchMode last_mode{SearchMode::all_words};
     MediaId last_scope{};
+    std::string last_source_scope;
 
     Impl(Host *host, std::string data)
         : owner(host), directory(std::move(data)), database(path(directory) / "library.sqlite3"),
-          reads([this] { read_connection.reset(); }), writes([this] { write_connection.reset(); }) {
+          reads([this] {
+              read_connection.reset();
+              read_catalog.reset();
+          }),
+          writes([this] {
+              write_connection.reset();
+              write_catalog.reset();
+          }) {
         settings.filename = utf8(path(directory) / "settings.json");
     }
     Library &read() {
@@ -69,6 +80,13 @@ struct Host::Impl {
         if (!write_connection)
             write_connection = std::make_unique<Library>(database);
         return *write_connection;
+    }
+    SourceCatalog &sources(bool writing) {
+        auto &connection = writing ? write_catalog : read_catalog;
+        if (!connection)
+            connection =
+                std::make_unique<SourceCatalog>(path(directory) / "youtube-sources.sqlite");
+        return *connection;
     }
     template <class T, class Effect, class Receiver>
     void enqueue(Worker &lane, Channel channel, Effect effect, Receiver receive) {
@@ -88,7 +106,10 @@ struct Host::Impl {
             try {
                 if (stop.stop_requested())
                     throw Error("Cancelled");
-                value = effect(stop);
+                if constexpr (std::is_invocable_v<Effect, std::stop_token, Ticket>)
+                    value = effect(stop, ticket);
+                else
+                    value = effect(stop);
             } catch (const std::exception &e) {
                 error = e.what();
             } catch (...) {
@@ -103,10 +124,25 @@ struct Host::Impl {
         if (!accepted && session.complete(ticket))
             receive(*owner, T{}, "Too many queued tasks; try again");
     }
+    void complete_batch(CaptionBatch batch, std::string error) {
+        emit owner->caption_batch_changed(batch);
+        std::size_t done{}, unfinished{};
+        for (const auto &item : batch.items) {
+            done += item.state == "imported" || item.state == "skipped";
+            unfinished += item.state != "imported" && item.state != "skipped";
+        }
+        const auto message = error.empty()
+                                 ? "YouTube import: " + std::to_string(done) + " completed, " +
+                                       std::to_string(unfinished) + " unfinished; batch " + batch.id
+                                 : error;
+        emit owner->operation_changed({false, !error.empty() || unfinished > 0, message});
+        refresh();
+    }
     void refresh() {
         owner->load_library();
+        owner->load_collections();
         if (!last_query.empty())
-            owner->search(last_query, last_mode, last_scope);
+            owner->search(last_query, last_mode, last_scope, last_source_scope);
     }
 };
 Host::Host(std::string data_directory, QObject *parent)
@@ -209,10 +245,11 @@ void Host::refresh_media_tools() {
             emit host.settings_changed(current);
         });
 }
-void Host::search(std::string text, SearchMode mode, MediaId scope) {
+void Host::search(std::string text, SearchMode mode, MediaId scope, std::string source_scope) {
     impl_->last_query = text;
     impl_->last_mode = mode;
     impl_->last_scope = scope;
+    impl_->last_source_scope = source_scope;
     impl_->session.cancel(Channel::context);
     impl_->reads.cancel(Channel::context);
     emit context_changed({});
@@ -235,8 +272,15 @@ void Host::search(std::string text, SearchMode mode, MediaId scope) {
     auto *state = impl_.get();
     impl_->enqueue<SearchPage>(
         impl_->reads, Channel::search,
-        [state, query](std::stop_token stop) { return state->read().search(query, stop); },
+        [state, query, source_scope](std::stop_token stop) {
+            if (source_scope.empty())
+                return state->read().search(query, stop);
+            auto bindings = state->sources(false).bindings(source_scope);
+            return state->read().search(query, stop, &bindings);
+        },
         [text](Host &host, SearchPage page, std::string error) {
+            if (error.empty())
+                error = page.warning;
             emit host.search_changed(
                 {std::move(page.hits), page.has_more, false, text, std::move(error)});
         });
@@ -342,24 +386,102 @@ void Host::import_files(std::vector<std::string> paths) {
             host.impl_->refresh();
         });
 }
-void Host::import_youtube(std::string url, std::string language) {
-    emit operation_changed({true, false, "Downloading captions…"});
+void Host::cancel_source_discovery() {
+    impl_->session.cancel(Channel::discovery);
+    impl_->reads.cancel(Channel::discovery);
+    emit source_changed({});
+}
+void Host::resolve_youtube(std::string url, std::size_t offset, bool playlist_scope) {
+    emit source_changed({{}, true, ""});
     auto *state = impl_.get();
-    impl_->enqueue<Media>(
-        impl_->writes, Channel::mutation,
-        [state, url = std::move(url), language = std::move(language)](std::stop_token stop) {
-            auto download = download_captions(url, language, stop);
-            return state->write().import_track(
-                {download.canonical_url, download.title, download.canonical_url}, download.track,
-                stop);
+    impl_->enqueue<SourcePage>(
+        impl_->reads, Channel::discovery,
+        [state, url = std::move(url), offset, playlist_scope](std::stop_token stop) {
+            auto page = resolve_youtube_source(url, offset, playlist_scope, stop);
+            state->sources(false).save_page(page);
+            return page;
         },
-        [](Host &host, Media media, std::string error) {
-            const bool failed = !error.empty();
-            emit host.operation_changed(
-                {false, failed, failed ? error : "Imported " + media.title});
-            host.impl_->refresh();
+        [](Host &host, SourcePage page, std::string error) {
+            emit host.source_changed({std::move(page), false, std::move(error)});
         });
 }
+void Host::load_collections(std::size_t offset) {
+    auto *state = impl_.get();
+    impl_->enqueue<std::vector<Collection>>(
+        impl_->reads, Channel::collections,
+        [state, offset](std::stop_token) { return state->sources(false).collections(offset); },
+        [offset](Host &host, std::vector<Collection> values, std::string error) {
+            emit host.collections_changed({std::move(values), offset, std::move(error)});
+        });
+}
+void Host::import_collection(SourcePage page, std::vector<std::string> urls, std::string language,
+                             bool refresh) {
+    emit operation_changed({true, false, "Importing YouTube captions…"});
+    auto *state = impl_.get();
+    const QPointer<Host> guard(this);
+    impl_->enqueue<CaptionBatch>(
+        impl_->writes, Channel::mutation,
+        [state, guard, page = std::move(page), urls = std::move(urls),
+         language = std::move(language), refresh](std::stop_token stop, Ticket ticket) mutable {
+            auto batch = create_caption_batch(state->sources(true), std::move(page), urls,
+                                              std::move(language), refresh);
+            return run_caption_batch(state->sources(true), state->write(), std::move(batch), stop,
+                                     [guard, ticket](const CaptionBatch &b) {
+                                         post(guard, [ticket, b](Host &host) {
+                                             if (host.impl_->session.current(ticket)) {
+                                                 emit host.caption_batch_changed(b);
+                                                 std::size_t done{};
+                                                 for (const auto &i : b.items)
+                                                     done += i.state != "pending";
+                                                 emit host.operation_changed(
+                                                     {true, false,
+                                                      "Importing captions " + std::to_string(done) +
+                                                          "/" + std::to_string(b.items.size()) +
+                                                          "; batch " + b.id});
+                                             }
+                                         });
+                                     });
+        },
+        [](Host &host, CaptionBatch batch, std::string error) {
+            host.impl_->complete_batch(std::move(batch), std::move(error));
+        });
+}
+void Host::resume_youtube(std::string batch_id) {
+    emit operation_changed({true, false, "Resuming YouTube captions…"});
+    auto *state = impl_.get();
+    const QPointer<Host> guard(this);
+    impl_->enqueue<CaptionBatch>(
+        impl_->writes, Channel::mutation,
+        [state, guard, batch_id = std::move(batch_id)](std::stop_token stop, Ticket ticket) {
+            return run_caption_batch(state->sources(true), state->write(),
+                                     state->sources(true).batch(batch_id), stop,
+                                     [guard, ticket](const CaptionBatch &b) {
+                                         post(guard, [ticket, b](Host &host) {
+                                             if (host.impl_->session.current(ticket))
+                                                 emit host.caption_batch_changed(b);
+                                         });
+                                     });
+        },
+        [](Host &host, CaptionBatch batch, std::string error) {
+            host.impl_->complete_batch(std::move(batch), std::move(error));
+        });
+}
+void Host::import_youtube(std::string url, std::string language) {
+    // Compatibility entrypoint retains the old single-video behavior without discovery dependency.
+    SourcePage page;
+    page.source = plan_youtube_source(url);
+    if (page.source.kind != SourceKind::video) {
+        emit operation_changed({false, true, "Discover the collection and select videos first"});
+        return;
+    }
+    page.title = "YouTube video";
+    SourceEntry e;
+    e.source = page.source;
+    e.title = page.title;
+    page.entries.push_back(e);
+    import_collection(std::move(page), {e.source.url}, std::move(language));
+}
+
 void Host::export_media(MediaId id, std::string output, std::string format) {
     emit operation_changed({true, false, "Exporting transcript…"});
     auto *state = impl_.get();

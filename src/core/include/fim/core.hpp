@@ -99,7 +99,17 @@ struct Hit {
     bool operator==(const Hit &) const = default;
 };
 
-enum class Channel : std::size_t { search, context, library, mutation, opening, settings, count };
+enum class Channel : std::size_t {
+    search,
+    context,
+    library,
+    mutation,
+    opening,
+    settings,
+    discovery,
+    collections,
+    count
+};
 struct Ticket {
     Channel channel{Channel::search};
     std::uint64_t generation{};

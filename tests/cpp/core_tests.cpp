@@ -1,4 +1,5 @@
 #include "fim/core.hpp"
+#include "fim/sources.hpp"
 #include <iostream>
 
 namespace {
@@ -105,5 +106,24 @@ int main() {
     CHECK(fim::parse_captions(fim::export_transcript(media, track.cues, "srt"),
                               fim::CaptionFormat::srt)
               .cues == track.cues);
+    using fim::SourceKind;
+    CHECK(fim::plan_youtube_source("https://youtu.be/abcdefghijk?t=8").url ==
+          "https://www.youtube.com/watch?v=abcdefghijk");
+    CHECK(fim::plan_youtube_source("https://www.youtube.com/watch?v=abcdefghijk&list=PLfixture")
+              .kind == SourceKind::video);
+    CHECK(
+        fim::plan_youtube_source("https://www.youtube.com/watch?v=abcdefghijk&list=PLfixture", true)
+            .kind == SourceKind::playlist);
+    CHECK(fim::plan_youtube_source("https://www.youtube.com/@AlexBanzea/playlists").kind ==
+          SourceKind::channel_playlists);
+    CHECK(fim::plan_youtube_source("https://www.youtube.com/channel/UCfixture").url ==
+          "https://www.youtube.com/channel/UCfixture/videos");
+    for (const auto *url :
+         {"http://youtube.com/watch?v=abcdefghijk",
+          "https://youtube.com.evil.test/watch?v=abcdefghijk",
+          "https://evil@youtube.com/watch?v=abcdefghijk",
+          "https://youtube.com:444/watch?v=abcdefghijk", "https://youtube.com/@user/evil",
+          "https://youtu.be/a", "https://youtube.com/playlist?list=bad%26id"})
+        CHECK(rejects([&] { fim::plan_youtube_source(url); }));
     return failures ? 1 : 0;
 }

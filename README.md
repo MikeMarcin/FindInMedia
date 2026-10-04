@@ -5,7 +5,7 @@ that retains captions locally, searches their words, and takes you to the matchi
 timestamp.
 
 Import VTT or SRT transcripts, or a media file with a matching caption sidecar.
-Search all words, an exact phrase, or any word across the library or one recording.
+Search all words, an exact phrase, or any word across the library, one recording, or retained YouTube source collections.
 Select a timestamped result to read the surrounding transcript. Export the retained
 transcript as text, Markdown, VTT or SRT. Reimporting a source replaces its captions
 atomically and keeps its identity.
@@ -87,17 +87,41 @@ build/dev/fim --data-dir build/example-library doctor
 ```
 
 The CLI imports caption files; `--media PATH_OR_URL` links playback for the
-desktop. Matching sidecars and YouTube import are available through the desktop.
+desktop. Matching sidecars are available through the desktop. YouTube discovery and caption collection import are available through both entrypoints.
 On macOS, tools are also discovered in the standard Homebrew bin directories.
 Local playback seeks automatically when `ffplay` is on PATH. Otherwise the
 default player opens and the status shows the timestamp to seek to. YouTube
 results open in the browser at the matching time.
 
-For captioned single YouTube videos, install `yt-dlp` on PATH, then choose
-File → Import YouTube video. Enter an HTTPS video URL and a caption language
-such as `en` or `pt-BR`. Captions remain searchable offline after import.
-Availability depends on the video's captions and the service. The tool limits
-runtime to 90 seconds and monitors process output and temporary files.
+Install `yt-dlp` on PATH, then choose File → Import YouTube. Enter a video,
+playlist, or channel URL (including a channel's `/videos` or `/playlists` page).
+Discover entries, browse a playlist, and select videos. Choose the caption
+language, import limit and optional refresh. Each video's outcome remains visible;
+completed imports survive a sibling failure or cancellation. Resume unfinished
+work using the displayed batch ID, including after restarting the app.
+
+Choose a retained source in the library to search its imported captions offline.
+Coverage reflects imported members, including earlier snapshots; discovery alone
+does not import a whole channel. Missing or stale caption bindings show a warning.
+Existing unclassified single-video imports remain separate from language-qualified
+collection imports; no old caption language is guessed or silently migrated.
+
+```sh
+build/dev/fim --data-dir build/example-library source resolve --url 'https://www.youtube.com/@AlexBanzea/playlists' --json
+build/dev/fim --data-dir build/example-library import-youtube 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --limit 5 --language en --json
+build/dev/fim --data-dir build/example-library import-youtube --resume BATCH_ID --json
+build/dev/fim --data-dir build/example-library collections --json
+build/dev/fim --data-dir build/example-library search 'development' --scope-playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID'
+```
+
+Discovery shows at most 50 entries per page. CLI nested expansion admits at most
+200 observed entries, depth 3, 90 seconds and 1 MiB of metadata. Collection import
+requires an explicit selection or limit. A watch URL with a playlist defaults to
+the video; choose the playlist checkbox or `--playlist` explicitly. Caption jobs
+retain the 90-second single-video limits; batches admit at most 200 selections and
+120 minutes of cumulative execution across resume. Availability depends on the
+video's captions and the service. The source catalog is bound to its Qt library
+folder; moving it alone to another folder is rejected.
 
 Caption imports are limited to 32 MiB, 200,000 cues and 16 KiB per cue. Queries
 are literal text, limited to 512 bytes and 32 terms. The desktop displays up to
@@ -159,6 +183,6 @@ The Rust workspace is retained for reference and existing users. Its source and
 library are separate. The Qt app refuses an unrecognized or newer database;
 it never silently opens or migrates a Rust library.
 
-Semantic/AI search, ASR, model training, speakers/diarization, playlists/collections,
+Semantic/AI search, ASR, model training, speakers/diarization,
 and embedded playback are outside this rewrite's current scope. The active
 product focuses on fast, reliable local caption search.

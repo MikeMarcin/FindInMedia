@@ -10,11 +10,18 @@ class Host final : public QObject {
   public:
     explicit Host(std::string data_directory, QObject *parent = nullptr);
     ~Host() override;
-    void search(std::string query, SearchMode mode = SearchMode::all_words, MediaId scope = 0);
+    void search(std::string query, SearchMode mode = SearchMode::all_words, MediaId scope = 0,
+                std::string source_scope = {});
     void load_library(std::size_t offset = 0);
     void show_context(MediaId media, int ordinal = 0);
     void import_files(std::vector<std::string> paths);
     void import_youtube(std::string url, std::string language = "en");
+    void cancel_source_discovery();
+    void resolve_youtube(std::string url, std::size_t offset = 0, bool playlist_scope = false);
+    void import_collection(SourcePage page, std::vector<std::string> urls, std::string language,
+                           bool refresh = false);
+    void resume_youtube(std::string batch_id);
+    void load_collections(std::size_t offset = 0);
     void export_media(MediaId media, std::string output, std::string format);
     void open_media(MediaId media, Milliseconds time);
     void cancel_operation();
@@ -29,6 +36,9 @@ class Host final : public QObject {
     void library_changed(const fim::LibraryProjection &projection);
     void context_changed(const fim::ContextProjection &projection);
     void operation_changed(const fim::OperationProjection &projection);
+    void source_changed(const fim::SourceProjection &projection);
+    void collections_changed(const fim::CollectionsProjection &projection);
+    void caption_batch_changed(const fim::CaptionBatch &batch);
     void settings_changed(const fim::SettingsProjection &projection);
 
   private:
