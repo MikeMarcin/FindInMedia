@@ -2,10 +2,9 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0009"
 title: "Freeze a permission-qualified branching corpus and integration contract"
-status: "Blocked"
+status: "Ready"
 rfcs: ["RFC-FIM-0007", "RFC-FIM-0008"]
 depends_on: ["FIM-0017"]
-blocked_by: "youtube-collections-predecessor"
 metadata: {"milestone_plan": {"id": "chess-video-pilot", "path": "docs/rfcs/plans/chess-video-pilot/milestone-plan.json"}}
 ---
 
