@@ -1,0 +1,156 @@
+{
+  "schema": "fim.chess-corpus-frontier.v1",
+  "revision": "375c44e1b17b308646b82e701e4ce2dc19259166",
+  "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "scope": "FIM-0009 partial implementation; no corpus milestone acceptance",
+  "acquisition": {
+    "command": "fim --data-dir /tmp/fim-chess-corpus-20261004-three source acquire --selection build/verification/chess-video-pilot/alex-three-selection.json --json",
+    "state": "complete for three selected assets",
+    "selected_analysis_ms": 1800000,
+    "asset_bytes": 208481881,
+    "initial_elapsed_ms": 16600,
+    "resume_includes_validation_ms": 17938,
+    "route": "owner A01 ordinary public yt-dlp route, no cookies/login/bypass; complete selected visual streams preserve original timeline, selected intervals only for later analysis",
+    "cache_policy": "private explicit disposable /tmp roots; no media/frame export to Git or pack",
+    "assets": [
+      {
+        "url": "https://www.youtube.com/watch?v=fK503U3JH1k",
+        "discovery_source": "https://www.youtube.com/playlist?list=PLy7vABK_JsyMZ0hjKoGgM3TvhK_17HCqc",
+        "snapshot": "1b4f2b768324c03868b10806944fa88446656a9b3a525b9fbd744f234d9d0ace",
+        "selected_interval_ms": [
+          0,
+          600000
+        ],
+        "asset_sha256": "ab6ee55000fb5799bbe53f00d0f8db98adead44627bd7df89cfa4d1e1aa81b9f",
+        "bytes": 65964111,
+        "clock": {
+          "clock_basis": "whole selected video, original video timeline; no segment cutting or timestamp reset",
+          "duration": "2962.300000",
+          "duration_ms": 2962300,
+          "height": 720,
+          "source_offset_ms": 0,
+          "start_time": "0.000000",
+          "time_base": "1/15360",
+          "width": 1280
+        },
+        "split": "proposed development",
+        "private_path": "/tmp/fim-chess-corpus-20261004-three/chess-acquisition/f60e249c2772510d89ace59369812434928934ced53e244980187be306e445ea/0.mp4"
+      },
+      {
+        "url": "https://www.youtube.com/watch?v=61O5Y38uAqU",
+        "discovery_source": "https://www.youtube.com/playlist?list=PLy7vABK_JsyMD93ZrGhJOeRoHjHgrqndf",
+        "snapshot": "1486a88e137559f95092cf9d1655dd9e6f46abdc6bacb76a8512922ed58b0444",
+        "selected_interval_ms": [
+          0,
+          600000
+        ],
+        "asset_sha256": "d2b0251d049e4bd6fa3d1d0e2c3193b1f4974af3521e1ba0db4ad25f6e203f06",
+        "bytes": 109849375,
+        "clock": {
+          "clock_basis": "whole selected video, original video timeline; no segment cutting or timestamp reset",
+          "duration": "2766.916667",
+          "duration_ms": 2766916,
+          "height": 720,
+          "source_offset_ms": 0,
+          "start_time": "0.000000",
+          "time_base": "1/15360",
+          "width": 1280
+        },
+        "split": "proposed development",
+        "private_path": "/tmp/fim-chess-corpus-20261004-three/chess-acquisition/f60e249c2772510d89ace59369812434928934ced53e244980187be306e445ea/1.mp4"
+      },
+      {
+        "url": "https://www.youtube.com/watch?v=8erPw1WADrQ",
+        "discovery_source": "https://www.youtube.com/playlist?list=PLy7vABK_JsyN5YWC6AUavtKCTsvRizsra",
+        "snapshot": "e109f51ad9ea1794b151c9bfe9e9e7e6158f5543cf8423b8e7153d97f39dd7d6",
+        "selected_interval_ms": [
+          0,
+          600000
+        ],
+        "asset_sha256": "b95065a935dfa7979b34b76a1516eaf7373ec10c2b67a0f62ff7a3b3ce76e51e",
+        "bytes": 32668395,
+        "clock": {
+          "clock_basis": "whole selected video, original video timeline; no segment cutting or timestamp reset",
+          "duration": "1316.900000",
+          "duration_ms": 1316900,
+          "height": 720,
+          "source_offset_ms": 0,
+          "start_time": "0.000000",
+          "time_base": "1/15360",
+          "width": 1280
+        },
+        "split": "proposed holdout",
+        "private_path": "/tmp/fim-chess-corpus-20261004-three/chess-acquisition/f60e249c2772510d89ace59369812434928934ced53e244980187be306e445ea/2.mp4"
+      }
+    ],
+    "raw_result": "build/verification/chess-video-pilot/alex-three-acquisition.json",
+    "installed_offline_hash_reverification": "build/verification/chess-video-pilot/alex-three-reverified.json"
+  },
+  "manual_inspection": {
+    "method": "Direct raw contact-sheet inspection, no recognizer or legal continuation predictions",
+    "observed": [
+      "Jobava example presents white-bottom board; Caro game and theory present black-bottom board",
+      "Clock/sidebar gameplay visible in first two sources; analysis/chapter variations visible in theory guide",
+      "Arrow overlays and multiple earlier-opening returns visible in theory excerpt"
+    ],
+    "sampling_limit": "Initial overview contact sheets use fps=1/60; output timestamps must not be treated as exact original sample PTS. Additional explicit-seek first-minute/transition samples were inspected for two provisional draft records. No complete excerpt timeline or dense audit is claimed.",
+    "draft_labels": 2,
+    "adjudicated_labels": 0,
+    "private_records": "build/verification/chess-video-pilot/manual-inspection/labels-pass-1",
+    "first_pass_complete": false,
+    "second_pass_complete": false,
+    "frozen_gold": false
+  },
+  "tools": {
+    "downloader": "/opt/homebrew/bin/yt-dlp",
+    "downloader_version": "2026.08.19",
+    "probe": "/opt/homebrew/bin/ffprobe",
+    "probe_version": "ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers"
+  },
+  "licenses": [
+    {
+      "tool": "yt-dlp",
+      "version": "2026.08.19",
+      "basis": "installed LICENSE public-domain/Unlicense text",
+      "path": "/opt/homebrew/Cellar/yt-dlp/2026.8.19_1/LICENSE",
+      "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    },
+    {
+      "tool": "FFmpeg/ffprobe",
+      "version": "9.0.2",
+      "basis": "installed .brew/ffmpeg.rb GPL-3.0-or-later; actual build --enable-gpl --enable-version3; external installed tools, not redistributed",
+      "path": "/opt/homebrew/Cellar/ffmpeg/9.0.2/.brew/ffmpeg.rb",
+      "sha256": "a85f0ee9b028aa142ede346661cd8d85371cbc8f1ddc4044948c21d14c17e6ab"
+    }
+  ],
+  "failures": [
+    {
+      "attempt": "initial multiplexed-format-only selector",
+      "result": "Requested format unavailable; this was format absence, not an access denial",
+      "resolution": "listed actual available public formats; visual-only bounded AVC MP4 selector succeeded; original failed checkpoint preserved"
+    }
+  ],
+  "checks": {
+    "development": "7/7 passed after acquisition effects, negative controls and public Ctrl+C cancellation",
+    "core_only": "2/2 passed after pure selection validation",
+    "installed_cli": "controlled course passed with acquisition faults and cancellation; actual completed assets rehashed offline with nonexistent downloader/probe overrides",
+    "board": "audit conforms without violations or warnings",
+    "negative_controls": [
+      "oversized selection before launch",
+      "oversized sparse staging never published",
+      "non-zero/unverified source clock never published",
+      "missing/denied selected video leaves prior completed sibling",
+      "changed retained bytes invalidates complete status",
+      "resume avoids downloader for already complete assets",
+      "SIGINT gives cancelled terminal state within 3 seconds"
+    ]
+  },
+  "pending": [
+    "Complete manual first pass over all selected excerpts, with exact dwell/boundary/challenge/no-board intervals",
+    "At least 120 stable dwells, 40 contiguous held-out dwells and 12 held-out branch/reset/backtrack boundaries; counts not assumed from sparse overview",
+    "Blind repeat/adjudication after protocol gap or a second manual annotator, frozen split and dense seeded sampling audit",
+    "Free original/template or model asset selection and license proof; no recognizer, template or model adopted",
+    "Complete local-file admission, source/clock fault surfaces and resource measurements under AC01/AC09",
+    "Retained-query, measured-extraction and native study qualification remain dependent and unstarted"
+  ]
+}
