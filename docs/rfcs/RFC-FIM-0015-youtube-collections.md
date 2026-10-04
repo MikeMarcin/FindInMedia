@@ -31,4 +31,4 @@ Native Qt/CLI source entry, selection, scope, progress/cancel/resume and errors 
 
 ## Work
 
-[Port](../issues/30-in-progress/FIM-0016-youtube-collections.md) and [closeout](../issues/10-backlog/FIM-0017-youtube-collections-closeout.md) form the independently eligible first milestone. The [plan](plans/chess-video-pilot/milestone-plan.json) retains all four chess milestone identities/dependencies after shared intake.
+[Port](../issues/60-done/FIM-0016-youtube-collections.md) and [closeout](../issues/10-backlog/FIM-0017-youtube-collections-closeout.md) form the independently eligible first milestone. The [plan](plans/chess-video-pilot/milestone-plan.json) retains all four chess milestone identities/dependencies after shared intake.
