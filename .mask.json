@@ -9,6 +9,13 @@
       "agents": [
         "codex"
       ],
+      "id": "author-rfc",
+      "source": "agentskills"
+    },
+    {
+      "agents": [
+        "codex"
+      ],
       "id": "code-simplifier",
       "source": "agentskills"
     },
@@ -16,7 +23,25 @@
       "agents": [
         "codex"
       ],
+      "id": "grill-me",
+      "source": "agentskills"
+    },
+    {
+      "agents": [
+        "codex"
+      ],
+      "id": "grill-rfc",
+      "source": "agentskills"
+    },
+    {
+      "agents": [
+        "codex"
+      ],
       "id": "implement-rfc",
+      "source": "agentskills"
+    },
+    {
+      "id": "remote-station",
       "source": "agentskills"
     }
   ],
