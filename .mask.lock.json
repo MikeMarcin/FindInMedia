@@ -14,12 +14,12 @@
       "source": "agentskills"
     },
     {
-      "commit": "c85be25596b5c981107e8b09af27ee52119bd8bf",
+      "commit": "68e77b8ffc6440236f745334c73ff25eedf02c13",
       "git_object_format": "sha1",
       "id": "code-simplifier",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/code-simplifier",
-      "payload_digest": "sha256:938a28add5be17074ea2ee5bc12a81f611fe4fbea5230880af4d4285824e486c",
+      "payload_digest": "sha256:3298c6c52e2db26777199617523b6bfcf788382e52a9ef1813fed91a37a6719a",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
@@ -53,12 +53,12 @@
       "source": "agentskills"
     },
     {
-      "commit": "d80672f30aab860fea4c7ce1ab204b7bffa91c07",
+      "commit": "68e77b8ffc6440236f745334c73ff25eedf02c13",
       "git_object_format": "sha1",
       "id": "implement-rfc",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/implement-rfc",
-      "payload_digest": "sha256:02d48e9469d6445503f9f6767542ff17ab26bf5ce34aa09b9b25a6ed5b12da5a",
+      "payload_digest": "sha256:bb763afa469a4066df10998343355188a20a06afce0830e24b92f9ce4b8a8095",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
