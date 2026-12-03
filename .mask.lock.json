@@ -1,12 +1,12 @@
 {
   "packages": [
     {
-      "commit": "34a74d4bf6e7a5ace84340a1dd14d068a5335b49",
+      "commit": "cc19b194f134e4c42fc07ecb470d0bbac242ccf7",
       "git_object_format": "sha1",
       "id": "author-rfc",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/author-rfc",
-      "payload_digest": "sha256:a71c842ae224fb7cd9588305625825dcd277d5f5d74ab2330fbd04e07d53d27c",
+      "payload_digest": "sha256:7d8b2e45ede1a6b3b7514b6011d55d965f31a9011c6d2011d47875faddc3d028",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
@@ -27,12 +27,12 @@
       "source": "agentskills"
     },
     {
-      "commit": "c85be25596b5c981107e8b09af27ee52119bd8bf",
+      "commit": "cc19b194f134e4c42fc07ecb470d0bbac242ccf7",
       "git_object_format": "sha1",
       "id": "grill-me",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/grill-me",
-      "payload_digest": "sha256:1ba64280875913588b7df7cb1597cf516d1a568a42a213b2d25f87bab1d0dd9f",
+      "payload_digest": "sha256:435b076a405b3af34dac9b6b5f702d672e52ec9b9db9a9e58beab2f104fe0521",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
