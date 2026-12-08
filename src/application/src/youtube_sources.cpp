@@ -24,7 +24,7 @@ std::string text(const QJsonObject &object, const char *key, int limit) {
         throw Error("YouTube metadata field exceeds its limit");
     return v.toStdString();
 }
-QByteArray metadata(std::string_view url, std::size_t offset, std::stop_token stop,
+QByteArray metadata(const YouTubeSource &source, std::size_t offset, std::stop_token stop,
                     const std::string &program, Clock::time_point deadline,
                     std::size_t &metadata_budget) {
     if (stop.stop_requested())
@@ -35,10 +35,37 @@ QByteArray metadata(std::string_view url, std::size_t offset, std::stop_token st
     QProcess process;
     isolate_process(process);
     process.setProcessChannelMode(QProcess::SeparateChannels);
-    process.start(q(executable),
-                  {"--ignore-config", "--flat-playlist", "--dump-single-json", "--skip-download",
-                   "--no-warnings", "--socket-timeout", "10", "--retries", "1", "--playlist-items",
-                   QString::number(offset + 1) + ":" + QString::number(offset + 51), "--", q(url)});
+    QStringList args;
+    if (source.kind == SourceKind::video) {
+        args = {"--ignore-config",
+                "--no-playlist",
+                "--skip-download",
+                "--no-warnings",
+                "--socket-timeout",
+                "10",
+                "--retries",
+                "1",
+                "--print",
+                "%(.{id,url,webpage_url,title,channel,uploader,channel_id,availability,duration,"
+                "_type})#j",
+                "--",
+                q(source.url)};
+    } else {
+        args = {"--ignore-config",
+                "--flat-playlist",
+                "--dump-single-json",
+                "--skip-download",
+                "--no-warnings",
+                "--socket-timeout",
+                "10",
+                "--retries",
+                "1",
+                "--playlist-items",
+                QString::number(offset + 1) + ":" + QString::number(offset + 51),
+                "--",
+                q(source.url)};
+    }
+    process.start(q(executable), args);
     if (!process.waitForStarted(3000))
         throw Error("yt-dlp could not start");
     QByteArray output, errors;
@@ -128,7 +155,7 @@ static SourcePage resolve_page(std::string_view url, std::size_t offset, bool pl
     SourcePage page;
     page.source = plan_youtube_source(url, playlist_scope);
     page.offset = offset;
-    const auto bytes = metadata(page.source.url, offset, stop, program, deadline, metadata_budget);
+    const auto bytes = metadata(page.source, offset, stop, program, deadline, metadata_budget);
     QJsonParseError error;
     auto doc = QJsonDocument::fromJson(bytes, &error);
     if (error.error != QJsonParseError::NoError || !doc.isObject())
@@ -299,7 +326,11 @@ CaptionBatch run_caption_batch(SourceCatalog &catalog, Library &library, Caption
                     download_captions(item.entry.source.url, batch.language, stop, program);
                 if (stop.stop_requested())
                     throw Error("Cancelled");
-                auto media = library.import_track({key, download.title, download.canonical_url},
+                const auto title = (download.title.empty() || download.title == "YouTube video") &&
+                                           !item.entry.title.empty()
+                                       ? item.entry.title
+                                       : download.title;
+                auto media = library.import_track({key, title, download.canonical_url},
                                                   download.track, stop);
                 catalog.attach(batch.page, item.entry, batch.language, media);
                 item.media = media.id;

@@ -105,6 +105,7 @@ def main():
                         help='Optional FindInMedia data directory containing library.sqlite3 to auto-bind captions and titles')
     parser.add_argument('--sidecar-bytes', type=int, default=None,
                         help='Optional explicit limits.sidecar_bytes override for multi-batch playlist libraries')
+    parser.add_argument('--creator', default='', help='Optional default creator name when caption library has no title/creator metadata')
     args = parser.parse_args()
 
     sys.path.insert(0, str(ROOT))
@@ -155,6 +156,7 @@ def main():
     }
 
     caption_index = {}
+    catalog_meta = {}
     caption_db_path = None
     if args.caption_library:
         candidate = (args.caption_library / 'library.sqlite3').resolve()
@@ -169,6 +171,17 @@ def main():
                     'title': title,
                     'source_key': source_key,
                     'playback_uri': playback_uri,
+                }
+            conn.close()
+        sources_db = (args.caption_library / 'youtube-sources.sqlite').resolve()
+        if sources_db.is_file():
+            conn = sqlite3.connect(f'file:{sources_db}?mode=ro', uri=True)
+            for row_url, row_title, row_creator in conn.execute(
+                'select url, title, creator from batch_items where title != "" or creator != ""'
+            ):
+                catalog_meta[row_url] = {
+                    'title': row_title,
+                    'creator': row_creator,
                 }
             conn.close()
 
@@ -191,12 +204,26 @@ def main():
 
         url = asset['selection']['url']
         cap = caption_index.get(url)
+        cat = catalog_meta.get(url, {})
+        creator = (
+            asset.get('creator')
+            or asset.get('selection', {}).get('creator')
+            or cat.get('creator')
+            or args.creator
+            or 'YouTube Creator'
+        )
+        title = (
+            (cap['title'] if cap and cap['title'] and cap['title'] != 'YouTube video' else '')
+            or cat.get('title')
+            or (cap['title'] if cap and cap['title'] else '')
+            or f"{creator} ({url.split('=')[-1]})"
+        )
         source_obj = {
             'source_id': source_id,
             'source_kind': 'youtube_video',
             'canonical_url': url,
-            'title': cap['title'] if cap and cap['title'] else f"IM Alex Banzea ({url.split('=')[-1]})",
-            'creator': 'IM Alex Banzea',
+            'title': title,
+            'creator': creator,
             'playback_uri': url,
             'collection_urls': [asset['selection']['source_url']],
         }

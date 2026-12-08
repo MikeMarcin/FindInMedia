@@ -62,7 +62,7 @@ if 'PLflood' in url:
 if 'PLmalformed' in url:
     print('{invalid')
     sys.exit(0)
-if '--dump-single-json' in args:
+if '--dump-single-json' in args or '--print' in args:
     def video(vid):
         return {'id': vid, 'url': vid, 'title': 'Fixture ' + vid,
                 'channel': 'Fixture channel', 'channel_id': 'UCfixture',
