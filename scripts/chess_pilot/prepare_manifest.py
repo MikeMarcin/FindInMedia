@@ -105,6 +105,8 @@ def main():
                         help='Optional FindInMedia data directory containing library.sqlite3 to auto-bind captions and titles')
     parser.add_argument('--sidecar-bytes', type=int, default=None,
                         help='Optional explicit limits.sidecar_bytes override for multi-batch playlist libraries')
+    parser.add_argument('--no-refine', action='store_true',
+                        help='Use compact 2Hz scout-only sampling (skip 10Hz refinement for ~3.5x smaller/faster bulk indexing)')
     parser.add_argument('--creator', default='', help='Optional default creator name when caption library has no title/creator metadata')
     args = parser.parse_args()
 
@@ -215,6 +217,7 @@ def main():
         title = (
             (cap['title'] if cap and cap['title'] and cap['title'] != 'YouTube video' else '')
             or cat.get('title')
+            or asset.get('title')
             or (cap['title'] if cap and cap['title'] else '')
             or f"{creator} ({url.split('=')[-1]})"
         )
@@ -313,6 +316,8 @@ def main():
     }
     if args.sidecar_bytes is not None:
         manifest['limits'] = {'sidecar_bytes': int(args.sidecar_bytes)}
+    if args.no_refine:
+        manifest['sampling'] = {'refine_hz': 0}
     args.output.write_text(json.dumps(manifest, indent=2) + '\n')
     print(f'Wrote manifest {args.output} ({len(selections)} selections)')
 

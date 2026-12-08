@@ -490,6 +490,13 @@ std::string extract_chess(Store &store, const std::filesystem::path &directory,
     auto selections = manifest.value("selections").toArray();
     if (selections.size() < 2 || selections.size() > 3)
         throw Error("selection_requires_2_or_3_segments");
+    const auto sampling_cfg = manifest.value("sampling").toObject();
+    const int refine_hz = sampling_cfg.contains("refine_hz")
+                              ? static_cast<int>(integer(sampling_cfg, "refine_hz", 10, 0))
+                              : 10;
+    if (refine_hz != 0 && refine_hz != 10)
+        throw Error("invalid_field:refine_hz");
+    const int total_phases = refine_hz > 0 ? 2 : 1;
     disk(directory, limit, store);
     auto previous = store.extraction_job(job);
     auto checkpoint = previous.empty()
@@ -683,9 +690,10 @@ std::string extract_chess(Store &store, const std::filesystem::path &directory,
                 if (row.value("phase").toString() == "scout")
                     coarse.push_back(sample(row));
             }
-            bool resume_refinement = checkpoint.value("phase").toString() == "refining";
+            bool resume_refinement =
+                total_phases > 1 && checkpoint.value("phase").toString() == "refining";
             SamplingPlan plan = resume_refinement ? refine(selected, coarse) : scout(selected);
-            for (int phase = resume_refinement ? 1 : 0; phase < 2; ++phase) {
+            for (int phase = resume_refinement ? 1 : 0; phase < total_phases; ++phase) {
                 if (phase == 1 && !resume_refinement)
                     plan = refine(selected, coarse);
                 auto phase_name = phase ? "refining" : "scout";
@@ -717,13 +725,13 @@ std::string extract_chess(Store &store, const std::filesystem::path &directory,
                         // Reserve the entire effect deadline durably: a crash cannot reset wall
                         // budget.
                         auto reservation = reserve_effect();
-                        QJsonObject request{
-                            {"operation", "extract"},
-                            {"selection", selection},
-                            {"runtime", runtime},
-                            {"window", QJsonArray{static_cast<qint64>(lo), static_cast<qint64>(hi)}},
-                            {"rate", phase ? 10 : 2},
-                            {"exclude_pts", exclude}};
+                        QJsonObject request{{"operation", "extract"},
+                                            {"selection", selection},
+                                            {"runtime", runtime},
+                                            {"window", QJsonArray{static_cast<qint64>(lo),
+                                                                  static_cast<qint64>(hi)}},
+                                            {"rate", phase ? refine_hz : 2},
+                                            {"exclude_pts", exclude}};
                         std::vector<QJsonObject> values;
                         try {
                             values = worker.run(request, reservation, stop, peak, diagnostics);
@@ -835,12 +843,15 @@ std::string extract_chess(Store &store, const std::filesystem::path &directory,
             }
             header.insert(
                 "extraction_coverage",
-                QJsonObject{{"status_counts", status_counts},
-                            {"review_supported_windows", supported_windows},
-                            {"automatic_eligible_observations", automatic_eligible},
-                            {"sampling", "2Hz scout and merged 10Hz refinement; actual source PTS"},
-                            {"coverage_envelope_ms", 1000},
-                            {"calibration_accepted", calibrated}});
+                QJsonObject{
+                    {"status_counts", status_counts},
+                    {"review_supported_windows", supported_windows},
+                    {"automatic_eligible_observations", automatic_eligible},
+                    {"sampling", refine_hz > 0
+                                     ? "2Hz scout and merged 10Hz refinement; actual source PTS"
+                                     : "2Hz scout; actual source PTS"},
+                    {"coverage_envelope_ms", 1000},
+                    {"calibration_accepted", calibrated}});
             QJsonArray observations;
             for (const auto &record : records) {
                 guard();
