@@ -6,6 +6,15 @@ timestamp.
 
 Import VTT or SRT transcripts, or a media file with a matching caption sidecar.
 Search all words, an exact phrase, or any word across the library, one recording, or retained YouTube source collections.
+For one ASCII word of 3–12 characters, enable **Include caption variants** or use
+`search WORD --caption-variants` to also find unfinished words and bounded caption
+spellings. This transient option starts off, is unavailable in Exact phrase, and
+does not change saved settings. Results show exact matches first, then prefixes,
+then spellings, with the actual caption word shown for broadened hits. Expanded
+CLI TSV rows append the match class and actual word; ordinary TSV rows stay the same.
+Recovery observes at most 4,096 scoped vocabulary terms, admits eight spellings,
+and shares 2,001 candidate passages across at most three probes. A limit warning
+means expansion is incomplete, including when no results are returned.
 Select a timestamped result to read the surrounding transcript. Export the retained
 transcript as text, Markdown, VTT or SRT. Reimporting a source replaces its captions
 atomically and keeps its identity.
@@ -136,10 +145,77 @@ Rerunning the same selection verifies completed hashes and explicitly resumes
 unfinished work; access denial receives no automatic retry. This intake does not
 implement or qualify chess recognition.
 
+A local selection instead supplies an absolute canonical `local_path`, its
+lowercase `sha256`, an explicit `source_offset_ms`, and `start_ms`/`end_ms` on the
+original source timeline. It retains an external file reference and verifies the
+hash; video bytes stay in that location. Referenced local assets total at most
+5 GiB. The probed video must fit 3840×2160 and contain the selected interval.
+Its clock mapping is `(asset PTS - probed start time) + source offset`; a cropped
+file therefore needs its known original offset. Missing clocks, invalid time
+bases, changed bytes and symbolic links are rejected. Local admission uses
+ffprobe and performs no download. The private selection still records the
+permitted access and cache basis.
+
 Caption imports are limited to 32 MiB, 200,000 cues and 16 KiB per cue. Queries
 are literal text, limited to 512 bytes and 32 terms. The desktop displays up to
 100 results; the CLI allows up to 200. Refine broad queries when more matches are
 available. Transcript and library pages contain at most 100 rows in the desktop.
+
+The experimental retained chess index imports original observation values into
+`chess-pilot.sqlite`, separately from captions. It preserves explicit unknown
+fields, immutable raw observations and append-only corrections. Exact legal
+state, six-field FEN identity, placement and declared related tags are separate
+query policies. Queries use retained membership and make no network requests.
+
+```sh
+build/dev/fim --data-dir /tmp/fim-original-chess chess import-observations tests/fixtures/chess/retained-observations.json --json
+build/dev/fim --data-dir /tmp/fim-original-chess chess query --fen 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' --mode exact --json
+```
+
+Queries default to 50 results, capped at 200; pass `next_cursor` with `--cursor`.
+Publication invalidates old query cursors. `chess review --run UUID` provides at
+most 100 records per page and a correction base revision. `chess correct FILE`
+appends an explicit correction and stages a replacement; `chess resume --run UUID`
+rebuilds from retained evidence. Failed replacements keep prior published results.
+See the [original fixture and correction format](tests/fixtures/chess/README.md).
+These fixtures qualify retained-state behavior. The experimental local extraction
+path also uses this retained store:
+
+```sh
+build/dev/fim --data-dir /tmp/fim-local-chess chess extract /absolute/path/extraction-manifest.json --json
+build/dev/fim --data-dir /tmp/fim-local-chess chess extract-status --run JOB_UUID --json
+```
+
+The manifest pins authorized source bytes, original PTS/time mapping, layout,
+local extractor/runtime and template assets. Reusing the same manifest resumes
+its bounded checkpoint. Source/configuration drift and exhausted cumulative
+budgets return errors. The current baseline retains observations for review;
+automatic placement eligibility remains unavailable until independent calibration.
+See the [local extraction contract](scripts/chess_pilot/README.md).
+
+Choose File → Chess study (Cmd+Shift+K on macOS, Ctrl+Shift+K elsewhere) to
+query retained positions, or enter a retained run UUID to review observations.
+Paste a six-field FEN from your game workflow; Placement also accepts the first
+FEN field alone. Exact legal state, six-field identity, placement and declared
+related tags are explicit separate policies. Video, playlist and channel filters
+use retained membership offline. Source intake opens the existing bounded
+YouTube discovery/import surface; discovery does not index chess footage.
+
+Study pages contain at most 50 independently selectable occurrences, including
+separated returns to the same board. The details show field evidence, literal
+unknowns, branch purpose/boundaries, timestamp uncertainty, partial coverage and
+up to eight nearby caption cues (1 KiB text). Captions remain an unverified context
+aid. Open at time uses the application playback capability and configured lead-in.
+
+Review selected loads the observation and current correction revision. Correct
+selected appends an explicit position correction with your reason, reviewer and
+evidence reference. Use `?` for an unknown field, empty castling for known none,
+and literal `-` for known no en-passant target. Unedited unknown fields remain
+unknown. Republish run rebuilds retained state; cancellation and failed publication
+preserve queryable published data. Refresh starts again after a stale page cursor.
+The native fixture workflow is implemented; real foreground interaction,
+independent recognition calibration/holdout qualification and full pilot acceptance
+remain pending. No result asserts that it teaches a game mistake.
 
 ## Architecture and verification
 

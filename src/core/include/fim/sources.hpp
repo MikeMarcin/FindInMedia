@@ -28,7 +28,8 @@ struct SourcePage {
     std::string snapshot;
 };
 struct VideoSegment {
-    YouTubeSource source;
+    // A canonical video URL or a verified local content identity, supplied by the host.
+    std::string source_identity;
     Milliseconds start_ms{};
     Milliseconds end_ms{};
 };

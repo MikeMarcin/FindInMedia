@@ -11,7 +11,33 @@ if args == ['--version'] or args == ['-version']:
     print('controlled acquisition fixture v1')
     sys.exit(0)
 if '-show_entries' in args:
-    print(json.dumps({'streams':[{'width':1280,'height':720,'start_time':('1.000000' if os.environ.get('FIM_VIDEO_FAULT') == 'clock' else '0.000000'),'duration':'12.000000','time_base':'1/90000'}]}))
+    fault = os.environ.get('FIM_VIDEO_FAULT')
+    stream = {'width':1280,'height':720,'start_time':'0.000000',
+              'duration':'12.000000','time_base':'1/90000'}
+    changes = {'clock': {'start_time':'1.000000'},
+               'local-clock': {'start_time':'2.500000'},
+               'negative-clock': {'start_time':'-1.000000'},
+               'missing-clock': {'start_time':None},
+               'time-base': {'time_base':'1/0'},
+               'negative-time-base': {'time_base':'-1/90000'},
+               'nan-duration': {'duration':'nan'},
+               'huge-duration': {'duration':'1e30'},
+               'duration-mismatch': {'duration':'16.000000'},
+               'resolution': {'width':3841},
+               'fractional-resolution': {'width':1280.5}}
+    stream.update(changes.get(fault, {}))
+    if fault == 'probe-flood':
+        sys.stdout.write('x' * (1024 * 1024 + 1))
+        sys.exit(0)
+    if fault == 'probe-cumulative':
+        print(' ' * (600 * 1024))
+    if fault == 'probe-hang':
+        time.sleep(120)
+    if fault == 'probe-crash':
+        sys.exit(7)
+    if fault == 'mutate-local':
+        Path(args[-1]).write_bytes(b'changed by controlled probe')
+    print(json.dumps({'streams':[] if fault == 'no-stream' else [stream]}))
     sys.exit(0)
 if '--max-filesize' in args:
     fault = os.environ.get('FIM_VIDEO_FAULT')

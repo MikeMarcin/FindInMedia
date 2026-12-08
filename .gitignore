@@ -31,3 +31,4 @@ artifacts/findinmedia_project_source*.md
 .agents/skills/
 .mask/runtime/
 build/
+__pycache__/

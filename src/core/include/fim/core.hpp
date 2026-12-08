@@ -14,6 +14,8 @@ inline constexpr std::size_t max_caption_bytes = 32 * 1024 * 1024;
 inline constexpr std::size_t max_cues = 200'000;
 inline constexpr std::size_t max_cue_bytes = 16 * 1024;
 inline constexpr std::size_t max_results = 200;
+inline constexpr std::size_t max_variant_vocabulary = 4096;
+inline constexpr std::size_t max_search_candidates = 2001;
 
 class Error : public std::runtime_error {
   public:
@@ -22,6 +24,8 @@ class Error : public std::runtime_error {
 
 enum class CaptionFormat { vtt, srt };
 enum class SearchMode { all_words, phrase, any_word };
+enum class MatchClass { exact, prefix, spelling };
+std::string_view match_class_name(MatchClass value);
 
 struct Settings {
     SearchMode search_mode{SearchMode::all_words};
@@ -67,7 +71,17 @@ struct Query {
     SearchMode mode{SearchMode::all_words};
     std::size_t limit{100};
     MediaId media_id{};
+    bool caption_variants{};
 };
+
+struct VariantPlan {
+    std::string word;
+    std::vector<std::string> spellings;
+    bool incomplete{};
+};
+bool caption_variants_eligible(std::string_view text, SearchMode mode);
+VariantPlan plan_caption_variants(const Query &query, const std::vector<std::string> &vocabulary,
+                                  bool vocabulary_capped = false);
 
 struct ResultKey {
     MediaId media_id{};
@@ -96,6 +110,8 @@ struct Hit {
     int match_begin{};
     int match_end{};
     double rank{};
+    MatchClass match_class{MatchClass::exact};
+    std::string matched_term;
     bool operator==(const Hit &) const = default;
 };
 
@@ -142,7 +158,7 @@ std::string clean_caption(std::string_view text);
 Track parse_captions(std::string_view bytes, CaptionFormat format);
 std::vector<Passage> build_passages(const std::vector<Cue> &cues);
 Query plan_query(std::string_view text, SearchMode mode = SearchMode::all_words,
-                 MediaId media_id = 0, std::size_t limit = 100);
+                 MediaId media_id = 0, std::size_t limit = 100, bool caption_variants = false);
 std::string export_transcript(const Media &media, const std::vector<Cue> &cues,
                               std::string_view format);
 } // namespace fim

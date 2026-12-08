@@ -11,7 +11,7 @@ class Host final : public QObject {
     explicit Host(std::string data_directory, QObject *parent = nullptr);
     ~Host() override;
     void search(std::string query, SearchMode mode = SearchMode::all_words, MediaId scope = 0,
-                std::string source_scope = {});
+                std::string source_scope = {}, bool caption_variants = false);
     void load_library(std::size_t offset = 0);
     void show_context(MediaId media, int ordinal = 0);
     void import_files(std::vector<std::string> paths);
@@ -24,6 +24,7 @@ class Host final : public QObject {
     void load_collections(std::size_t offset = 0);
     void export_media(MediaId media, std::string output, std::string format);
     void open_media(MediaId media, Milliseconds time);
+    void open_source(std::string uri, Milliseconds time);
     void cancel_operation();
     std::string data_directory() const;
     const SettingsProjection &settings() const;

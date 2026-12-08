@@ -234,7 +234,8 @@ SearchPage Library::search(const Query &query, std::stop_token stop,
                            const std::vector<MediaBinding> *scope) {
     cancelled(stop);
     // Revalidate at the adapter boundary; callers cannot smuggle raw MATCH syntax.
-    const auto plan = plan_query(query.literal, query.mode, query.media_id, query.limit);
+    const auto plan =
+        plan_query(query.literal, query.mode, query.media_id, query.limit, query.caption_variants);
     auto *db = impl_->db;
     Cancellation cancellation(db, stop);
     execute(db, "CREATE TEMP TABLE IF NOT EXISTS query_scope(id INTEGER,source_key TEXT,PRIMARY "
@@ -251,6 +252,62 @@ SearchPage Library::search(const Query &query, std::stop_token stop,
             member.reset();
         }
     }
+    SearchPage page;
+    auto warn = [&](std::string_view text) {
+        if (!page.warning.empty())
+            page.warning += "; ";
+        page.warning += text;
+    };
+    if (scope) {
+        Statement stale(db, "SELECT count(*) FROM query_scope qs LEFT JOIN media m ON m.id=qs.id "
+                            "AND m.source_key=qs.source_key WHERE m.id IS NULL");
+        stale.step();
+        if (stale.integer(0) > 0)
+            warn("Some retained source bindings are stale; reimport the source to repair them");
+        else if (scope->empty())
+            warn("No imported captions in this source scope; coverage is incomplete");
+    }
+    std::vector<std::pair<MatchClass, std::string>> probes{{MatchClass::exact, plan.match}};
+    if (plan.caption_variants) {
+        execute(db, "CREATE VIRTUAL TABLE IF NOT EXISTS temp.query_vocabulary "
+                    "USING fts5vocab(main,fim_fts,instance)");
+        const auto lexical = plan_caption_variants(plan, {});
+        const std::string first(1, lexical.word.front());
+        const std::string after(1, static_cast<char>(lexical.word.front() + 1));
+        Statement vocabulary(db, R"sql(
+SELECT DISTINCT v.term FROM temp.query_vocabulary v JOIN passages p ON p.id=v.doc
+WHERE (?1=0 OR p.media_id=?1) AND (?2=0 OR EXISTS(
+ SELECT 1 FROM query_scope qs JOIN media m ON m.id=qs.id AND m.source_key=qs.source_key
+ WHERE qs.id=p.media_id)) AND v.term>=?3 AND v.term<?4
+AND length(CAST(v.term AS BLOB)) BETWEEN 3 AND 12
+ORDER BY v.term LIMIT 4096
+)sql");
+        vocabulary.bind(1, plan.media_id);
+        vocabulary.bind(2, scope ? 1 : 0);
+        vocabulary.bind(3, first);
+        vocabulary.bind(4, after);
+        std::vector<std::string> words;
+        while (vocabulary.step()) {
+            cancelled(stop);
+            words.push_back(vocabulary.text(0));
+        }
+        page.vocabulary_observations = words.size();
+        const auto variants =
+            plan_caption_variants(plan, words, words.size() == max_variant_vocabulary);
+        probes.emplace_back(MatchClass::prefix, "\"" + variants.word + "\"*");
+        std::string spellings;
+        for (const auto &word : variants.spellings) {
+            if (!spellings.empty())
+                spellings += " OR ";
+            spellings += "\"" + word + "\"";
+        }
+        if (!spellings.empty())
+            probes.emplace_back(MatchClass::spelling, std::move(spellings));
+        if (variants.incomplete) {
+            page.has_more = true;
+            warn("Caption expansion is incomplete: vocabulary or spelling limit reached");
+        }
+    }
     Statement statement(db, R"sql(
 WITH matches AS MATERIALIZED(
  SELECT p.id,p.media_id,p.text,bm25(fim_fts) AS score,
@@ -258,7 +315,7 @@ WITH matches AS MATERIALIZED(
  FROM fim_fts JOIN passages p ON p.id=fim_fts.rowid
  WHERE fim_fts MATCH ?1 AND (?2=0 OR p.media_id=?2)
  AND (?3=0 OR EXISTS(SELECT 1 FROM query_scope qs JOIN media sm ON sm.id=qs.id AND sm.source_key=qs.source_key WHERE qs.id=p.media_id))
- ORDER BY rank LIMIT 2001)
+ ORDER BY rank,p.media_id,p.id LIMIT ?4)
 SELECT m.id,m.title,m.playback_uri,c.ordinal,c.start_ms,c.end_ms,
  matches.text,matches.anchor,matches.match_end,s.begin_byte,matches.score
 FROM matches JOIN media m ON m.id=matches.media_id
@@ -266,50 +323,80 @@ JOIN spans s ON s.passage_id=matches.id AND s.begin_byte<=matches.anchor AND s.e
 JOIN cues c ON c.media_id=m.id AND c.ordinal=s.ordinal
 ORDER BY matches.score,m.id,c.ordinal,matches.anchor
 )sql");
-    statement.bind(1, plan.match);
-    statement.bind(2, plan.media_id);
-    statement.bind(3, scope ? 1 : 0);
-    SearchPage page;
-    if (scope) {
-        Statement stale(db, "SELECT count(*) FROM query_scope qs LEFT JOIN media m ON m.id=qs.id "
-                            "AND m.source_key=qs.source_key WHERE m.id IS NULL");
-        stale.step();
-        if (stale.integer(0) > 0)
-            page.warning =
-                "Some retained source bindings are stale; reimport the source to repair them";
-        else if (scope->empty())
-            page.warning = "No imported captions in this source scope; coverage is incomplete";
-    }
     std::set<std::tuple<MediaId, int, int>> seen;
-    std::size_t candidates{};
-    while (statement.step()) {
-        cancelled(stop);
-        ++candidates;
-        const auto media_id = statement.integer(0);
-        const auto ordinal = static_cast<int>(statement.integer(3));
-        const auto begin = static_cast<int>(statement.integer(7));
-        const auto cue_offset = begin - static_cast<int>(statement.integer(9));
-        if (!seen.emplace(media_id, ordinal, cue_offset).second)
-            continue;
-        if (page.hits.size() >= plan.limit) {
-            page.has_more = true;
+    for (const auto &[match_class, match] : probes) {
+        if (page.candidate_passages == max_search_candidates)
             break;
+        cancelled(stop);
+        ++page.retrieval_probes;
+        statement.bind(1, match);
+        statement.bind(2, plan.media_id);
+        statement.bind(3, scope ? 1 : 0);
+        statement.bind(4,
+                       static_cast<std::int64_t>(max_search_candidates - page.candidate_passages));
+        while (statement.step()) {
+            cancelled(stop);
+            ++page.candidate_passages;
+            const auto media_id = statement.integer(0);
+            const auto ordinal = static_cast<int>(statement.integer(3));
+            const auto begin = static_cast<int>(statement.integer(7));
+            const auto end = static_cast<int>(statement.integer(8));
+            const auto cue_offset = begin - static_cast<int>(statement.integer(9));
+            if (!seen.emplace(media_id, ordinal, cue_offset).second)
+                continue;
+            if (!plan.caption_variants && page.hits.size() == plan.limit) {
+                page.has_more = true;
+                break;
+            }
+            auto text = statement.text(6);
+            auto matched =
+                text.substr(static_cast<std::size_t>(begin), static_cast<std::size_t>(end - begin));
+            page.hits.push_back({{media_id, ordinal, cue_offset},
+                                 statement.text(1),
+                                 std::move(text),
+                                 statement.text(2),
+                                 statement.integer(4),
+                                 statement.integer(5),
+                                 begin,
+                                 end,
+                                 statement.real(10),
+                                 match_class,
+                                 std::move(matched)});
         }
-        page.hits.push_back({{media_id, ordinal, cue_offset},
-                             statement.text(1),
-                             statement.text(6),
-                             statement.text(2),
-                             statement.integer(4),
-                             statement.integer(5),
-                             begin,
-                             static_cast<int>(statement.integer(8)),
-                             statement.real(10)});
+        statement.reset();
     }
-    if (candidates >= 2001)
+    std::sort(page.hits.begin(), page.hits.end(), [](const Hit &a, const Hit &b) {
+        return std::tuple(a.match_class, a.rank, a.key.media_id, a.key.cue_ordinal,
+                          a.key.byte_offset) < std::tuple(b.match_class, b.rank, b.key.media_id,
+                                                          b.key.cue_ordinal, b.key.byte_offset);
+    });
+    if (page.hits.size() > plan.limit) {
+        page.hits.resize(plan.limit);
         page.has_more = true;
+    }
+    if (page.candidate_passages == max_search_candidates) {
+        page.has_more = true;
+        if (plan.caption_variants)
+            warn("Caption expansion is incomplete: shared passage limit reached");
+    }
     return page;
 }
 
+std::vector<Cue> Library::context_window(MediaId id, Milliseconds begin, Milliseconds end,
+                                         std::size_t limit) {
+    if (begin < 0 || end < begin || limit < 1 || limit > 8)
+        throw Error("Invalid context window");
+    Statement s(impl_->db, "SELECT ordinal,start_ms,end_ms,text FROM cues WHERE media_id=?1 "
+                           "AND end_ms>?2 AND start_ms<?3 ORDER BY ordinal LIMIT ?4");
+    s.bind(1, id);
+    s.bind(2, begin);
+    s.bind(3, end);
+    s.bind(4, static_cast<std::int64_t>(limit));
+    std::vector<Cue> rows;
+    while (s.step())
+        rows.push_back({static_cast<int>(s.integer(0)), s.integer(1), s.integer(2), s.text(3)});
+    return rows;
+}
 std::optional<Media> Library::find_source(std::string_view source_key) {
     Statement s(impl_->db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM "
                            "media WHERE source_key=?1");

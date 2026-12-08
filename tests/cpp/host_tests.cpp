@@ -38,6 +38,95 @@
 class HostTests final : public QObject {
     Q_OBJECT
   private slots:
+    void caption_variants() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto settings_file = directory.path() + "/settings.json";
+        fim::write_settings(settings_file.toStdString(), fim::Settings{});
+        QFile settings(settings_file);
+        QVERIFY(settings.open(QIODevice::ReadOnly));
+        const auto saved_settings = settings.readAll();
+        settings.close();
+        {
+            fim::Library library((directory.path() + "/library.sqlite3").toStdString());
+            library.import_track({"exact", "Exact caption", ""}, {{{0, 1000, 2000, "networ"}}, {}});
+            library.import_track({"prefix", "Prefix caption", ""},
+                                 {{{0, 3000, 4000, "networking explained"}}, {}});
+            library.import_track({"spelling", "Spelling caption", ""},
+                                 {{{0, 5000, 6000, "meeps architecture"}}, {}});
+        }
+        fim::Host host(directory.path().toStdString());
+        fim::qt::Window window(host);
+        window.resize(1100, 720);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(host.settings().ready, 5000);
+        auto *query = window.findChild<QLineEdit *>("search");
+        auto *mode = window.findChild<QComboBox *>("searchMode");
+        auto *variants = window.findChild<QCheckBox *>("captionVariants");
+        auto *reason = window.findChild<QLabel *>("captionVariantsReason");
+        auto *results = window.findChild<QListView *>("results");
+        QVERIFY(query && mode && variants && reason && results);
+        QVERIFY(!variants->isEnabled());
+        QVERIFY(!variants->isChecked());
+        QCOMPARE(variants->accessibleName(), QString("Include caption variants"));
+        auto *accessible = QAccessible::queryAccessibleInterface(variants);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->role(), QAccessible::CheckBox);
+        query->setText("networ");
+        QTest::keyClick(query, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 1, 5000);
+        QVERIFY(variants->isEnabled());
+        QPersistentModelIndex selected(results->currentIndex());
+        QVERIFY(selected.isValid());
+        variants->setFocus();
+        window.activateWindow();
+        QTRY_VERIFY_WITH_TIMEOUT(variants->hasFocus(), 3000);
+        QTest::keyClick(variants, Qt::Key_Space);
+        QVERIFY(variants->isChecked());
+        QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 2, 5000);
+        QCOMPARE(results->currentIndex(), QModelIndex(selected));
+        QVERIFY(results->model()
+                    ->data(results->model()->index(1, 0), Qt::AccessibleTextRole)
+                    .toString()
+                    .contains("[prefix: networking]"));
+        query->setText("mips");
+        QTest::keyClick(query, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 1, 5000);
+        QVERIFY(results->model()
+                    ->data(results->model()->index(0, 0), Qt::AccessibleTextRole)
+                    .toString()
+                    .contains("[spelling: meeps]"));
+        if (const auto screenshot = qgetenv("FIM_VARIANTS_SCREENSHOT"); !screenshot.isEmpty())
+            QVERIFY(window.grab().save(QString::fromUtf8(screenshot)));
+        mode->setCurrentIndex(1);
+        QVERIFY(!variants->isChecked());
+        QVERIFY(!variants->isEnabled());
+        QVERIFY(reason->text().contains("outside Exact phrase"));
+        mode->setCurrentIndex(0);
+        query->setText("mips architecture");
+        QVERIFY(!variants->isEnabled());
+        query->setText("日本語");
+        QVERIFY(!variants->isEnabled());
+        std::vector<fim::SearchProjection> terminal;
+        QObject::connect(&host, &fim::Host::search_changed, &host, [&](const auto &p) {
+            if (!p.busy)
+                terminal.push_back(p);
+        });
+        host.search("mips", fim::SearchMode::all_words, 0, {}, true);
+        host.search("networking");
+        QTRY_COMPARE_WITH_TIMEOUT(terminal.size(), std::size_t(1), 5000);
+        QCOMPARE(terminal.back().query, std::string("networking"));
+        QCOMPARE(terminal.back().hits.front().matched_term, std::string("networking"));
+        terminal.clear();
+        host.search("mips", fim::SearchMode::all_words, 0, {}, true);
+        host.search(""); // Cancels the actual expansion worker and invalidates its ticket.
+        QCOMPARE(terminal.size(), std::size_t(1));
+        QTest::qWait(100);
+        QCOMPARE(terminal.size(), std::size_t(1));
+        QVERIFY(terminal.front().hits.empty());
+        QVERIFY(settings.open(QIODevice::ReadOnly));
+        QCOMPARE(settings.readAll(), saved_settings);
+    }
     void settings_storage() {
         QTemporaryDir directory;
         const auto filename = directory.path() + "/new-library/settings.json";

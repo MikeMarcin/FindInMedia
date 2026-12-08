@@ -16,6 +16,9 @@ struct SearchPage {
     std::vector<Hit> hits;
     bool has_more{};
     std::string warning;
+    std::size_t vocabulary_observations{};
+    std::size_t retrieval_probes{};
+    std::size_t candidate_passages{};
 };
 struct MediaPage {
     std::vector<Media> media;
@@ -37,6 +40,8 @@ class Library {
     Media media(MediaId id);
     std::vector<Cue> cues(MediaId id, int from = 0, std::size_t limit = 200);
     std::vector<Cue> all_cues(MediaId id);
+    std::vector<Cue> context_window(MediaId id, Milliseconds begin, Milliseconds end,
+                                    std::size_t limit = 8);
 
   private:
     struct Impl;

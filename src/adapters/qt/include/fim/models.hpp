@@ -30,8 +30,12 @@ template <class Row> class RowsModel : public QAbstractListModel {
         QString text;
         if constexpr (std::is_same_v<Row, Media>)
             text = q(row->title);
-        else
+        else {
             text = q(timecode(row->start_ms)) + " · " + q(row->title) + "\n" + q(row->text);
+            if (row->match_class != MatchClass::exact)
+                text += "\n[" + q(match_class_name(row->match_class)) + ": " +
+                        q(row->matched_term) + "]";
+        }
         if (role == Qt::DisplayRole || role == Qt::AccessibleTextRole)
             return text;
         if (role == Qt::ToolTipRole) {

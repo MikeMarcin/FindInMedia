@@ -51,6 +51,28 @@ int main() {
           "\"rollback networking\"");
     CHECK(fim::plan_query("term", fim::SearchMode::all_words, 0, 999).limit == fim::max_results);
     CHECK(rejects([] { fim::plan_query(std::string(513, 'x')); }));
+    CHECK(fim::caption_variants_eligible(" MIPS ", fim::SearchMode::all_words));
+    for (const auto *text :
+         {"mi", "mips architecture", "日本語", "\"mips\"", "mips*", "abcdefghijklmn"})
+        CHECK(rejects([&] { fim::plan_query(text, fim::SearchMode::all_words, 0, 100, true); }));
+    CHECK(rejects([] { fim::plan_query("mips", fim::SearchMode::phrase, 0, 100, true); }));
+    const auto variant_query = fim::plan_query("MIPS", fim::SearchMode::any_word, 0, 100, true);
+    const auto variants =
+        fim::plan_caption_variants(variant_query, {"meeps", "mops", "mps", "maps", "mips",
+                                                   "mipsology", "nips", "meeps", "mipsis"});
+    CHECK(variants.word == "mips");
+    CHECK(variants.spellings == std::vector<std::string>({"maps", "mops", "mps", "meeps"}));
+    std::vector<std::string> adversarial(fim::max_variant_vocabulary + 1, "nips");
+    adversarial.back() = "meeps";
+    const auto bounded = fim::plan_caption_variants(variant_query, adversarial);
+    CHECK(bounded.incomplete);
+    CHECK(bounded.spellings.empty());
+    const auto many = fim::plan_caption_variants(
+        fim::plan_query("mpst", fim::SearchMode::all_words, 0, 100, true),
+        {"mapst", "mepst", "mipst", "mopst", "mupst", "mypst", "mpast", "mpest", "mpist", "mpost",
+         "mpust", "mpyst"});
+    CHECK(many.spellings.size() == 8);
+    CHECK(many.incomplete);
     CHECK(fim::valid_utf8("中文 café λ"));
     CHECK(!fim::valid_utf8("\xc0\x80"));
     CHECK(!fim::valid_utf8("\xed\xa0\x80"));
@@ -126,12 +148,12 @@ int main() {
           "https://youtu.be/a", "https://youtube.com/playlist?list=bad%26id"})
         CHECK(rejects([&] { fim::plan_youtube_source(url); }));
     std::vector<fim::VideoSegment> selections{
-        {fim::plan_youtube_source("https://youtu.be/abcdefghijk"), 0, 600000},
-        {fim::plan_youtube_source("https://youtu.be/lmnopqrstuv"), 1000, 601000}};
+        {fim::plan_youtube_source("https://youtu.be/abcdefghijk").url, 0, 600000},
+        {fim::plan_youtube_source("https://youtu.be/lmnopqrstuv").url, 1000, 601000}};
     CHECK(fim::validate_pilot_selection(selections) == 1200000);
-    selections[1].source = selections[0].source;
+    selections[1].source_identity = selections[0].source_identity;
     CHECK(rejects([&] { fim::validate_pilot_selection(selections); }));
-    selections[1].source = fim::plan_youtube_source("https://youtu.be/lmnopqrstuv");
+    selections[1].source_identity = "sha256:original-local-asset";
     selections[0].end_ms = 1200001;
     CHECK(rejects([&] { fim::validate_pilot_selection(selections); }));
     selections[0].end_ms = 1200000;

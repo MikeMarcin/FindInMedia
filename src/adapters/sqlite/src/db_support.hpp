@@ -22,8 +22,8 @@ class Statement {
         check(sqlite3_bind_int64(stmt_, i, value), db_);
     }
     void bind(int i, std::string_view value) {
-        check(sqlite3_bind_text(stmt_, i, value.data(), static_cast<int>(value.size()),
-                                SQLITE_TRANSIENT),
+        check(sqlite3_bind_text(stmt_, i, value.empty() ? "" : value.data(),
+                                static_cast<int>(value.size()), SQLITE_TRANSIENT),
               db_);
     }
     bool step() {

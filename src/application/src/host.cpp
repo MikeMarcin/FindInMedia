@@ -58,6 +58,7 @@ struct Host::Impl {
     SearchMode last_mode{SearchMode::all_words};
     MediaId last_scope{};
     std::string last_source_scope;
+    bool last_caption_variants{};
 
     Impl(Host *host, std::string data)
         : owner(host), directory(std::move(data)), database(path(directory) / "library.sqlite3"),
@@ -142,7 +143,8 @@ struct Host::Impl {
         owner->load_library();
         owner->load_collections();
         if (!last_query.empty())
-            owner->search(last_query, last_mode, last_scope, last_source_scope);
+            owner->search(last_query, last_mode, last_scope, last_source_scope,
+                          last_caption_variants);
     }
 };
 Host::Host(std::string data_directory, QObject *parent)
@@ -245,11 +247,13 @@ void Host::refresh_media_tools() {
             emit host.settings_changed(current);
         });
 }
-void Host::search(std::string text, SearchMode mode, MediaId scope, std::string source_scope) {
+void Host::search(std::string text, SearchMode mode, MediaId scope, std::string source_scope,
+                  bool caption_variants) {
     impl_->last_query = text;
     impl_->last_mode = mode;
     impl_->last_scope = scope;
     impl_->last_source_scope = source_scope;
+    impl_->last_caption_variants = caption_variants;
     impl_->session.cancel(Channel::context);
     impl_->reads.cancel(Channel::context);
     emit context_changed({});
@@ -261,7 +265,8 @@ void Host::search(std::string text, SearchMode mode, MediaId scope, std::string 
     }
     Query query;
     try {
-        query = plan_query(text, mode, scope, impl_->settings.values.result_limit);
+        query =
+            plan_query(text, mode, scope, impl_->settings.values.result_limit, caption_variants);
     } catch (const Error &e) {
         impl_->session.cancel(Channel::search);
         impl_->reads.cancel(Channel::search);
@@ -532,5 +537,17 @@ void Host::open_media(MediaId id, Milliseconds time) {
 }
 void Host::cancel_operation() {
     impl_->writes.cancel(Channel::mutation);
+}
+void Host::open_source(std::string uri, Milliseconds time) {
+    Q_ASSERT(QThread::currentThread() == thread());
+    try {
+        if (uri.size() > 4096 || time < 0 || time > 604'800'000)
+            throw Error("Invalid source playback request");
+        time = playback_start(time, impl_->settings.values.playback_lead_in_seconds);
+        emit operation_changed(
+            {impl_->session.pending(Channel::mutation), false, open_playback(uri, time)});
+    } catch (const std::exception &e) {
+        emit operation_changed({impl_->session.pending(Channel::mutation), true, e.what()});
+    }
 }
 } // namespace fim

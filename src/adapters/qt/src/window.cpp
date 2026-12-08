@@ -1,5 +1,6 @@
 #include "fim/window.hpp"
 #include "fim/accessibility.hpp"
+#include "fim/chess_study.hpp"
 #include "fim/models.hpp"
 #include "fim/settings_window.hpp"
 #include "fim/youtube_dialog.hpp"
@@ -7,6 +8,7 @@
 #include <QAccessible>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
@@ -60,7 +62,11 @@ class HitDelegate final : public QStyledItemDelegate {
         heading_font.setBold(true);
         painter->setFont(heading_font);
         auto content = opt.rect.adjusted(12, 8, -12, -8);
-        const auto heading = q(timecode(hit->start_ms)) + "   " + q(hit->title);
+        const auto badge =
+            hit->match_class == MatchClass::exact
+                ? QString{}
+                : "  [" + q(match_class_name(hit->match_class)) + ": " + q(hit->matched_term) + "]";
+        const auto heading = q(timecode(hit->start_ms)) + badge + "   " + q(hit->title);
         painter->drawText(
             content.adjusted(0, 0, 0, -content.height() + opt.fontMetrics.height() + 3),
             Qt::AlignLeft | Qt::AlignVCenter,
@@ -102,6 +108,8 @@ struct Window::Impl {
     QTableView *transcript;
     QLineEdit *query;
     QComboBox *mode;
+    QCheckBox *caption_variants;
+    QLabel *variant_reason;
     QComboBox *source_scopes;
     QPushButton *previous_collections;
     QPushButton *next_collections;
@@ -135,6 +143,7 @@ struct Window::Impl {
     Settings preferences;
     bool preferences_ready{};
     QPointer<SettingsWindow> settings_window;
+    QPointer<ChessStudy> chess_window;
 
     Impl(Window *w, Host &h) : window(w), host(h) {
         window->setWindowTitle("FindInMedia");
@@ -171,6 +180,16 @@ struct Window::Impl {
         search_row->addWidget(mode);
         search_row->addWidget(search);
         root_layout->addLayout(search_row);
+        auto *variant_row = new QHBoxLayout;
+        caption_variants = new QCheckBox("&Include caption variants", root);
+        caption_variants->setObjectName("captionVariants");
+        caption_variants->setAccessibleName("Include caption variants");
+        variant_reason = label("", root);
+        variant_reason->setObjectName("captionVariantsReason");
+        variant_row->addWidget(caption_variants);
+        variant_row->addWidget(variant_reason, 1);
+        root_layout->addLayout(variant_row);
+        update_variant_eligibility();
         auto *splitter = new QSplitter(Qt::Horizontal, root);
         root_layout->addWidget(splitter, 1);
         auto *left = new QWidget(splitter);
@@ -338,6 +357,18 @@ struct Window::Impl {
         progress->hide();
         cancel->hide();
         auto *file = window->menuBar()->addMenu("&File");
+        auto *chess = file->addAction("Chess &study…");
+        chess->setObjectName("chessStudyAction");
+        chess->setShortcut(QKeySequence("Ctrl+Shift+K"));
+        QObject::connect(chess, &QAction::triggered, window, [this] {
+            if (!chess_window) {
+                chess_window = new ChessStudy(host, window);
+                chess_window->setAttribute(Qt::WA_DeleteOnClose);
+            }
+            chess_window->show();
+            chess_window->raise();
+            chess_window->activateWindow();
+        });
         import_action = file->addAction("&Import captions or media…");
         import_action->setShortcut(QKeySequence::Open);
         youtube_action = file->addAction("Import &YouTube…");
@@ -373,6 +404,7 @@ struct Window::Impl {
         debounce->setSingleShot(true);
         debounce->setInterval(220);
         QObject::connect(query, &QLineEdit::textChanged, window, [this] {
+            update_variant_eligibility();
             if (preferences.search_as_you_type)
                 debounce->start();
             else if (query->text().isEmpty())
@@ -382,6 +414,7 @@ struct Window::Impl {
         QObject::connect(search, &QPushButton::clicked, window, [this] { run_search(); });
         QObject::connect(debounce, &QTimer::timeout, window, [this] { run_search(); });
         QObject::connect(mode, &QComboBox::currentIndexChanged, window, [this] { run_search(); });
+        QObject::connect(caption_variants, &QCheckBox::toggled, window, [this] { run_search(); });
         QObject::connect(focus, &QAction::triggered, window, [this] {
             query->setFocus();
             query->selectAll();
@@ -624,11 +657,26 @@ struct Window::Impl {
         QAccessibleAnnouncementEvent announcement(status, single.left(350));
         QAccessible::updateAccessibility(&announcement);
     }
+    void update_variant_eligibility() {
+        const auto eligible = caption_variants_eligible(
+            query->text().toStdString(), static_cast<SearchMode>(mode->currentIndex()));
+        const QSignalBlocker block(caption_variants);
+        if (!eligible)
+            caption_variants->setChecked(false);
+        caption_variants->setEnabled(eligible);
+        const auto reason =
+            eligible ? "Adds unfinished words and bounded caption spellings."
+                     : "Requires one ASCII word of 3–12 characters, outside Exact phrase.";
+        variant_reason->setText(reason);
+        caption_variants->setAccessibleDescription(reason);
+        caption_variants->setToolTip(reason);
+    }
     void run_search() {
         debounce->stop();
+        update_variant_eligibility();
         operation_error = false;
         host.search(query->text().toStdString(), static_cast<SearchMode>(mode->currentIndex()),
-                    scope, source_scope);
+                    scope, source_scope, caption_variants->isChecked());
     }
     void import_files() {
         const auto files =

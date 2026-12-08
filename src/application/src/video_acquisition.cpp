@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <map>
 
 namespace fim {
@@ -69,6 +70,22 @@ qint64 files(const QString &directory) {
     }
     return size;
 }
+bool sha256(const QString &value) {
+    return value.size() == 64 && std::all_of(value.begin(), value.end(), [](QChar c) {
+               return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+           });
+}
+QString local_path(const QJsonObject &item) {
+    const auto path = item.value("local_path").toString();
+    QFileInfo file(path);
+    if (path.isEmpty() || !file.isAbsolute() || !file.isFile() || file.isSymLink() ||
+        file.canonicalFilePath() != QDir::cleanPath(path))
+        fail("invalid_asset",
+             "Local source must be an absolute regular file without symbolic links");
+    if (file.size() <= 0 || file.size() > 5 * gib)
+        fail("budget_exceeded", "Local asset must be nonempty and at most 5 GiB");
+    return path;
+}
 void cache_bounds(const QString &cache) {
     QDirIterator entries(cache, QDir::AllEntries | QDir::NoDotAndDotDot,
                          QDirIterator::Subdirectories);
@@ -89,11 +106,12 @@ void cache_bounds(const QString &cache) {
     }
 }
 QString hash(const QString &path, std::stop_token stop,
-             Clock::time_point deadline = Clock::time_point::max()) {
+             Clock::time_point deadline = Clock::time_point::max(), qint64 limit = gib) {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > gib)
-        fail("invalid_asset", "Asset is unavailable or exceeds 1 GiB");
+    if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > limit)
+        fail("invalid_asset", "Asset is unavailable or exceeds its byte limit");
     QCryptographicHash value(QCryptographicHash::Sha256);
+    qint64 observed{};
     while (!file.atEnd()) {
         if (stop.stop_requested())
             fail("cancelled", "Hashing cancelled");
@@ -102,12 +120,16 @@ QString hash(const QString &path, std::stop_token stop,
         auto bytes = file.read(1024 * 1024);
         if (bytes.isEmpty())
             fail("invalid_asset", "Could not read asset");
+        observed += bytes.size();
+        if (observed > limit)
+            fail("budget_exceeded", "Asset grew beyond its byte limit");
         value.addData(bytes);
     }
     return QString::fromLatin1(value.result().toHex());
 }
 QByteArray process(const QString &program, const QStringList &args, const QString &staging,
-                   Clock::time_point deadline, std::stop_token stop, const QString &cache = {}) {
+                   Clock::time_point deadline, std::stop_token stop, qint64 &diagnostics,
+                   const QString &cache = {}) {
     if (program.isEmpty())
         fail("tool_unavailable", "Required acquisition tool missing");
     if (stop.stop_requested())
@@ -126,10 +148,11 @@ QByteArray process(const QString &program, const QStringList &args, const QStrin
             child.waitForFinished(50);
             auto out = child.readAllStandardOutput(), err = child.readAllStandardError();
             observed += out.size() + err.size();
+            diagnostics += out.size() + err.size();
             output += out;
             tail = (tail + err).right(4096);
-            if (observed > 1024 * 1024)
-                fail("budget_exceeded", "Tool output exceeds 1 MiB");
+            if (observed > 1024 * 1024 || diagnostics > 1024 * 1024)
+                fail("budget_exceeded", "Aggregate acquisition tool output exceeds 1 MiB");
             if (stop.stop_requested())
                 fail("cancelled", "Acquisition cancelled");
             if (Clock::now() >= deadline)
@@ -153,10 +176,11 @@ QByteArray process(const QString &program, const QStringList &args, const QStrin
         }
         auto out = child.readAllStandardOutput(), err = child.readAllStandardError();
         observed += out.size() + err.size();
+        diagnostics += out.size() + err.size();
         output += out;
         tail = (tail + err).right(4096);
-        if (observed > 1024 * 1024)
-            fail("budget_exceeded", "Tool output exceeds 1 MiB");
+        if (observed > 1024 * 1024 || diagnostics > 1024 * 1024)
+            fail("budget_exceeded", "Aggregate acquisition tool output exceeds 1 MiB");
         if (stop.stop_requested())
             fail("cancelled", "Acquisition cancelled");
         if (!cache.isEmpty())
@@ -182,33 +206,47 @@ QString probe_tool(std::string_view override) {
     return found;
 }
 QJsonObject inspect(const QString &path, const QString &probe, qint64 end,
-                    Clock::time_point deadline, std::stop_token stop) {
-    auto bytes = process(probe,
-                         {"-v", "error", "-select_streams", "v:0", "-show_entries",
-                          "stream=width,height,time_base,start_time,duration:format=duration",
-                          "-of", "json", path},
-                         {}, std::min(deadline, Clock::now() + std::chrono::seconds(90)), stop);
+                    Clock::time_point deadline, std::stop_token stop, qint64 &diagnostics,
+                    qint64 offset = 0, bool local = false) {
+    auto bytes = process(
+        probe,
+        {"-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height,time_base,start_time,duration:format=duration", "-of", "json", path},
+        {}, std::min(deadline, Clock::now() + std::chrono::seconds(90)), stop, diagnostics);
     QJsonParseError error;
     auto doc = QJsonDocument::fromJson(bytes, &error);
     auto streams = doc.object().value("streams").toArray();
     if (error.error != QJsonParseError::NoError || streams.size() != 1)
         fail("decoder_failure", "No valid video stream");
     auto stream = streams[0].toObject();
-    auto duration = stream.value("duration").toString().toDouble();
-    if (duration <= 0)
-        duration = doc.object().value("format").toObject().value("duration").toString().toDouble();
+    bool duration_ok{};
+    auto duration = stream.value("duration").toString().toDouble(&duration_ok);
+    if (!duration_ok || duration <= 0)
+        duration = doc.object()
+                       .value("format")
+                       .toObject()
+                       .value("duration")
+                       .toString()
+                       .toDouble(&duration_ok);
     bool start_ok{};
     auto start = stream.value("start_time").toString().toDouble(&start_ok);
     const auto width = stream.value("width").toInt(), height = stream.value("height").toInt();
-    if (!start_ok || !std::isfinite(start) || std::abs(start) > .25 || !std::isfinite(duration) ||
-        duration * 1000 < end || width <= 0 || height <= 0 || width > 1920 || height > 1080 ||
-        stream.value("time_base").toString().isEmpty())
-        fail("source_clock_unverified",
-             "Video dimensions, duration or original zero-based clock invalid");
+    const auto time_base = stream.value("time_base").toString().split('/');
+    bool numerator_ok{}, denominator_ok{};
+    const auto numerator = time_base.size() == 2 ? time_base[0].toLongLong(&numerator_ok) : 0;
+    const auto denominator = time_base.size() == 2 ? time_base[1].toLongLong(&denominator_ok) : 0;
+    if (!start_ok || !std::isfinite(start) || start < 0 || (!local && std::abs(start) > 1e-6) ||
+        !duration_ok || !std::isfinite(duration) || duration <= 0 ||
+        duration * 1000 >= static_cast<double>(std::numeric_limits<qint64>::max() - offset) ||
+        duration * 1000 + offset < end || width <= 0 || height <= 0 || width > 3840 ||
+        height > 2160 || !numerator_ok || !denominator_ok || numerator <= 0 || denominator <= 0)
+        fail("source_clock_unverified", "Video dimensions, duration or presentation clock invalid");
     stream["duration_ms"] = static_cast<qint64>(duration * 1000);
-    stream["source_offset_ms"] = 0;
-    stream["clock_basis"] =
-        "whole selected video, original video timeline; no segment cutting or timestamp reset";
+    stream["source_offset_ms"] = offset;
+    stream["clock_basis"] = local ? "source_ms = (asset_pts_seconds - start_time_seconds) * 1000 + "
+                                    "source_offset_ms; owner-declared local mapping"
+                                  : "whole selected video, original video timeline; no segment "
+                                    "cutting or timestamp reset";
     return stream;
 }
 } // namespace
@@ -225,13 +263,31 @@ std::string acquire_pilot_sources(const std::filesystem::path &selection,
     if (selections.size() < 2 || selections.size() > 3)
         fail("invalid_selection", "Pilot requires 2–3 explicit selections");
     std::vector<VideoSegment> segments;
+    qint64 local_bytes{};
     for (const auto &value : selections) {
         auto item = value.toObject();
-        auto url = plan_youtube_source(item.value("url").toString().toStdString());
-        segments.push_back({url, integer(item, "start_ms"), integer(item, "end_ms")});
-        if (item.value("source_url").toString().isEmpty() ||
-            item.value("snapshot").toString().size() != 64)
-            fail("invalid_selection", "Each selection needs frozen discovery source/snapshot");
+        const auto start = integer(item, "start_ms"), end = integer(item, "end_ms");
+        if (item.contains("local_path")) {
+            if (item.contains("url") || !sha256(item.value("sha256").toString()))
+                fail("invalid_selection",
+                     "A local selection needs a SHA-256 hash and no download URL");
+            const auto offset = integer(item, "source_offset_ms");
+            if (start < offset)
+                fail("source_clock_unverified",
+                     "Selected interval precedes the declared local offset");
+            const auto path = local_path(item);
+            local_bytes += QFileInfo(path).size();
+            if (local_bytes > 5 * gib)
+                fail("budget_exceeded", "Referenced local assets exceed 5 GiB");
+            segments.push_back(
+                {"sha256:" + item.value("sha256").toString().toStdString(), start, end});
+        } else {
+            auto source = plan_youtube_source(item.value("url").toString().toStdString());
+            if (source.kind != SourceKind::video || item.value("source_url").toString().isEmpty() ||
+                !sha256(item.value("snapshot").toString()))
+                fail("invalid_selection", "Each video needs frozen discovery source/snapshot");
+            segments.push_back({source.url, start, end});
+        }
     }
     validate_pilot_selection(segments);
     const auto fingerprint = QString::fromLatin1(
@@ -241,11 +297,20 @@ std::string acquire_pilot_sources(const std::filesystem::path &selection,
     const auto root = QString::fromStdString(cache.string()) + "/" + fingerprint;
     if (!QDir().mkpath(root))
         fail("disk_full", "Could not create selected cache");
+    QStorageInfo storage(root);
+    if (!storage.isValid() || storage.bytesAvailable() < 2 * gib)
+        fail("disk_full", "Acquisition requires 2 GiB free working disk");
     QLockFile lock(root + "/.acquisition.lock");
     lock.setStaleLockTime(0);
     if (!lock.tryLock())
         fail("acquisition_busy", "Selected acquisition already has a writer");
     cache_bounds(QString::fromStdString(cache.string()));
+    auto retained_bytes = local_bytes;
+    for (qsizetype index = 0; index < selections.size(); ++index)
+        if (!selections[index].toObject().contains("local_path"))
+            retained_bytes += QFileInfo(root + "/" + QString::number(index) + ".mp4").size();
+    if (retained_bytes > 5 * gib)
+        fail("budget_exceeded", "Selected source assets exceed 5 GiB");
     const auto checkpoint = root + "/acquisition.json";
     QJsonObject state;
     if (QFile::exists(checkpoint)) {
@@ -271,11 +336,16 @@ std::string acquire_pilot_sources(const std::filesystem::path &selection,
     const auto executable =
         downloader.empty() ? q(discover_media_tools().downloader) : q(downloader);
     const auto ffprobe = probe_tool(probe);
+    auto diagnostics = state.contains("diagnostic_bytes") ? integer(state, "diagnostic_bytes") : 0;
+    if (diagnostics > 1024 * 1024)
+        fail("budget_exceeded", "Acquisition diagnostic budget exhausted");
     std::map<std::string, SourcePage> pages;
     for (qsizetype index = 0; index < selections.size(); ++index) {
         auto item = selections[index].toObject();
         auto asset = assets[index].toObject();
-        const auto destination = root + "/" + QString::number(index) + ".mp4";
+        const auto local = item.contains("local_path");
+        const auto destination =
+            local ? local_path(item) : root + "/" + QString::number(index) + ".mp4";
         const auto elapsed = integer(state, "elapsed_ms");
         if (elapsed + 120000 >= wall_budget)
             fail("budget_exceeded", "Acquisition cumulative budget exhausted");
@@ -290,42 +360,70 @@ std::string acquire_pilot_sources(const std::filesystem::path &selection,
             const auto deadline = began + std::chrono::milliseconds(wall_budget - elapsed);
             if (asset.value("selection") != selections[index])
                 fail("source_changed", "Checkpoint selection changed");
+            const auto local_hash = local ? hash(destination, stop, deadline, 5 * gib) : QString{};
+            if (local && local_hash != item.value("sha256").toString())
+                fail("source_changed", "Local source bytes differ from the selected SHA-256");
             if (asset.value("state") == "complete") {
-                if (hash(destination, stop, deadline) != asset.value("sha256").toString())
+                if (asset.value("path") != destination ||
+                    (local ? local_hash : hash(destination, stop, deadline)) !=
+                        asset.value("sha256").toString())
                     fail("source_changed",
                          "Retained asset hash changed; prior acquisition is not reusable");
             } else {
-                if (!state.contains("tools")) {
-                    const auto yt_version =
-                        process(executable, {"--version"}, {},
-                                std::min(deadline, Clock::now() + std::chrono::seconds(5)), stop)
-                            .trimmed();
+                auto tools = state.value("tools").toObject();
+                if (!tools.contains("probe")) {
                     const auto probe_version =
                         process(ffprobe, {"-version"}, {},
-                                std::min(deadline, Clock::now() + std::chrono::seconds(5)), stop)
+                                std::min(deadline, Clock::now() + std::chrono::seconds(5)), stop,
+                                diagnostics)
                             .split('\n')
                             .front();
-                    state["tools"] =
-                        QJsonObject{{"downloader", executable},
-                                    {"downloader_version", QString::fromUtf8(yt_version).left(256)},
-                                    {"probe", ffprobe},
-                                    {"probe_version", QString::fromUtf8(probe_version).left(256)}};
-                    save(checkpoint, state);
+                    tools["probe"] = ffprobe;
+                    tools["probe_version"] = QString::fromUtf8(probe_version).left(256);
                 }
-                const auto source = item.value("source_url").toString().toStdString();
-                if (!pages.contains(source))
-                    pages.emplace(source, expand_youtube_source(source, false, stop, downloader));
-                const auto &page = pages.at(source);
-                const auto canonical =
-                    plan_youtube_source(item.value("url").toString().toStdString());
-                if (page.snapshot != item.value("snapshot").toString().toStdString() ||
-                    std::none_of(page.entries.begin(), page.entries.end(),
-                                 [&](const SourceEntry &e) { return e.source == canonical; }))
-                    fail("source_changed", "Frozen discovery membership changed");
-                QTemporaryDir staging(root + "/.staging-XXXXXX");
-                if (!staging.isValid())
-                    fail("disk_full", "Could not create acquisition staging");
-                process(executable,
+                if (local) {
+                    auto clock =
+                        inspect(destination, ffprobe, integer(item, "end_ms"), deadline, stop,
+                                diagnostics, integer(item, "source_offset_ms"), true);
+                    // Probe effects cannot silently change the selected byte identity.
+                    if (hash(destination, stop, deadline, 5 * gib) !=
+                        item.value("sha256").toString())
+                        fail("source_changed", "Local source changed during validation");
+                    asset["state"] = "complete";
+                    asset["sha256"] = item.value("sha256");
+                    asset["bytes"] = QFileInfo(destination).size();
+                    asset["path"] = destination;
+                    asset["clock"] = clock;
+                    asset["storage"] = "external local reference; no video copy";
+                    asset.remove("error");
+                } else {
+                    if (!tools.contains("downloader")) {
+                        const auto yt_version =
+                            process(executable, {"--version"}, {},
+                                    std::min(deadline, Clock::now() + std::chrono::seconds(5)),
+                                    stop, diagnostics)
+                                .trimmed();
+                        tools["downloader"] = executable;
+                        tools["downloader_version"] = QString::fromUtf8(yt_version).left(256);
+                    }
+                    state["tools"] = tools;
+                    save(checkpoint, state);
+                    const auto source = item.value("source_url").toString().toStdString();
+                    if (!pages.contains(source))
+                        pages.emplace(source,
+                                      expand_youtube_source(source, false, stop, downloader));
+                    const auto &page = pages.at(source);
+                    const auto canonical =
+                        plan_youtube_source(item.value("url").toString().toStdString());
+                    if (page.snapshot != item.value("snapshot").toString().toStdString() ||
+                        std::none_of(page.entries.begin(), page.entries.end(),
+                                     [&](const SourceEntry &e) { return e.source == canonical; }))
+                        fail("source_changed", "Frozen discovery membership changed");
+                    QTemporaryDir staging(root + "/.staging-XXXXXX");
+                    if (!staging.isValid())
+                        fail("disk_full", "Could not create acquisition staging");
+                    process(
+                        executable,
                         {"--ignore-config",
                          "--no-playlist",
                          "--no-progress",
@@ -346,30 +444,41 @@ std::string acquire_pilot_sources(const std::filesystem::path &selection,
                          staging.path() + "/video.mp4",
                          "--",
                          q(canonical.url)},
-                        staging.path(), deadline, stop, QString::fromStdString(cache.string()));
-                const auto path = staging.path() + "/video.mp4";
-                auto identity = hash(path, stop, deadline);
-                auto clock = inspect(path, ffprobe, integer(item, "end_ms"), deadline, stop);
-                const auto selected =
-                    std::find_if(page.entries.begin(), page.entries.end(),
-                                 [&](const SourceEntry &e) { return e.source == canonical; });
-                if (!selected->duration ||
-                    std::abs(clock.value("duration_ms").toInteger() - *selected->duration) > 2000)
-                    fail("source_clock_unverified",
-                         "Whole asset duration differs from frozen source metadata");
-                if (QFile::exists(destination)) {
-                    // Orphan publication from a crash is reused only when its bytes match this
-                    // completed attempt.
-                    if (hash(destination, stop, deadline) != identity)
-                        fail("source_changed", "Uncommitted destination differs");
-                } else if (!QFile::rename(path, destination))
-                    fail("disk_full", "Could not publish completed asset");
-                asset["state"] = "complete";
-                asset["sha256"] = identity;
-                asset["bytes"] = QFileInfo(destination).size();
-                asset["path"] = destination;
-                asset["clock"] = clock;
-                asset.remove("error");
+                        staging.path(), deadline, stop, diagnostics,
+                        QString::fromStdString(cache.string()));
+                    const auto path = staging.path() + "/video.mp4";
+                    auto identity = hash(path, stop, deadline);
+                    auto selected_bytes = local_bytes + QFileInfo(path).size();
+                    for (qsizetype other = 0; other < selections.size(); ++other)
+                        if (other != index && !selections[other].toObject().contains("local_path"))
+                            selected_bytes +=
+                                QFileInfo(root + "/" + QString::number(other) + ".mp4").size();
+                    if (selected_bytes > 5 * gib)
+                        fail("budget_exceeded", "Selected source assets exceed 5 GiB");
+                    auto clock = inspect(path, ffprobe, integer(item, "end_ms"), deadline, stop,
+                                         diagnostics);
+                    const auto selected =
+                        std::find_if(page.entries.begin(), page.entries.end(),
+                                     [&](const SourceEntry &e) { return e.source == canonical; });
+                    if (!selected->duration || std::abs(clock.value("duration_ms").toInteger() -
+                                                        *selected->duration) > 2000)
+                        fail("source_clock_unverified",
+                             "Whole asset duration differs from frozen source metadata");
+                    if (QFile::exists(destination)) {
+                        // Orphan publication from a crash is reused only when its bytes match this
+                        // completed attempt.
+                        if (hash(destination, stop, deadline) != identity)
+                            fail("source_changed", "Uncommitted destination differs");
+                    } else if (!QFile::rename(path, destination))
+                        fail("disk_full", "Could not publish completed asset");
+                    asset["state"] = "complete";
+                    asset["sha256"] = identity;
+                    asset["bytes"] = QFileInfo(destination).size();
+                    asset["path"] = destination;
+                    asset["clock"] = clock;
+                    asset.remove("error");
+                }
+                state["tools"] = tools;
             }
         } catch (const std::exception &error) {
             asset["state"] = stop.stop_requested() ? "cancelled" : "failed";
@@ -379,6 +488,7 @@ std::string acquire_pilot_sources(const std::filesystem::path &selection,
         const auto actual =
             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began).count();
         state["elapsed_ms"] = std::min<qint64>(wall_budget, elapsed + actual);
+        state["diagnostic_bytes"] = diagnostics;
         state["assets"] = assets;
         save(checkpoint, state);
         if (asset.value("state") != "complete")

@@ -1,0 +1,16 @@
+---
+schema: "implement-rfc.card.v1"
+id: "FIM-0010"
+title: "Query retained observations with conservative state and repair semantics"
+status: "Done"
+rfcs: ["RFC-FIM-0007"]
+depends_on: ["FIM-0009"]
+metadata: {"milestone_plan": {"id": "chess-video-pilot", "path": "docs/rfcs/plans/chess-video-pilot/milestone-plan.json"}}
+acceptance: [{"criterion": "RFC-FIM-0007:AC02", "outcome": "pass", "revision": "26399786eb6384a48f45876ab82b0f79709930ca", "evidence": {"kind": "artifact", "detail": "Public original import/query/review retains independent caption-free UUID source/asset identities, explicit unknown/known-none hidden fields and affine source clock; caption schema1 unchanged and foreign/newer roots protected byte-for-byte. Candidate/evidence: build/verification/all-rfc-2026-10-06/retained-query/{candidate-files,verification}.json"}}, {"criterion": "RFC-FIM-0007:AC03", "outcome": "pass", "revision": "26399786eb6384a48f45876ab82b0f79709930ca", "evidence": {"kind": "artifact", "detail": "All 25 authored original cases exercised through 75 exact/FEN-identity/placement checks, related declaration, literal noncapturable EP, orientation/conflict/partial negatives and bounded frozen scope/keyset pages. Candidate/evidence: build/verification/all-rfc-2026-10-06/retained-query/{candidate-files,verification}.json"}}, {"criterion": "RFC-FIM-0007:AC04", "outcome": "pass", "revision": "26399786eb6384a48f45876ab82b0f79709930ca", "evidence": {"kind": "artifact", "detail": "Five adjacent original samples collapse; separated backtrack/reset and unknown-gap remain separate. Orthodox single-ply transition evidence is limited to immediately prior dwell; conservative purpose is unknown. No caption board inference. Candidate/evidence: build/verification/all-rfc-2026-10-06/retained-query/{candidate-files,verification}.json"}}, {"criterion": "RFC-FIM-0007:AC05", "outcome": "pass", "revision": "26399786eb6384a48f45876ab82b0f79709930ca", "evidence": {"kind": "artifact", "detail": "Restart/config drift, failed publication, cancellation, stale cursor/base/watermark, anchor descendants, correction reversal, three-way split/merge lineage, raw immutability, missing cache and stale context pass through public CLI and worker/SQLite tests. Candidate/evidence: build/verification/all-rfc-2026-10-06/retained-query/{candidate-files,verification}.json"}}]
+---
+
+# Retained position query
+
+Implement the [index contract](../../rfcs/amendments/chess-video-pilot-a01/specifications/index-contract.md) with original observation fixtures and public import/query/review JSON in disposable Qt roots. Own [partial state](../../rfcs/RFC-FIM-0007-observed-chess-index.md#ac02), [match policy](../../rfcs/RFC-FIM-0007-observed-chess-index.md#ac03), [repeated/branch provenance](../../rfcs/RFC-FIM-0007-observed-chess-index.md#ac04) and [version/correction/restart](../../rfcs/RFC-FIM-0007-observed-chess-index.md#ac05). Exercise complete/partial hidden fields, clocks/transpositions, caption-free sources, stale bindings, correction descendants, stale cursors and atomic failed publication. No decoder/model proof is inferred from original fixtures. See [canonical plan](../../rfcs/plans/chess-video-pilot/milestone-plan.json).
+
+Add canonical video/playlist/channel retained-scope filters using frozen membership and source IDs, without live network effects during query.

@@ -40,6 +40,12 @@ with tempfile.TemporaryDirectory(prefix='fim-youtube-test-') as name:
     assert len(hits.splitlines()) == 2 and '00:02' in hits
     assert len(run('search', 'rollback', '--scope-channel', 'https://www.youtube.com/channel/UCfixture').stdout.splitlines()) == 2
     assert len(run('search', 'rollback', '--scope-video', 'https://youtu.be/abcdefghijk').stdout.splitlines()) == 1
+    for option, url, count in [('--scope-playlist', playlist, 2),
+                               ('--scope-channel', 'https://www.youtube.com/channel/UCfixture', 2),
+                               ('--scope-video', 'https://youtu.be/abcdefghijk', 1)]:
+        assert not run('search', 'rollb', option, url).stdout
+        recovered = run('search', 'rollb', '--caption-variants', option, url).stdout.splitlines()
+        assert len(recovered) == count and all(hit.endswith('\tprefix\trollback') for hit in recovered)
     run('search', 'rollback', '--scope-playlist', 'https://www.youtube.com/playlist?list=PLunknown', ok=False)
     again = json.loads(run('import-youtube', playlist, '--limit', '2', '--downloader', str(fixture), '--json').stdout)
     assert again['skipped'] == 2 and again['imported'] == 0
@@ -83,11 +89,20 @@ with tempfile.TemporaryDirectory(prefix='fim-youtube-test-') as name:
     plan['selections'][0]['end_ms'] = 6000
     plan['selections'][1]['url'] = page['entries'][1]['url']
     acquisition.write_text(json.dumps(plan))
-    for fault, code in [('large','budget_exceeded'), ('clock','source_clock_unverified')]:
+    for fault, code in [('large','budget_exceeded'), ('clock','source_clock_unverified'),
+                        ('duration-mismatch','source_clock_unverified'),
+                        ('probe-flood','budget_exceeded')]:
         env = dict(os.environ, FIM_VIDEO_FAULT=fault)
         failed = json.loads(run('source','acquire','--selection',str(acquisition),'--downloader',str(fixture),'--probe',str(fixture),'--json',data=root/fault,env=env,ok=False).stdout)
         assert not failed['complete'] and code in failed['assets'][0]['error']
         assert not list((root/fault/'chess-acquisition').rglob('*.mp4'))
+    stale_plan = json.loads(json.dumps(plan))
+    stale_plan['selections'][0]['snapshot'] = '0' * 64
+    acquisition.write_text(json.dumps(stale_plan))
+    stale_acquisition = json.loads(run('source','acquire','--selection',str(acquisition),'--downloader',str(fixture),'--probe',str(fixture),'--json',data=root/'stale-membership',ok=False).stdout)
+    assert 'source_changed' in stale_acquisition['assets'][0]['error']
+    assert not list((root/'stale-membership'/'chess-acquisition').rglob('*.mp4'))
+    acquisition.write_text(json.dumps(plan))
     hanging = subprocess.Popen([str(exe),'--data-dir',str(root/'cancel'),'source','acquire','--selection',str(acquisition),'--downloader',str(fixture),'--probe',str(fixture),'--json'],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(os.environ,FIM_VIDEO_FAULT='hang'))
     time.sleep(.5)
     began = time.monotonic()
@@ -119,5 +134,8 @@ with tempfile.TemporaryDirectory(prefix='fim-youtube-test-') as name:
     assert 'stale' in stale.stderr
     stale_hits = stale.stdout.splitlines()
     assert len(stale_hits) == 2 and ids[0][0] not in {int(hit.split('\t')[0]) for hit in stale_hits}
+    stale_variants = run('search', 'rollb', '--caption-variants', '--scope-playlist', playlist)
+    assert 'stale' in stale_variants.stderr
+    assert ids[0][0] not in {int(hit.split('\t')[0]) for hit in stale_variants.stdout.splitlines()}
     catalog.close(); db.close()
 print('YouTube public CLI contracts pass')

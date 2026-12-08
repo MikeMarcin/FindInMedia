@@ -76,4 +76,12 @@ A scoped closeout records exact implementation/config/label identities, all gate
 
 ## Work and implementation handoff
 
-[Corpus/integration](../issues/10-backlog/FIM-0009-corpus-integration.md), [extraction](../issues/10-backlog/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) own the proof work. [Pilot closeout](../issues/10-backlog/FIM-0014-pilot-closeout.md) covers this RFC in full. See the [canonical plan](plans/chess-video-pilot/milestone-plan.json), [generated view](../MILESTONES.md) and [future entrypoint](amendments/chess-video-pilot-a01/IMPLEMENTATION_PROMPT.md).
+[Corpus/integration](../issues/60-done/FIM-0009-corpus-integration.md), [extraction](../issues/50-blocked/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) own the proof work. [Pilot closeout](../issues/10-backlog/FIM-0014-pilot-closeout.md) covers this RFC in full. See the [canonical plan](plans/chess-video-pilot/milestone-plan.json), [generated view](../MILESTONES.md) and [future entrypoint](amendments/chess-video-pilot-a01/IMPLEMENTATION_PROMPT.md).
+
+## Native study engineering projection, 2026-10-09
+
+The independent fixture-backed native study implementation is recorded in the
+[chess pilot closeout](chess-video-pilot-closeout.md). It does not accept M2, the
+full study/qualification milestone or either RFC. Real foreground interaction,
+independent calibration/holdout qualification and the disclosed low-coverage
+limitations remain pending. FIM-0012/FIM-0013/FIM-0014 retain their broader gates.

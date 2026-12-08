@@ -1,0 +1,3957 @@
+{
+  "schema": "findinmedia.chess-observations.v1",
+  "origin": "original-synthetic",
+  "source": {
+    "source_id": "035c4929-3cd9-563d-85d3-cd687720a5a1",
+    "title": "Original retained match cases; no footage",
+    "creator": "FindInMedia original fixtures",
+    "canonical_url": "https://www.youtube.com/watch?v=abcdefghijk",
+    "playback_uri": "https://www.youtube.com/watch?v=abcdefghijk"
+  },
+  "asset": {
+    "asset_id": "d0ff9b2c-870c-55f8-8bc8-e6bd1d15f685",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "original_duration_ms": 60000,
+    "reference": "original-values:no-media-bytes",
+    "time_map": {
+      "kind": "affine",
+      "verified": true,
+      "decoder_origin_ms": 0,
+      "source_offset_ms": 0
+    },
+    "access_basis": "original hand-authored positions",
+    "analysis_basis": "deterministic contract verification",
+    "cache_basis": "no media bytes or crops",
+    "evidence_ref": "match-cases.json original author-declared states",
+    "retention_policy": "disposable-fixture"
+  },
+  "run": {
+    "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+    "extractor_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "model_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "config_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "rules_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "tool_version": "original-fixture-v1",
+    "build_version": "original-contract-v1",
+    "checkpoint": "complete original values",
+    "budget": {
+      "observations": 25,
+      "source_bytes": 0,
+      "elapsed_ms": 0
+    }
+  },
+  "segments": [
+    {
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "start_ms": 0,
+      "end_ms": 30000,
+      "layout": "original-digital-board",
+      "layout_version": "original-v1",
+      "split": "original-fixture"
+    },
+    {
+      "segment_id": "71fe0c60-2b88-5e6d-810e-2ab02b28314a",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "start_ms": 30000,
+      "end_ms": 60000,
+      "layout": "original-digital-board",
+      "layout_version": "original-v1",
+      "split": "original-fixture"
+    }
+  ],
+  "episodes": [
+    {
+      "episode_id": "1439018f-a676-5aeb-8657-47f0443957a8",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 0,
+      "end_ms": 1000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "6a1972a3-e39a-54e9-a0cb-e3ce84e40b3a",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 1000,
+      "end_ms": 2000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "f00c1c1a-1c42-583e-817f-d1753e74b53f",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 2000,
+      "end_ms": 3000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "bea7e0aa-b78c-55d7-8be9-6ba76339f185",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 3000,
+      "end_ms": 4000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "ecfe0220-6b82-56bb-975c-0f08c3695551",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 4000,
+      "end_ms": 5000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "9c004d57-f966-593a-b5b6-99e690858b1e",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 5000,
+      "end_ms": 6000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "a2020c4f-472b-5373-bdce-72a2bc238e4f",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 6000,
+      "end_ms": 7000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "249ce84e-028c-5d66-ae01-7657af8767cb",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 7000,
+      "end_ms": 8000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "e846f6d2-bb50-588e-817d-7059b30b80a2",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 8000,
+      "end_ms": 9000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "0195e94e-56af-5beb-adfa-2c76946dd484",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 9000,
+      "end_ms": 10000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "c9cc58f1-7e59-50dd-a38e-982f68cebd42",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 10000,
+      "end_ms": 11000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "901ea136-fc94-5a55-b16d-47ce3aabd4b8",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 11000,
+      "end_ms": 12000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "6eab55d0-f1be-5388-a2f4-a34bc4990a5b",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 12000,
+      "end_ms": 13000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "3b792a73-9f60-574a-9d72-aa3786964cc8",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 13000,
+      "end_ms": 14000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "0ab30a2f-c844-5ade-affd-d6975414633b",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 14000,
+      "end_ms": 15000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "caee6757-e50a-5019-96fc-2b8d483b3a55",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 15000,
+      "end_ms": 16000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "48d48f81-c38e-5909-8276-740121c4de5e",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 16000,
+      "end_ms": 17000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "25a8e38b-07a2-56ab-b886-bdd38c464859",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 17000,
+      "end_ms": 18000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "006bda1b-5daa-5a84-9778-42e161dd12b4",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 18000,
+      "end_ms": 19000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "011fbf50-1a1d-5b68-9786-f89cef4d0d22",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 19000,
+      "end_ms": 20000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "fe4876b9-3b0a-53da-a5d0-613232f65ca1",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 20000,
+      "end_ms": 21000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "ede5de57-854b-59f1-8df8-06d8154f6dee",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 21000,
+      "end_ms": 22000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "593b2f9a-3cef-5841-85b3-aae840f95c0d",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 22000,
+      "end_ms": 23000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "c8945481-b67f-5b34-9b5a-61be632c395a",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 23000,
+      "end_ms": 24000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    },
+    {
+      "episode_id": "40b51776-c1d9-5fae-9236-84fb81e95514",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "track_id": "main",
+      "start_ms": 24000,
+      "end_ms": 25000,
+      "boundary_reason": "original-case",
+      "purpose": "unknown",
+      "purpose_status": "unknown"
+    }
+  ],
+  "observations": [
+    {
+      "observation_id": "2e7c6069-eee6-519e-9ecf-285e472ab084",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "1439018f-a676-5aeb-8657-47f0443957a8",
+      "decoder_pts_ms": 0,
+      "source_pts_ms": 0,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:same-complete-state"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:same-complete-state"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:same-complete-state"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:same-complete-state"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:same-complete-state"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:same-complete-state"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "25c41fd2-49a5-56ed-94de-bfd08dc31891",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "6a1972a3-e39a-54e9-a0cb-e3ce84e40b3a",
+      "decoder_pts_ms": 1000,
+      "source_pts_ms": 1000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/ppp1pppp/8/3p4/8/5NP1/PPPPPP1P/RNBQKB1R",
+          "side_to_move": "b",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 1,
+          "fullmove_number": 2
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:transposition-different-clock"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:transposition-different-clock"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:transposition-different-clock"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:transposition-different-clock"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:transposition-different-clock"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:transposition-different-clock"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          ".",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "N",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "7c564706-7af9-555b-b1b5-dd34b87645b5",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "f00c1c1a-1c42-583e-817f-d1753e74b53f",
+      "decoder_pts_ms": 2000,
+      "source_pts_ms": 2000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "b",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:side-to-move-conflict"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:side-to-move-conflict"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:side-to-move-conflict"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:side-to-move-conflict"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:side-to-move-conflict"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:side-to-move-conflict"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "f5eb9ead-1a30-58de-8979-5da9e32c0863",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "bea7e0aa-b78c-55d7-8be9-6ba76339f185",
+      "decoder_pts_ms": 3000,
+      "source_pts_ms": 3000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-known-none-conflict"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-known-none-conflict"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-known-none-conflict"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-known-none-conflict"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-known-none-conflict"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-known-none-conflict"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "e469450d-1cee-53b2-b99c-5085d6fc6b43",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "ecfe0220-6b82-56bb-975c-0f08c3695551",
+      "decoder_pts_ms": 4000,
+      "source_pts_ms": 4000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-subset-conflict"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-subset-conflict"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-subset-conflict"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-subset-conflict"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-subset-conflict"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:castling-subset-conflict"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "df96071d-2ebd-5611-ac7c-213c2cf34e43",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "9c004d57-f966-593a-b5b6-99e690858b1e",
+      "decoder_pts_ms": 5000,
+      "source_pts_ms": 5000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": null,
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-turn"
+            ]
+          },
+          "side_to_move": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-turn"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-turn"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-turn"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-turn"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "64b52f86-1017-5fbc-9d5a-5b4ad898a33a",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "a2020c4f-472b-5373-bdce-72a2bc238e4f",
+      "decoder_pts_ms": 6000,
+      "source_pts_ms": 6000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": null,
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-castling"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-castling"
+            ]
+          },
+          "castling": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-castling"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-castling"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-castling"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "0b665b5f-6ab0-588f-a8b3-ea4f4b4d3a17",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "249ce84e-028c-5d66-ae01-7657af8767cb",
+      "decoder_pts_ms": 7000,
+      "source_pts_ms": 7000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": null,
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-ep"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-ep"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-ep"
+            ]
+          },
+          "en_passant": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-ep"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-ep"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "df1b32cd-8c92-5d30-9163-198af9a68bfd",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "e846f6d2-bb50-588e-817d-7059b30b80a2",
+      "decoder_pts_ms": 8000,
+      "source_pts_ms": 8000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": null,
+          "castling": null,
+          "en_passant": null,
+          "halfmove_clock": null,
+          "fullmove_number": null
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:visual-placement-only"
+            ]
+          },
+          "side_to_move": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "castling": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "en_passant": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "halfmove_clock": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "fullmove_number": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "ca743832-c00d-5dcf-b889-071cd0f76b04",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "0195e94e-56af-5beb-adfa-2c76946dd484",
+      "decoder_pts_ms": 9000,
+      "source_pts_ms": 9000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": null,
+          "fullmove_number": null
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:known-legal-state-unknown-counters"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:known-legal-state-unknown-counters"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:known-legal-state-unknown-counters"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:known-legal-state-unknown-counters"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "fullmove_number": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "ab92d3ed-ae8f-58f7-b0d1-840c7f2761d4",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "c9cc58f1-7e59-50dd-a38e-982f68cebd42",
+      "decoder_pts_ms": 10000,
+      "source_pts_ms": 10000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 9
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:different-fullmove-counter"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:different-fullmove-counter"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:different-fullmove-counter"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:different-fullmove-counter"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:different-fullmove-counter"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:different-fullmove-counter"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "fde6cda2-9ee7-5cc0-aea0-e03ec4db7942",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "901ea136-fc94-5a55-b16d-47ce3aabd4b8",
+      "decoder_pts_ms": 11000,
+      "source_pts_ms": 11000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "4k3/8/8/3pP3/8/8/8/4K3",
+          "side_to_move": "w",
+          "castling": [],
+          "en_passant": "d6",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:supported-ep-state"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:supported-ep-state"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:supported-ep-state"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:supported-ep-state"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:supported-ep-state"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:supported-ep-state"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          ".",
+          ".",
+          ".",
+          ".",
+          "K",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "k",
+          ".",
+          ".",
+          "."
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "0b979f3c-5ed5-5e0d-9772-db6791bcae21",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "6eab55d0-f1be-5388-a2f4-a34bc4990a5b",
+      "decoder_pts_ms": 12000,
+      "source_pts_ms": 12000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "4k3/8/8/3pP3/8/8/8/4K3",
+          "side_to_move": "w",
+          "castling": [],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:capturable-ep-conflict"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:capturable-ep-conflict"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:capturable-ep-conflict"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:capturable-ep-conflict"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:capturable-ep-conflict"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:capturable-ep-conflict"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          ".",
+          ".",
+          ".",
+          ".",
+          "K",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "k",
+          ".",
+          ".",
+          "."
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "254759f0-b2be-51a7-93d8-0cd432453af3",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "3b792a73-9f60-574a-9d72-aa3786964cc8",
+      "decoder_pts_ms": 13000,
+      "source_pts_ms": 13000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "4k3/8/8/3p4/8/8/8/4K3",
+          "side_to_move": "w",
+          "castling": [],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:noncapturable-literal-ep-conflict"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:noncapturable-literal-ep-conflict"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:noncapturable-literal-ep-conflict"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:noncapturable-literal-ep-conflict"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:noncapturable-literal-ep-conflict"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:noncapturable-literal-ep-conflict"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          ".",
+          ".",
+          ".",
+          ".",
+          "K",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "k",
+          ".",
+          ".",
+          "."
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "e7a09700-fe2a-5ce4-90ed-7b54a540992e",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "0ab30a2f-c844-5ade-affd-d6975414633b",
+      "decoder_pts_ms": 14000,
+      "source_pts_ms": 14000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/ppp1pppp/8/3p4/8/5NP1/PPPPPP1P/RNBQKB1R",
+          "side_to_move": "b",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:placement-differs"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:placement-differs"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:placement-differs"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:placement-differs"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:placement-differs"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:placement-differs"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          ".",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "N",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "5fa6587f-b3f8-56d0-adb1-19f0bb5e1be7",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "caee6757-e50a-5019-96fc-2b8d483b3a55",
+      "decoder_pts_ms": 15000,
+      "source_pts_ms": 15000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:orientation-unresolved"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:orientation-unresolved"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:orientation-unresolved"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:orientation-unresolved"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:orientation-unresolved"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:orientation-unresolved"
+            ]
+          }
+        },
+        "orientation": "unknown",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false,
+        "orientation_candidates": [
+          "white_bottom",
+          "black_bottom"
+        ]
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "dd1d339a-64a5-5b60-9701-3730600d1e23",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "48d48f81-c38e-5909-8276-740121c4de5e",
+      "decoder_pts_ms": 16000,
+      "source_pts_ms": 16000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": null,
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "unknown",
+            "origin": "",
+            "references": []
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-square"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-square"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-square"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-square"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unknown-square"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "28d43388-d2e5-5e5f-9bfd-b5c80263fa88",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "25a8e38b-07a2-56ab-b886-bdd38c464859",
+      "decoder_pts_ms": 17000,
+      "source_pts_ms": 17000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:conflicted-hidden-evidence"
+            ]
+          },
+          "side_to_move": {
+            "status": "conflicted",
+            "origin": "manual",
+            "references": [
+              "original:conflicted-hidden-evidence"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:conflicted-hidden-evidence"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:conflicted-hidden-evidence"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:conflicted-hidden-evidence"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:conflicted-hidden-evidence"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "1cd4bb3d-5fa5-5798-ba7a-f1e6c83f61fc",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "006bda1b-5daa-5a84-9778-42e161dd12b4",
+      "decoder_pts_ms": 18000,
+      "source_pts_ms": 18000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:black-bottom-resolved"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:black-bottom-resolved"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:black-bottom-resolved"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:black-bottom-resolved"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:black-bottom-resolved"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:black-bottom-resolved"
+            ]
+          }
+        },
+        "orientation": "black_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "bf6402a0-4927-5774-960d-0b4430322daf",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "011fbf50-1a1d-5b68-9786-f89cef4d0d22",
+      "decoder_pts_ms": 19000,
+      "source_pts_ms": 19000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-exact-rejected"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-exact-rejected"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-exact-rejected"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-exact-rejected"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-exact-rejected"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-exact-rejected"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "42cac3d5-c49a-5cbc-bd6e-e4f0dcfa70e9",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "fe4876b9-3b0a-53da-a5d0-613232f65ca1",
+      "decoder_pts_ms": 20000,
+      "source_pts_ms": 20000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-unknown-square-rejected"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-unknown-square-rejected"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-unknown-square-rejected"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-unknown-square-rejected"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-unknown-square-rejected"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:partial-query-unknown-square-rejected"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "620874f7-7214-5f75-84da-284cb3bfc745",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "ede5de57-854b-59f1-8df8-06d8154f6dee",
+      "decoder_pts_ms": 21000,
+      "source_pts_ms": 21000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/ppp1pppp/8/3p4/8/5NP1/PPPPPP1P/RNBQKB1R",
+          "side_to_move": "b",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:declared-related-tag"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:declared-related-tag"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:declared-related-tag"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:declared-related-tag"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:declared-related-tag"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:declared-related-tag"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          ".",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "N",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": [
+        "original-study-tag"
+      ],
+      "relation_source": "manual original synthetic declaration"
+    },
+    {
+      "observation_id": "28693a76-0113-543f-8bb1-ee217a0ce5bf",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "593b2f9a-3cef-5841-85b3-aae840f95c0d",
+      "decoder_pts_ms": 22000,
+      "source_pts_ms": 22000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unsupported-variant"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unsupported-variant"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unsupported-variant"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unsupported-variant"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unsupported-variant"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:unsupported-variant"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "bc54ed92-88bf-53b6-94c6-bd8d0e80ca41",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "c8945481-b67f-5b34-9b5a-61be632c395a",
+      "decoder_pts_ms": 23000,
+      "source_pts_ms": 23000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:malformed-placement"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:malformed-placement"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:malformed-placement"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:malformed-placement"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:malformed-placement"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:malformed-placement"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    },
+    {
+      "observation_id": "1c7530f1-13d0-5ca2-b807-880885beb353",
+      "run_id": "e775a757-eaf4-552b-b430-9d57688be1af",
+      "segment_id": "fe7679a3-4e74-51b4-af73-b9707cca3f69",
+      "episode_id": "40b51776-c1d9-5fae-9236-84fb81e95514",
+      "decoder_pts_ms": 24000,
+      "source_pts_ms": 24000,
+      "track_id": "main",
+      "boundary": "observed",
+      "position": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "evidence": {
+          "placement": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:negative-clock"
+            ]
+          },
+          "side_to_move": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:negative-clock"
+            ]
+          },
+          "castling": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:negative-clock"
+            ]
+          },
+          "en_passant": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:negative-clock"
+            ]
+          },
+          "halfmove_clock": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:negative-clock"
+            ]
+          },
+          "fullmove_number": {
+            "status": "verified",
+            "origin": "manual",
+            "references": [
+              "original:negative-clock"
+            ]
+          }
+        },
+        "orientation": "white_bottom",
+        "squares": [
+          "R",
+          "N",
+          "B",
+          "Q",
+          "K",
+          "B",
+          "N",
+          "R",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          "P",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          ".",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "p",
+          "r",
+          "n",
+          "b",
+          "q",
+          "k",
+          "b",
+          "n",
+          "r"
+        ],
+        "calibration_accepted": false
+      },
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "diagnostics": {
+        "origin": "original-synthetic-specification"
+      },
+      "tags": []
+    }
+  ],
+  "memberships": [
+    {
+      "kind": "playlist",
+      "url": "https://www.youtube.com/playlist?list=PLfixture",
+      "snapshot": "original-frozen-v1"
+    },
+    {
+      "kind": "channel",
+      "url": "https://www.youtube.com/@OriginalFixture/videos",
+      "snapshot": "original-frozen-v1"
+    }
+  ]
+}

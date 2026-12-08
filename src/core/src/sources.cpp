@@ -102,15 +102,14 @@ Milliseconds validate_pilot_selection(const std::vector<VideoSegment> &segments)
     Milliseconds analyzed{};
     std::vector<std::string> seen;
     for (const auto &segment : segments) {
-        if (segment.source.kind != SourceKind::video ||
-            plan_youtube_source(segment.source.url) != segment.source ||
-            std::find(seen.begin(), seen.end(), segment.source.url) != seen.end())
-            throw Error("invalid_selection: Choose distinct canonical videos");
+        if (segment.source_identity.empty() || segment.source_identity.size() > 4096 ||
+            std::find(seen.begin(), seen.end(), segment.source_identity) != seen.end())
+            throw Error("invalid_selection: Choose distinct source identities");
         if (segment.start_ms < 0 || segment.end_ms <= segment.start_ms ||
             segment.end_ms - segment.start_ms > 20 * 60 * 1000)
             throw Error("budget_exceeded: Selection must be positive and at most 20 minutes");
         analyzed += segment.end_ms - segment.start_ms;
-        seen.push_back(segment.source.url);
+        seen.push_back(segment.source_identity);
     }
     if (analyzed > 30 * 60 * 1000)
         throw Error("budget_exceeded: Pilot exceeds 30 analyzed minutes");

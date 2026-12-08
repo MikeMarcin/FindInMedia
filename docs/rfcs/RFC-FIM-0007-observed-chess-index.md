@@ -117,4 +117,12 @@ The public `fim` source discovery, scoped position query/import outputs and nati
 
 ## Work and implementation handoff
 
-[Corpus/integration](../issues/10-backlog/FIM-0009-corpus-integration.md), [retained query](../issues/10-backlog/FIM-0010-retained-query.md), [extraction](../issues/10-backlog/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) derive from these criteria. [Closeout](../issues/10-backlog/FIM-0013-index-closeout.md) covers this RFC in full. The [canonical plan](plans/chess-video-pilot/milestone-plan.json) and [future entrypoint](amendments/chess-video-pilot-a01/IMPLEMENTATION_PROMPT.md) are proposals only.
+[Corpus/integration](../issues/60-done/FIM-0009-corpus-integration.md), [retained query](../issues/60-done/FIM-0010-retained-query.md), [extraction](../issues/50-blocked/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) derive from these criteria. [Closeout](../issues/10-backlog/FIM-0013-index-closeout.md) covers this RFC in full. The [canonical plan](plans/chess-video-pilot/milestone-plan.json) and [future entrypoint](amendments/chess-video-pilot-a01/IMPLEMENTATION_PROMPT.md) are proposals only.
+
+## Native study engineering projection, 2026-10-09
+
+The independent fixture-backed native study implementation is recorded in the
+[chess pilot closeout](chess-video-pilot-closeout.md). It does not accept M2, the
+full study/qualification milestone or either RFC. Real foreground interaction,
+independent calibration/holdout qualification and the disclosed low-coverage
+limitations remain pending. FIM-0012/FIM-0013/FIM-0014 retain their broader gates.

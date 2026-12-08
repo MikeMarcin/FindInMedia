@@ -1,6 +1,7 @@
 #include "fim/library.hpp"
 #include "fim/source_catalog.hpp"
 #ifdef FIM_YOUTUBE
+#include "fim/chess_service.hpp"
 #include "fim/video_acquisition.hpp"
 #include "fim/youtube_sources.hpp"
 #include <QCoreApplication>
@@ -74,7 +75,8 @@ std::vector<std::string> selected_videos(const std::string &filename, std::strin
 void help() {
     std::cout << "FindInMedia — local spoken-media search\n\n"
                  "fim [--data-dir PATH] import CAPTION [--title TITLE] [--media PATH_OR_URL]\n"
-                 "fim [--data-dir PATH] search QUERY [--phrase|--any] [--media ID] [--limit N]\n"
+                 "fim [--data-dir PATH] search QUERY [--phrase|--any] [--caption-variants] "
+                 "[--media ID] [--limit N]\n"
                  "fim [--data-dir PATH] list [--offset N]\n"
                  "fim [--data-dir PATH] transcript ID [--format txt|md|vtt|srt]\n"
                  "fim [--data-dir PATH] doctor\n"
@@ -111,6 +113,37 @@ int main(int argc, char **argv) {
             directory = fim::default_data_directory();
         const auto command = args.front();
         args.erase(args.begin());
+#ifdef FIM_YOUTUBE
+        if (command == "chess") {
+            interrupted = 0;
+            const auto previous = std::signal(SIGINT, interrupt_signal);
+            std::stop_source cancellation;
+            std::jthread observe([&](std::stop_token done) {
+                while (!done.stop_requested()) {
+                    if (interrupted) {
+                        cancellation.request_stop();
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+            });
+            try {
+                std::cout << fim::run_chess_cli(directory.string(), args, cancellation.get_token())
+                          << '\n';
+                observe.request_stop();
+                std::signal(SIGINT, previous);
+                return 0;
+            } catch (const std::exception &e) {
+                observe.request_stop();
+                std::signal(SIGINT, previous);
+                std::cout << QJsonDocument(QJsonObject{{"schema", "findinmedia.chess-error.v1"},
+                                                       {"error", QString::fromUtf8(e.what())}})
+                                 .toJson()
+                                 .toStdString();
+                return 1;
+            }
+        }
+#endif
         fim::Library library(directory / "library.sqlite3");
 #ifdef FIM_YOUTUBE
         if (command == "source" && !args.empty() && args.front() == "acquire") {
@@ -296,11 +329,16 @@ int main(int argc, char **argv) {
             fim::MediaId media{};
             std::size_t limit = 100;
             std::string source_scope;
+            bool caption_variants{};
+            bool phrase_requested{};
             for (std::size_t i = 1; i < args.size(); ++i) {
-                if (args[i] == "--phrase")
+                if (args[i] == "--phrase") {
                     mode = fim::SearchMode::phrase;
-                else if (args[i] == "--any")
+                    phrase_requested = true;
+                } else if (args[i] == "--any")
                     mode = fim::SearchMode::any_word;
+                else if (args[i] == "--caption-variants")
+                    caption_variants = true;
                 else if (args[i] == "--media" && i + 1 < args.size())
                     media = integer(args[++i]);
                 else if ((args[i] == "--scope-video" || args[i] == "--scope-playlist" ||
@@ -323,21 +361,30 @@ int main(int argc, char **argv) {
                 else
                     throw fim::Error("Unknown search option: " + args[i]);
             }
+            if (caption_variants && phrase_requested)
+                throw fim::Error("Caption variants require one ASCII word of 3–12 characters, "
+                                 "outside Exact phrase");
             std::vector<fim::MediaBinding> bindings;
             if (!source_scope.empty()) {
                 fim::SourceCatalog catalog(directory / "youtube-sources.sqlite");
                 bindings = catalog.bindings(source_scope);
             }
-            auto page = library.search(fim::plan_query(text, mode, media, limit), {},
-                                       source_scope.empty() ? nullptr : &bindings);
+            auto page = library.search(fim::plan_query(text, mode, media, limit, caption_variants),
+                                       {}, source_scope.empty() ? nullptr : &bindings);
             if (!page.warning.empty())
                 std::cerr << page.warning << "\n";
-            for (const auto &hit : page.hits)
+            for (const auto &hit : page.hits) {
                 std::cout << hit.key.media_id << "\t" << fim::timecode(hit.start_ms) << "\t"
-                          << hit.title << "\t" << hit.text << "\n";
+                          << hit.title << "\t" << hit.text;
+                if (caption_variants)
+                    std::cout << "\t" << fim::match_class_name(hit.match_class) << "\t"
+                              << hit.matched_term;
+                std::cout << "\n";
+            }
             if (page.has_more)
-                std::cerr << "More matches available; refine the query or increase --limit "
-                             "(maximum 200).\n";
+                std::cerr << (caption_variants ? "More matches may be available; "
+                                               : "More matches available; ")
+                          << "refine the query or increase --limit (maximum 200).\n";
         } else if (command == "list") {
             std::size_t offset{};
             if (!args.empty()) {

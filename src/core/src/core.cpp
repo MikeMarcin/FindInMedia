@@ -312,12 +312,88 @@ std::vector<Passage> build_passages(const std::vector<Cue> &cues) {
     return passages;
 }
 
-Query plan_query(std::string_view text, SearchMode mode, MediaId media_id, std::size_t limit) {
+bool caption_variants_eligible(std::string_view text, SearchMode mode) {
+    text = trim(text);
+    return mode != SearchMode::phrase && text.size() >= 3 && text.size() <= 12 &&
+           std::all_of(text.begin(), text.end(), [](unsigned char c) {
+               return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+           });
+}
+
+std::string_view match_class_name(MatchClass value) {
+    switch (value) {
+    case MatchClass::exact:
+        return "exact";
+    case MatchClass::prefix:
+        return "prefix";
+    case MatchClass::spelling:
+        return "spelling";
+    }
+    return "exact";
+}
+
+VariantPlan plan_caption_variants(const Query &query, const std::vector<std::string> &vocabulary,
+                                  bool vocabulary_capped) {
+    if (!caption_variants_eligible(query.literal, query.mode))
+        throw Error(
+            "Caption variants require one ASCII word of 3–12 characters, outside Exact phrase");
+    std::string word(trim(query.literal));
+    for (auto &c : word)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    auto signature = [](std::string_view token) {
+        std::string result;
+        for (const auto c : token)
+            if (std::string_view("aeiouy").find(c) == std::string_view::npos)
+                result += c;
+        return result;
+    };
+    const auto consonants = signature(word);
+    VariantPlan plan{word, {}, vocabulary_capped || vocabulary.size() > max_variant_vocabulary};
+    if (std::count_if(consonants.begin(), consonants.end(),
+                      [](char c) { return c >= 'a' && c <= 'z'; }) < 2)
+        return plan;
+    std::vector<std::pair<int, std::string>> candidates;
+    for (std::size_t i = 0; i < std::min(vocabulary.size(), max_variant_vocabulary); ++i) {
+        const auto &token = vocabulary[i];
+        if (token == word || token.starts_with(word) || token.size() < 3 || token.size() > 12 ||
+            token.front() != word.front() ||
+            !std::all_of(token.begin(), token.end(),
+                         [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }) ||
+            signature(token) != consonants)
+            continue;
+        int previous[13]{}, current[13]{};
+        for (std::size_t j = 0; j <= word.size(); ++j)
+            previous[j] = static_cast<int>(j);
+        for (std::size_t row = 1; row <= token.size(); ++row) {
+            current[0] = static_cast<int>(row);
+            for (std::size_t column = 1; column <= word.size(); ++column)
+                current[column] =
+                    std::min({previous[column] + 1, current[column - 1] + 1,
+                              previous[column - 1] + (token[row - 1] != word[column - 1])});
+            std::copy(std::begin(current), std::end(current), std::begin(previous));
+        }
+        if (previous[word.size()] <= 2)
+            candidates.emplace_back(previous[word.size()], token);
+    }
+    std::sort(candidates.begin(), candidates.end());
+    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+    plan.incomplete = plan.incomplete || candidates.size() > 8;
+    for (std::size_t i = 0; i < std::min<std::size_t>(candidates.size(), 8); ++i)
+        plan.spellings.push_back(std::move(candidates[i].second));
+    return plan;
+}
+
+Query plan_query(std::string_view text, SearchMode mode, MediaId media_id, std::size_t limit,
+                 bool caption_variants) {
     text = trim(text);
     if (text.empty())
         throw Error("Enter a word or phrase to search");
     if (text.size() > 512 || !valid_utf8(text))
         throw Error("Search must be valid UTF-8 and at most 512 bytes");
+    if (caption_variants && !caption_variants_eligible(text, mode))
+        throw Error(
+            "Caption variants require one ASCII word of 3–12 characters, outside Exact phrase");
     std::vector<std::string> terms;
     std::string term;
     for (unsigned char c : text) {
@@ -350,8 +426,12 @@ Query plan_query(std::string_view text, SearchMode mode, MediaId media_id, std::
             match += quote(t);
         }
     }
-    return {std::string(text), std::move(match), mode,
-            std::clamp<std::size_t>(limit, 1, max_results), std::max<MediaId>(0, media_id)};
+    return {std::string(text),
+            std::move(match),
+            mode,
+            std::clamp<std::size_t>(limit, 1, max_results),
+            std::max<MediaId>(0, media_id),
+            caption_variants};
 }
 
 std::string export_transcript(const Media &media, const std::vector<Cue> &cues,
