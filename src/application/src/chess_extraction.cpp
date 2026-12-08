@@ -140,7 +140,8 @@ Limits limits(const QJsonObject &manifest) {
     bound(l.wall, "wall_ms");
     bound(l.stall, "stall_ms");
     bound(l.memory, "memory_bytes");
-    bound(l.storage, "sidecar_bytes");
+    if (values.contains("sidecar_bytes"))
+        l.storage = integer(values, "sidecar_bytes", 4LL * 1024 * 1024 * 1024, 1);
     if (values.contains("reserve_bytes"))
         l.reserve = integer(values, "reserve_bytes", 9'007'199'254'740'991, l.reserve);
     return l;

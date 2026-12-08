@@ -103,6 +103,8 @@ def main():
     parser.add_argument('--min-margin', type=float, default=0.40)
     parser.add_argument('--caption-library', type=pathlib.Path, default=None,
                         help='Optional FindInMedia data directory containing library.sqlite3 to auto-bind captions and titles')
+    parser.add_argument('--sidecar-bytes', type=int, default=None,
+                        help='Optional explicit limits.sidecar_bytes override for multi-batch playlist libraries')
     args = parser.parse_args()
 
     sys.path.insert(0, str(ROOT))
@@ -282,6 +284,8 @@ def main():
         'runtime': runtime_cfg,
         'selections': selections,
     }
+    if args.sidecar_bytes is not None:
+        manifest['limits'] = {'sidecar_bytes': int(args.sidecar_bytes)}
     args.output.write_text(json.dumps(manifest, indent=2) + '\n')
     print(f'Wrote manifest {args.output} ({len(selections)} selections)')
 

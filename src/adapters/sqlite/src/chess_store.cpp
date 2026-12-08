@@ -179,7 +179,7 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 Store::~Store() = default;
 void Store::limit_storage(std::uintmax_t bytes) {
     impl_->check_owner();
-    if (bytes < 4096 || bytes > 256ULL * 1024 * 1024 || storage_bytes() > bytes)
+    if (bytes < 4096 || bytes > 4ULL * 1024 * 1024 * 1024 || storage_bytes() > bytes)
         throw Error("budget_exceeded:sidecar");
     impl_->storage_limit = bytes;
     Statement size(impl_->db, "PRAGMA page_size");
@@ -217,7 +217,7 @@ void Store::extraction_checkpoint(std::string_view job, std::string_view fingerp
     bounded(fingerprint, 64);
     bounded(payload, 256 * 1024);
     std::uintmax_t estimate = payload.size() * 2 + 16 * 1024;
-    if (records.size() > 50 || storage_limit > 256ULL * 1024 * 1024)
+    if (records.size() > 50 || storage_limit > 4ULL * 1024 * 1024 * 1024)
         throw Error("budget_exceeded");
     for (const auto &record : records) {
         id(record.source);
