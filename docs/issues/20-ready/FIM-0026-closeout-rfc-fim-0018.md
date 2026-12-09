@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0026"
 title: "Closeout for RFC-FIM-0018 standards, boundaries, and legacy Rust retirement"
-status: "Backlog"
+status: "Ready"
 rfcs: ["RFC-FIM-0018"]
 closeout_for: ["RFC-FIM-0018"]
 depends_on: ["FIM-0023", "FIM-0024", "FIM-0025"]
