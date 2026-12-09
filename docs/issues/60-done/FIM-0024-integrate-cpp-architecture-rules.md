@@ -2,10 +2,11 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0024"
 title: "Integrate cpp-architecture-rules fail-closed boundary gates and contract tests"
-status: "In Progress"
+status: "Done"
 rfcs: ["RFC-FIM-0018"]
 depends_on: ["FIM-0023"]
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
+acceptance: [{"criterion":"AC02","outcome":"pass","revision":"b589992cfa8371c6bd7d7a027de0537d402058c9","evidence":{"kind":"artifact","detail":"docs/rfcs/evidence/findinmedia-v1-release/fim-0024.md; both gates pass with/without --no-prefilter; Python<3.13 and unpinned engine exit 2; contracts zero uncovered rules; CTest rows and check_boundaries wired"}}]
 ---
 
 # Integrate `cpp-architecture-rules` fail-closed boundary gates and contract tests
