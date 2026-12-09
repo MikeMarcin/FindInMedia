@@ -1,0 +1,30 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0018",
+    "FIM-0019",
+    "FIM-0020",
+    "FIM-0021",
+    "FIM-0022",
+    "FIM-0023",
+    "FIM-0024",
+    "FIM-0025",
+    "FIM-0026",
+    "FIM-0027",
+    "FIM-0028",
+    "FIM-0029",
+    "FIM-0030",
+    "FIM-0031",
+    "FIM-0032",
+    "FIM-0033",
+    "FIM-0034",
+    "FIM-0035",
+    "FIM-0036",
+    "FIM-0037",
+    "FIM-0038"
+  ],
+  "reserve_for": "findinmedia-v1-release",
+  "purpose": "Five v1 release RFCs and sixteen milestone cards",
+  "created": "2026-12-09T07:56:38.162002+00:00",
+  "base": "d60e42ea7cb299914396b57c076bcaaddb87068e"
+}

@@ -1,0 +1,28 @@
+{
+  "mapping": {
+    "DRAFT-0001": "FIM-0023",
+    "DRAFT-0002": "FIM-0024",
+    "DRAFT-0003": "FIM-0025",
+    "DRAFT-0004": "FIM-0026",
+    "DRAFT-0005": "FIM-0027",
+    "DRAFT-0006": "FIM-0028",
+    "DRAFT-0007": "FIM-0029",
+    "DRAFT-0008": "FIM-0030",
+    "DRAFT-0009": "FIM-0031",
+    "DRAFT-0010": "FIM-0032",
+    "DRAFT-0011": "FIM-0033",
+    "DRAFT-0012": "FIM-0034",
+    "DRAFT-0013": "FIM-0035",
+    "DRAFT-0014": "FIM-0036",
+    "DRAFT-0015": "FIM-0037",
+    "DRAFT-0016": "FIM-0038",
+    "RFC-DRAFT-0001": "RFC-FIM-0018",
+    "RFC-DRAFT-0002": "RFC-FIM-0019",
+    "RFC-DRAFT-0003": "RFC-FIM-0020",
+    "RFC-DRAFT-0004": "RFC-FIM-0021",
+    "RFC-DRAFT-0005": "RFC-FIM-0022"
+  },
+  "plan_path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json",
+  "schema": "implement-rfc.plan-source.v1",
+  "source_sha256": "dce9d08365fdcba06f8e1ff0ac0224150b36d9bb7dee8927c45c9c23602a6869"
+}
