@@ -9,3 +9,8 @@ Live RFCs describe bounded work. Immutable imported packs live in assets; adopte
 | [RFC-FIM-0007: Observed chess index](RFC-FIM-0007-observed-chess-index.md) | Proposed | [Live plan](plans/chess-video-pilot/milestone-plan.json), [frontier](chess-video-pilot-closeout.md) |
 | [RFC-FIM-0008: Chess pilot proof](RFC-FIM-0008-pilot-proof.md) | Proposed | [Live plan](plans/chess-video-pilot/milestone-plan.json), [frontier](chess-video-pilot-closeout.md) |
 | [RFC-FIM-0015: Shared YouTube collections](RFC-FIM-0015-youtube-collections.md) | Auto-Verified | [Live plan](plans/chess-video-pilot/milestone-plan.json), [A01](plans/chess-video-pilot/amendment-a01.json) |
+| [RFC-FIM-0018: Standards, boundaries and Rust retirement](RFC-FIM-0018-standards-boundaries-and-rust-retirement.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json), [import](findinmedia-v1-release.LIVE_IMPORT.md) |
+| [RFC-FIM-0019: Native chess extraction](RFC-FIM-0019-native-chess-extraction.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json) |
+| [RFC-FIM-0020: Public chess index contract](RFC-FIM-0020-public-chess-index-contract.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json) |
+| [RFC-FIM-0021: Local transcription and channel indexing](RFC-FIM-0021-local-transcription-and-channel-indexing.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json) |
+| [RFC-FIM-0022: Public packaging and release](RFC-FIM-0022-public-packaging-and-release.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json) |
