@@ -2,10 +2,11 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0023"
 title: "Retire legacy Rust workspace while preserving foreign-DB protection"
-status: "In Progress"
+status: "Done"
 rfcs: ["RFC-FIM-0018"]
 depends_on: []
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
+acceptance: [{"criterion":"AC01","outcome":"pass","revision":"ff9038228be889f5e5a6ed1a75dd7f6c252060c7","evidence":{"kind":"artifact","detail":"docs/rfcs/evidence/findinmedia-v1-release/fim-0023.md; Rust workspace removed; dev 17/17 and core-only 6/6; foreign/legacy refusal tests assert byte identity"}}]
 ---
 
 # Retire legacy Rust workspace while preserving foreign-DB protection
