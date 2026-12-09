@@ -2,10 +2,11 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0027"
 title: "Native C++ board locator, pixel-diff gate, and ONNX square inference adapter"
-status: "In Progress"
+status: "Done"
 rfcs: ["RFC-FIM-0019"]
 depends_on: ["FIM-0026"]
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
+acceptance: [{"criterion":"AC01","outcome":"pass","revision":"dcd85262e1fa21941ba91f13e676a4406213b330","evidence":{"kind":"artifact","detail":"docs/rfcs/evidence/findinmedia-v1-release/fim-0027.md; core-only 10/10 without ML; ML rules fire outside chess_vision; gates and contracts pass; format and tidy pass"}},{"criterion":"AC02","outcome":"pass","revision":"dcd85262e1fa21941ba91f13e676a4406213b330","evidence":{"kind":"artifact","detail":"docs/rfcs/evidence/findinmedia-v1-release/fim-0027.md; chess_vision CTest: parity with Python reference on 6 fixtures, static burst 1 run/5 skips, abstention cases"}}]
 ---
 
 # Native C++ board locator, pixel-diff gate, and ONNX square inference adapter
