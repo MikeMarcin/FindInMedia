@@ -88,11 +88,11 @@ YouTubeSource plan_youtube_source(std::string_view input, bool playlist_scope) {
                 suffix = end == std::string_view::npos ? "" : std::string(remaining.substr(end));
             }
         }
-        if (!channel.empty() && (suffix.empty() || suffix == "/videos" || suffix == "/playlists"))
+        if (!channel.empty() && (suffix.empty() || suffix == "/videos" || suffix == "/shorts" ||
+                                 suffix == "/playlists"))
             return {suffix == "/playlists" ? SourceKind::channel_playlists : SourceKind::channel,
                     channel,
-                    "https://www.youtube.com/" + channel +
-                        (suffix == "/playlists" ? suffix : "/videos")};
+                    "https://www.youtube.com/" + channel + (suffix.empty() ? "/videos" : suffix)};
     }
     throw Error("Use a YouTube video, playlist, @channel or /channel/ID URL");
 }

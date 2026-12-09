@@ -49,6 +49,12 @@ struct ExtractionRecord {
     std::int64_t pts{};
     Milliseconds time{};
 };
+struct CompactResult {
+    std::uintmax_t bytes_before{};
+    std::uintmax_t bytes_after{};
+    std::int64_t pruned_samples{};
+    std::int64_t pruned_observations{};
+};
 class Store {
   public:
     struct PayloadCodec {
@@ -93,6 +99,7 @@ class Store {
     std::string observation_payload(std::string_view observation);
     std::uintmax_t storage_bytes() const;
     void limit_storage(std::uintmax_t bytes);
+    CompactResult compact(std::stop_token stop = {});
 
   private:
     struct Impl;

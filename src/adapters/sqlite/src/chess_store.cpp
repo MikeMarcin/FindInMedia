@@ -164,6 +164,9 @@ CREATE TRIGGER IF NOT EXISTS retained_extraction_samples BEFORE DELETE ON extrac
 CREATE INDEX IF NOT EXISTS exact_lookup ON occurrences(generation_id,exact_key,anchor_ms,occurrence_id);
 CREATE INDEX IF NOT EXISTS identity_lookup ON occurrences(generation_id,identity_key,anchor_ms,occurrence_id);
 CREATE INDEX IF NOT EXISTS placement_lookup ON occurrences(generation_id,placement_key,anchor_ms,occurrence_id);
+CREATE INDEX IF NOT EXISTS exact_global ON occurrences(exact_key,anchor_ms,occurrence_id);
+CREATE INDEX IF NOT EXISTS identity_global ON occurrences(identity_key,anchor_ms,occurrence_id);
+CREATE INDEX IF NOT EXISTS placement_global ON occurrences(placement_key,anchor_ms,occurrence_id);
 CREATE INDEX IF NOT EXISTS episode_time ON occurrences(generation_id,episode_id,anchor_ms);
 CREATE INDEX IF NOT EXISTS observation_time ON observations(run_id,source_ms,observation_id);
 CREATE INDEX IF NOT EXISTS related_lookup ON occurrence_tags(generation_id,tag,occurrence_id);
@@ -706,11 +709,74 @@ std::vector<Active> Store::active(std::string_view kind, std::string_view scope)
     s.bind(1, kind);
     s.bind(2, scope);
     while (s.step()) {
-        if (out.size() >= 20)
+        if (out.size() >= 50'000)
             throw Error("generation_scope_limit");
         out.push_back({s.text(0), s.text(1), s.text(2), s.text(3), s.integer(4) != 0});
     }
     return out;
+}
+CompactResult Store::compact(std::stop_token stop) {
+    impl_->check_owner();
+    cancelled(stop);
+    CompactResult res;
+    res.bytes_before = storage_bytes();
+    auto *db = impl_->db;
+    CancellableLock lock(db, stop);
+    Cancellation cancellation(db, stop);
+    {
+        Transaction tx(db);
+        // Ensure FK child indexes exist so deleting pruned observations is O(log N) instead of
+        // scanning occurrences/occurrence_evidence per deleted row.
+        execute(db, "CREATE INDEX IF NOT EXISTS occ_rep_lookup ON occurrences(representative_id);"
+                    "CREATE INDEX IF NOT EXISTS occ_ev_obs_lookup ON "
+                    "occurrence_evidence(observation_id);"
+                    "CREATE INDEX IF NOT EXISTS corr_obs_lookup ON corrections(observation_id);");
+        // Temporarily lift retention triggers strictly inside this explicit compaction
+        // transaction, prune only completed job checkpoints and non-representative
+        // redundant frame observations, then restore both triggers atomically.
+        execute(db, "DROP TRIGGER IF EXISTS retained_extraction_samples;"
+                    "DROP TRIGGER IF EXISTS retained_observations;");
+        {
+            Statement del_samples(db, "DELETE FROM extraction_samples WHERE job_id IN ("
+                                      "SELECT job_id FROM extraction_jobs WHERE "
+                                      "json_extract(payload,'$.state')='complete')");
+            del_samples.step();
+            res.pruned_samples = sqlite3_changes(db);
+        }
+        execute(db,
+                "CREATE TEMP TABLE IF NOT EXISTS _fim_keep_obs(observation_id TEXT PRIMARY KEY);"
+                "DELETE FROM _fim_keep_obs;"
+                "INSERT OR IGNORE INTO _fim_keep_obs SELECT representative_id FROM occurrences;"
+                "INSERT OR IGNORE INTO _fim_keep_obs SELECT observation_id FROM corrections WHERE "
+                "observation_id IS NOT NULL;");
+        {
+            Statement del_ev(db, "DELETE FROM occurrence_evidence WHERE observation_id NOT IN "
+                                 "(SELECT observation_id FROM _fim_keep_obs)");
+            del_ev.step();
+        }
+        {
+            Statement del_obs(
+                db, "DELETE FROM observations WHERE run_id IN (SELECT run_id FROM runs WHERE "
+                    "state='published') AND observation_id NOT IN (SELECT observation_id FROM "
+                    "_fim_keep_obs)");
+            del_obs.step();
+            res.pruned_observations = sqlite3_changes(db);
+        }
+        execute(
+            db,
+            "DROP TABLE IF EXISTS _fim_keep_obs;"
+            "CREATE TRIGGER IF NOT EXISTS retained_extraction_samples BEFORE DELETE ON "
+            "extraction_samples BEGIN SELECT RAISE(ABORT,'Extraction samples are retained'); END;"
+            "CREATE TRIGGER IF NOT EXISTS retained_observations BEFORE DELETE ON observations "
+            "BEGIN SELECT RAISE(ABORT,'Raw observations are retained'); END;");
+        cancelled(stop);
+        tx.commit();
+    }
+    execute(db, "PRAGMA wal_checkpoint(TRUNCATE);");
+    execute(db, "VACUUM;");
+    execute(db, "PRAGMA wal_checkpoint(TRUNCATE);");
+    res.bytes_after = storage_bytes();
+    return res;
 }
 std::vector<StoredHit> Store::query(Mode mode, std::string_view key,
                                     const std::vector<Active> &active, const PageKey &after,
@@ -724,6 +790,43 @@ std::vector<StoredHit> Store::query(Mode mode, std::string_view key,
     std::string column = mode == Mode::exact      ? "exact_key"
                          : mode == Mode::identity ? "identity_key"
                                                   : "placement_key";
+    if (mode != Mode::related && active.size() > 25) {
+        std::map<std::string, std::string> source_by_gen;
+        for (const auto &a : active)
+            source_by_gen.emplace(a.generation, a.source);
+        std::string fast_sql = "SELECT o.generation_id, o.payload, o.anchor_ms, o.occurrence_id "
+                               "FROM occurrences o "
+                               "JOIN active_generations ag ON ag.generation_id = o.generation_id "
+                               "WHERE o." +
+                               column +
+                               " = ?1 AND o.anchor_ms >= ?2 "
+                               "ORDER BY o.anchor_ms, o.occurrence_id";
+        Statement s(db, fast_sql.c_str());
+        s.bind(1, key);
+        s.bind(2, after.anchor < 0 ? 0 : after.anchor);
+        while (s.step()) {
+            cancelled(stop);
+            const auto gen = s.text(0);
+            const auto it = source_by_gen.find(gen);
+            if (it == source_by_gen.end())
+                continue;
+            const auto anchor = s.integer(2);
+            const auto occ = s.text(3);
+            const auto &src = it->second;
+            if (anchor < after.anchor ||
+                (anchor == after.anchor &&
+                 (src < after.source || (src == after.source && occ <= after.occurrence))))
+                continue;
+            out.push_back({gen, src, impl_->decode(s.text(1)), {anchor, src, occ}});
+        }
+        std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
+            return std::tie(a.key.anchor, a.key.source, a.key.occurrence) <
+                   std::tie(b.key.anchor, b.key.source, b.key.occurrence);
+        });
+        if (out.size() > limit)
+            out.resize(limit);
+        return out;
+    }
     std::string sql = mode == Mode::related
                           ? "SELECT o.payload,o.anchor_ms,o.occurrence_id FROM occurrence_tags t "
                             "JOIN occurrences o USING(generation_id,occurrence_id) WHERE "

@@ -187,7 +187,8 @@ def extract(request):
             if os.getppid() != owner:
                 raise ValueError('host_disposed')
             for key, _ in selector.select(timeout=.05):
-                chunk = os.read(key.fileobj.fileno(), 4096)
+                read_size = 262144 if key.fileobj is child.stdout else 4096
+                chunk = os.read(key.fileobj.fileno(), read_size)
                 if not chunk:
                     selector.unregister(key.fileobj)
                     continue

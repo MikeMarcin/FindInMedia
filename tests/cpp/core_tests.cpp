@@ -138,6 +138,12 @@ int main() {
             .kind == SourceKind::playlist);
     CHECK(fim::plan_youtube_source("https://www.youtube.com/@AlexBanzea/playlists").kind ==
           SourceKind::channel_playlists);
+    CHECK(fim::plan_youtube_source("https://www.youtube.com/@GMIgorSmirnov/shorts").kind ==
+          SourceKind::channel);
+    CHECK(fim::plan_youtube_source("https://www.youtube.com/@GMIgorSmirnov/shorts").url ==
+          "https://www.youtube.com/@GMIgorSmirnov/shorts");
+    CHECK(fim::plan_youtube_source("https://www.youtube.com/shorts/dxAl49H5fNQ").url ==
+          "https://www.youtube.com/watch?v=dxAl49H5fNQ");
     CHECK(fim::plan_youtube_source("https://www.youtube.com/channel/UCfixture").url ==
           "https://www.youtube.com/channel/UCfixture/videos");
     for (const auto *url :

@@ -46,7 +46,7 @@ def sample_frame(ffmpeg: str, video_path: str, width: int, height: int, sec: flo
     return np.frombuffer(raw, dtype=np.uint8).reshape((height, width, 3))
 
 
-def discover_video_layout(ffmpeg, cv2, model_path, asset, probe_points=(5, 20, 45, 90, 180, 300, 450)):
+def discover_video_layout(ffmpeg, cv2, model_path, asset, probe_points=None):
     """Automatically detect dominant chessboard [x, y, size] and orientation for a video clip."""
     from scripts.chess_pilot.locator import detect_boards
     from scripts.chess_pilot.nn_adapter import OnnxAdapter
@@ -56,6 +56,13 @@ def discover_video_layout(ffmpeg, cv2, model_path, asset, probe_points=(5, 20, 4
     w, h = int(clock['width']), int(clock['height'])
     start_s = asset['selection']['start_ms'] / 1000.0
     end_s = asset['selection']['end_ms'] / 1000.0
+    span_s = max(1.0, end_s - start_s)
+    if probe_points is None:
+        if span_s <= 70.0:
+            # Dense probing across YouTube Shorts (15-65s)
+            probe_points = (2, 5, 9, 14, 20, 27, 35, 45, 55)
+        else:
+            probe_points = (5, 20, 45, 90, 180, 300, 450)
 
     adapter = OnnxAdapter(cv2, str(model_path), auto_locate=False)
     boxes = []

@@ -73,9 +73,14 @@ class OnnxAdapter:
         self.net.setPreferableBackend(cv.dnn.DNN_BACKEND_OPENCV)
         self.net.setPreferableTarget(cv.dnn.DNN_TARGET_CPU)
 
-        # Cached dynamic board box & sticky orientation for multi-frame video tracking
+        # Cached dynamic board box, sticky orientation, and static-frame CNN skip cache
         self._last_box = None
         self._last_orientation = None
+        self._last_gray = None
+        self._last_static_payload = None
+        self._static_reuse_streak = 0
+        self._cnn_runs = 0
+        self._cnn_skips = 0
 
     def _resolve_crop(self, image, layout):
         """Return (x, y, size) or None if no valid chessboard is present."""
@@ -154,6 +159,9 @@ class OnnxAdapter:
 
         box = self._resolve_crop(image, layout)
         if box is None:
+            self._last_gray = None
+            self._last_static_payload = None
+            self._static_reuse_streak = 0
             return failure('no_board')
         x, y, size = box
         roi = image[y:y + size, x:x + size]
@@ -162,6 +170,9 @@ class OnnxAdapter:
         # cleanly return 'no_board' instead of hallucinating pieces.
         stats = _ring_parity_stats(image, x, y, size)
         if stats is None or stats[0] < 0.72 or stats[1] < 0.50 or stats[2] < 0.50:
+            self._last_gray = None
+            self._last_static_payload = None
+            self._static_reuse_streak = 0
             return failure('no_board')
         parity_agree, _, _, grid_contrast = stats
 
@@ -173,6 +184,58 @@ class OnnxAdapter:
                 motion = float(np.mean(np.abs(roi.astype(np.int16) - previous.astype(np.int16)))) > self.motion_threshold
             elif not self.auto_locate:
                 return failure('moving_layout')
+
+        # Static-board per-square change gate: skip 64-square ONNX CNN when every
+        # individual square on the 8x8 board is visually unchanged (< 2.5/255 MAD).
+        thumb = self.cv.resize(roi, (64, 64), interpolation=self.cv.INTER_AREA)
+        gray64 = self.cv.cvtColor(thumb, self.cv.COLOR_RGB2GRAY)
+        if (
+            (not motion)
+            and self._last_static_payload is not None
+            and self._last_gray is not None
+            and self._last_static_payload['box'] == box
+            and self._static_reuse_streak < 20
+        ):
+            diff = np.abs(gray64.astype(np.int16) - self._last_gray.astype(np.int16))
+            max_sq_mad = float(diff.reshape(8, 8, 8, 8).mean(axis=(1, 3)).max())
+            if max_sq_mad < 2.5:
+                self._static_reuse_streak += 1
+                self._cnn_skips += 1
+                cached = self._last_static_payload
+                return {
+                    'status': cached['status'],
+                    'source_pts': pts,
+                    'time_base': time_base,
+                    'resolution': [width, height],
+                    'layout_version': layout.version,
+                    'board_track': layout.track,
+                    'crop': [x, y, size, size],
+                    'orientation': cached['orientation'],
+                    'orientation_candidates': cached['orientation_candidates'],
+                    'squares': cached['squares'],
+                    'placement': cached['placement'],
+                    'board_confidence': None,
+                    'quality': {
+                        'animation': False,
+                        'overlay': cached['any_overlay'],
+                        'occlusion': cached['any_occlusion'],
+                        'grid_contrast': round(grid_contrast, 3),
+                        'parity_agreement': round(parity_agree, 4),
+                    },
+                    'score_semantics': '1 minus local SquareCNN softmax probability (synthetic open-SVG model)',
+                    'calibration': {
+                        'model_id': self.model_id,
+                        'min_prob': self.min_prob,
+                        'min_margin': self.min_margin,
+                        'max_unknown_prob': self.max_unknown_prob,
+                        'auto_locate': self.auto_locate,
+                    },
+                    'auto_publish': False,
+                    'hidden_state': dict.fromkeys(['side_to_move', 'castling', 'en_passant', 'halfmove_clock', 'fullmove_number']),
+                }
+
+        self._cnn_runs += 1
+        self._static_reuse_streak = 0
 
         # Build (64, 3, 48, 48) float32 batch in one pass
         batch = np.empty((64, 3, 48, 48), dtype=np.float32)
@@ -284,6 +347,22 @@ class OnnxAdapter:
             if complete
             else ('ambiguous_orientation' if orientation is None else ('animation' if motion else 'ambiguous'))
         )
+        ori_cands = [orientation] if orientation else ['white_bottom', 'black_bottom']
+        if not motion:
+            self._last_gray = gray64
+            self._last_static_payload = {
+                'box': box,
+                'status': status,
+                'orientation': orientation,
+                'orientation_candidates': ori_cands,
+                'squares': squares_out,
+                'placement': placement_str,
+                'any_overlay': any_overlay,
+                'any_occlusion': any_occlusion,
+            }
+        else:
+            self._last_gray = None
+            self._last_static_payload = None
         return {
             'status': status,
             'source_pts': pts,
@@ -293,7 +372,7 @@ class OnnxAdapter:
             'board_track': layout.track,
             'crop': [x, y, size, size],
             'orientation': orientation,
-            'orientation_candidates': [orientation] if orientation else ['white_bottom', 'black_bottom'],
+            'orientation_candidates': ori_cands,
             'squares': squares_out,
             'placement': placement_str,
             'board_confidence': None,

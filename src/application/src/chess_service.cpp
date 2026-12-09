@@ -1266,6 +1266,14 @@ std::string execute(const std::filesystem::path &directory, const std::vector<st
         }
         return json(result);
     }
+    if (o.command == "compact") {
+        auto result = store.compact(stop);
+        return json({{"schema", "findinmedia.chess-compact.v1"},
+                     {"bytes_before", static_cast<qint64>(result.bytes_before)},
+                     {"bytes_after", static_cast<qint64>(result.bytes_after)},
+                     {"pruned_samples", static_cast<qint64>(result.pruned_samples)},
+                     {"pruned_observations", static_cast<qint64>(result.pruned_observations)}});
+    }
     throw Error("Unsupported chess command; extraction import is a later milestone");
 }
 } // namespace
