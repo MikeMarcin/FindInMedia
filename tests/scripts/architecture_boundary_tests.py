@@ -32,6 +32,10 @@ CLEAN = {
     ),
     "src/adapters/qt/CMakeLists.txt": "target_link_libraries(fim_presentation PUBLIC fim_host Qt6::Widgets)\n",
     "src/app/CMakeLists.txt": "target_link_libraries(findinmedia PRIVATE fim_presentation fim_library)\n",
+    "src/adapters/chess_vision/CMakeLists.txt": "target_link_libraries(fim_chess_vision PUBLIC fim_core PRIVATE fim_onnxruntime)\n",
+    "src/adapters/chess_vision/src/onnx_square_classifier.cpp": (
+        "#include <onnxruntime_cxx_api.h>\nvoid load() { Ort::SessionOptions options; Ort::Env env; }\n"
+    ),
     "src/adapters/qt/src/window.cpp": '#include "fim/host.hpp"\n#include <QFileDialog>\nvoid show() {}\n',
     "src/adapters/sqlite/src/library.cpp": "#include <sqlite3.h>\nvoid open(sqlite3 **db) { sqlite3_open(\"x\", db); }\n",
     "src/application/src/process_control.cpp": "#include <QProcess>\nvoid run() { QProcess process; }\n",
@@ -91,6 +95,24 @@ class ArchitectureContract(BoundaryContract):
         self.assert_fires({"src/app/CMakeLists.txt": "add_executable(findinmedia main.cpp)\n"}, "cmake.link-ownership")
         self.assert_fires({"src/app/CMakeLists.txt": None}, "cmake.link-ownership")
 
+    def test_ml_stays_in_vision_adapter(self):
+        for path in (HOST, QT, "src/core/src/core.cpp", "src/adapters/sqlite/src/library.cpp"):
+            with self.subTest(path=path):
+                self.assert_fires({path: "#include <onnxruntime_cxx_api.h>\n"}, "ml.owner-include")
+                self.assert_fires({path: "#include <opencv2/dnn.hpp>\n"}, "ml.owner-include")
+                self.assert_fires({path: "void g() { Ort::Session session{nullptr}; }\n"}, "ml.owner")
+                self.assert_fires({path: "void g() { cv::dnn::Net net; }\n"}, "ml.owner")
+        self.assert_fires(
+            {"src/application/CMakeLists.txt": CLEAN["src/application/CMakeLists.txt"]
+             + "target_link_libraries(fim_extract PRIVATE fim_onnxruntime)\n"},
+            "cmake.ml-link",
+        )
+        self.assert_fires(
+            {"src/adapters/chess_vision/CMakeLists.txt":
+             "target_link_libraries(fim_chess_vision PUBLIC fim_core PRIVATE fim_onnxruntime opencv_dnn)\n"},
+            "cmake.link-ownership",
+        )
+
     def test_dependency_pins(self):
         deps = "cmake/Dependencies.cmake"
         for text in (
@@ -107,6 +129,9 @@ class ArchitectureContract(BoundaryContract):
             "// QFile QProcess std::filesystem sqlite3_open QNetworkReply in a comment\n"
             '/* std::ostringstream */ const char *a = "QSettings library.sqlite3 popen(x)";\n'
             'const char *b = R"x(#include "fim/library.hpp" QFile f; )x";\n'
+            "// Ort::Session and #include <onnxruntime_cxx_api.h> in a comment\n"
+            'const char *c = "cv::dnn::Net Ort::Env #include <opencv2/dnn.hpp>";\n'
+            "int Ortho = 1; int mycv = 2; int a2 = std::max(Ortho, mycv);\n"
             "QFileDialog dialog; QFileInfo* info = nullptr; QDirIterator* it = nullptr;\n"
             "std::istringstream in; int n = 1'000;\n"
             "int x = obj.system(1) + ns::popen(2);\n"

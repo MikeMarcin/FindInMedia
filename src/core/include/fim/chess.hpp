@@ -52,7 +52,7 @@ namespace fim::chess {
 		std::vector<std::string>   Unknown, Conflicts;
 		std::string                ReviewReason;
 	};
-	/// \brief Squares a8..h1 in FEN order; '.' marks an empty square.
+	/// \brief Squares a1..h8, index rank * 8 + file; '.' marks an empty square.
 	using board = std::array<char, 64>;
 	/// \brief Parses a FEN placement field; throws fim::error when malformed.
 	board parse_placement(std::string_view aValue);

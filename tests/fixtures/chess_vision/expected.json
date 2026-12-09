@@ -1,0 +1,85 @@
+[
+ {
+  "name": "start-light",
+  "truth": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+  "flipped": false,
+  "covered": null,
+  "python_box": [
+   80,
+   40,
+   639
+  ],
+  "python_status": "board",
+  "python_placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+  "python_orientation": "white_bottom"
+ },
+ {
+  "name": "midgame-green",
+  "truth": "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP2BPPP/R2QKB1R",
+  "flipped": false,
+  "covered": null,
+  "python_box": [
+   80,
+   40,
+   608
+  ],
+  "python_status": "board",
+  "python_placement": "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP2BPPP/R2QKB1R",
+  "python_orientation": "white_bottom"
+ },
+ {
+  "name": "midgame-flipped",
+  "truth": "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP2BPPP/R2QKB1R",
+  "flipped": true,
+  "covered": null,
+  "python_box": [
+   89,
+   42,
+   564
+  ],
+  "python_status": "board",
+  "python_placement": "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP2BPPP/R2QKB1R",
+  "python_orientation": "black_bottom"
+ },
+ {
+  "name": "endgame-arrow",
+  "truth": "8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8",
+  "flipped": false,
+  "covered": null,
+  "python_box": [
+   80,
+   40,
+   640
+  ],
+  "python_status": "board",
+  "python_placement": "8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8",
+  "python_orientation": "white_bottom"
+ },
+ {
+  "name": "start-covered",
+  "truth": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+  "flipped": false,
+  "covered": [
+   7,
+   4
+  ],
+  "python_box": [
+   80,
+   40,
+   639
+  ],
+  "python_status": "ambiguous",
+  "python_placement": null,
+  "python_orientation": "white_bottom"
+ },
+ {
+  "name": "no-board",
+  "truth": null,
+  "flipped": false,
+  "covered": null,
+  "python_box": null,
+  "python_status": "no_board",
+  "python_placement": null,
+  "python_orientation": null
+ }
+]

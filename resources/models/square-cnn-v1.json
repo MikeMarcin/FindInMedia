@@ -1,0 +1,160 @@
+{
+ "schema": "findinmedia.chess-onnx-model.v1",
+ "model_id": "square-cnn-v1",
+ "file": "square-cnn-v1.onnx",
+ "sha256": "d5845b65db2d0592a516acd8394d09e9e5c1028bed30537866c22f764e7be5e7",
+ "bytes": 1826274,
+ "input": {
+  "name": "squares",
+  "shape": [
+   64,
+   3,
+   48,
+   48
+  ],
+  "type": "float32",
+  "layout": "NCHW RGB in [0,1]"
+ },
+ "output": {
+  "name": "logits",
+  "shape": [
+   64,
+   14
+  ]
+ },
+ "classes": [
+  ".",
+  "P",
+  "N",
+  "B",
+  "R",
+  "Q",
+  "K",
+  "p",
+  "n",
+  "b",
+  "r",
+  "q",
+  "k",
+  "?"
+ ],
+ "training": {
+  "script": "scripts/chess_pilot/train_recognizer.py",
+  "script_sha256": "c24d91a792496e630149ef5f8f762e3956e919f8ae5726a3ce1ddd1e0641631b",
+  "seed": 20261207,
+  "epochs": 18,
+  "samples_per_class": 4000,
+  "torch": "2.15.0",
+  "onnxruntime_checked": "1.32.0",
+  "best_validation_accuracy": 0.99643,
+  "data": "Synthetic squares rendered from the piece sets below; zero creator video pixels.",
+  "piece_sets": [
+   {
+    "name": "celtic",
+    "author": "Maurizio Monge",
+    "license": "MIT",
+    "upstream": "https://github.com/maurimo/chess-art",
+    "source": "https://github.com/lichess-org/lila/tree/768292f8177523dc4b44698d77b3ad0e62722a3a/public/piece/celtic",
+    "svg_sha256": {
+     "bB.svg": "7cdb3c9500f55b4834cfef5cc33f5bafe11ac870d62ede3b3f0fcf48c6bd9397",
+     "bK.svg": "6169f0454f87277725f0a2c89b14a45aad4a09585e717df2fc6af82318bce5ee",
+     "bN.svg": "b82f388cb50401a32066b37dfb378f68079f079419ad7a9c850bcf3a5471b440",
+     "bP.svg": "6deef22c5c1ad21338cafbcce42b58202b48cbefc8b3c921e017d578c311cbcb",
+     "bQ.svg": "d54b68ea845b70692280ca634ad8066d6723d3db49a3c32892f76bcf22cdccd3",
+     "bR.svg": "426bc22db33c7fc1851558045a72577e3400e8179c69812b514106ba5be3d9e7",
+     "wB.svg": "b467f2849185de0924a69a4e0c1b49d70410302af7638024671fe27856e301a2",
+     "wK.svg": "8f8ddf272134dcbae8e50831e22bada71d01719378c7fa83e5f0d981dcd62b91",
+     "wN.svg": "5bb16b24efc7f3958835269572a57c9fbbea920d0b7273fe87857e743a98eac7",
+     "wP.svg": "191c0d283ffd7292c2494142a56204d32bc26447a0df37e33962fa5f3f674c5b",
+     "wQ.svg": "9750aea417a338541776362c098bad01f53a8ffbf45a48cb77fd9586026eff79",
+     "wR.svg": "0c4fe9b03ad21bfb6b9b8b7bc731fe66c3f4db155284edec2fd739d1c1da8659"
+    }
+   },
+   {
+    "name": "chessnut",
+    "author": "Alexis Luengas",
+    "license": "Apache-2.0",
+    "upstream": "https://github.com/LexLuengas/chessnut-pieces",
+    "source": "https://github.com/lichess-org/lila/tree/768292f8177523dc4b44698d77b3ad0e62722a3a/public/piece/chessnut",
+    "svg_sha256": {
+     "bB.svg": "933697379921e0a36f17a6863f5324e7f05fa73b243dab3d94e5ce8c37d064c2",
+     "bK.svg": "9e3c0ec404aec41dfabea96a204712c3feae80a456496ec0398499a1a77e642f",
+     "bN.svg": "8842b49915174de6d224273f9dffd2a84f65dc5fc2b67c83441cfbe1b423d008",
+     "bP.svg": "22da60dfa9fc6bfb54b1ee369dc9e3555e567e43eaea0fccad2e0211259ff0aa",
+     "bQ.svg": "cf47f78c1ad9a99163e942f70365f8dd2b6d911011a5d8298be3d0596ad924a2",
+     "bR.svg": "b588445132bd2295989b94b058d6ed91605b5dffbb5b4533a2f782848cae1684",
+     "wB.svg": "ec62a67ea0212ec75e151ff673b2ef27e33e1732665839148dfdd27c357ab096",
+     "wK.svg": "f64f2d088fe96a10fa77104cd1a42339e5495f56d6dcfda491298decbda7b2fa",
+     "wN.svg": "f0fac07e481f7b31d1b074e458908f8fcad9ee4abdc76d84c274b8c4f438e388",
+     "wP.svg": "81cde9f22edf3f750a282335a6d1367f011642d5a9bb8a94c6c6859ab1b326ea",
+     "wQ.svg": "2d20b17499c7c268ca87f3c4038a3b1335e0a087010037b0d854f2f7f84aa254",
+     "wR.svg": "57d662b9b905a603e1cf28e36d61576dfd1a50695b23724c7189cd0f15736f03"
+    }
+   },
+   {
+    "name": "fantasy",
+    "author": "Maurizio Monge",
+    "license": "MIT",
+    "upstream": "https://github.com/maurimo/chess-art",
+    "source": "https://github.com/lichess-org/lila/tree/768292f8177523dc4b44698d77b3ad0e62722a3a/public/piece/fantasy",
+    "svg_sha256": {
+     "bB.svg": "6e7e079b8c73b066537a6ce2623a14b65d1d625a408af8f42f5cffe3ea798e63",
+     "bK.svg": "023b003765e5c812007d02fb92b7d72eaafd535075d2ffeb209dc4a841f9524a",
+     "bN.svg": "aa8eb58d10722fca992dff04985d16165a7b8cf8a3a231c426dc7685a6981040",
+     "bP.svg": "09b98781c32a4933533a3dfd3fa7ce20618f36827b3d649f69ac32dd7b82469c",
+     "bQ.svg": "6c667a1b37d6dec21b2b72238991fbb87b936c5048cdd481e6dc43b2bbd422e5",
+     "bR.svg": "236d1fa4d39bd5563ecbde3453ac80d0b0266a570a7f7644b8ba7902380c14f1",
+     "wB.svg": "3042d9f3359402759d13c5c23bd66129e7cbc63233a9d108312047de63cec904",
+     "wK.svg": "d806f0d0a94bc1f8d71089a1a12370cea46806dd0dd6d758b04817b831c6ecd2",
+     "wN.svg": "bb532c0c19727613fe3385d556c99815f5ef5ba4cb75cc07e3e4554ae50e9d0e",
+     "wP.svg": "07105c9aa3fdf172cc51480521ae3401fbfc33cfaab780ffc332d43859d963e6",
+     "wQ.svg": "ac53d7b2106532f7c3090531575cf39d5a3315530061be4390f245f6f19f05e4",
+     "wR.svg": "e4934c4d25d24c7dd2b9e6df4e546c5efbbba09a7d63cb4c72cbc2ae36f32384"
+    }
+   },
+   {
+    "name": "rhosgfx",
+    "author": "RhosGFX",
+    "license": "CC0-1.0",
+    "upstream": "https://rhosgfx.itch.io/",
+    "source": "https://github.com/lichess-org/lila/tree/768292f8177523dc4b44698d77b3ad0e62722a3a/public/piece/rhosgfx",
+    "svg_sha256": {
+     "bB.svg": "67370d6187fe9dacec1c04509a4e49277a2b2b35eda62d54db334158839dc2cf",
+     "bK.svg": "f793700444c85a7bd2882f58e9bbb6100245116b26272ce103e79a6a745fa76c",
+     "bN.svg": "36448201d9f17b14bfdd4d8ee52bd8e4da38e4b9b3e433a7f44426d75c3892a3",
+     "bP.svg": "a604ea6015f5285c60534b775cd611872bc4ab640f92b088426c320c05d3df53",
+     "bQ.svg": "9ce603348bd7cc11fdef55656370694b126e2ae9947435baa17d7565c5f50329",
+     "bR.svg": "3364c8b6b98c30a1dd7db07cc6184a162e2b0d67cdc037d7d02a684d60404021",
+     "wB.svg": "a421f3893411853a22f549b055befcbf533c9bb09931945f97cf76b814140bda",
+     "wK.svg": "7c669f5fe1d59d480d4edaabf5354340dfb4aab298cad699ca42e9848525c3d8",
+     "wN.svg": "3167d995a48f7b8cf2f09fc1bb682653311d55470b01e79fd32efc227faeb9a1",
+     "wP.svg": "6966a81c1551423e24cddb5a08e047d040c51521b890edc7c2ef9977bb3ad710",
+     "wQ.svg": "aff8bfda174d092a7e6535b1fe65bd5e67019e338ad4c4c4c64ad4624c90839b",
+     "wR.svg": "55fe7f6cb0aa2df8c89a5ce3ec3b7696abb0b7535fa7d7c8c4493af729d7e557"
+    }
+   },
+   {
+    "name": "spatial",
+    "author": "Maurizio Monge",
+    "license": "MIT",
+    "upstream": "https://github.com/maurimo/chess-art",
+    "source": "https://github.com/lichess-org/lila/tree/768292f8177523dc4b44698d77b3ad0e62722a3a/public/piece/spatial",
+    "svg_sha256": {
+     "bB.svg": "3bfac1a7809cf6d50318f701d6108fe76d99f0828a50598023d35f1fafee6627",
+     "bK.svg": "aae225fbcf6b9c2ae659c2f355ecd09f5031608e2a0624c808d24d410da21645",
+     "bN.svg": "c0f3dda96a49920412d1496ea6c780f1b5bad5164244bd74e611b2134eeff341",
+     "bP.svg": "7d1203bfe0fb86bab3bffbc9d93160c1da16b961c35942853843d3cecda6a30f",
+     "bQ.svg": "1961df8bee9812f3834eb70e5e4f9be42caeffdefb44beeb17877ec530f0f87e",
+     "bR.svg": "3fb504d1ce6be5208067471de4f64a0099fd0ee017c000f47542e6db03318eb3",
+     "wB.svg": "da513b3b8071b0f70c2f03d4b6c84920680a847e972eb629e1a3795a8f61f6bf",
+     "wK.svg": "d1255749e00346bfca3e098afd7ab9118a729f8031f0121874c1d306780084e5",
+     "wN.svg": "ed4b9264f83a3d1d658ed33b9b5286926a3d8cd3e77eb4ef9f5a8600b45d46f9",
+     "wP.svg": "e28c15f05210d24667830f4d7f6daa1176e05b33fd571e94575114f8fea7d270",
+     "wQ.svg": "8d57bc3f75779f1a2a355246d0c1c9a8cfdae721bced568e70d233b0ffa60f98",
+     "wR.svg": "d1eb1ec3aadf3d37f98b839795780fd4f8c0d47122dfbee069e6a94f6db74722"
+    }
+   }
+  ]
+ },
+ "license": "The model weights are distributed under the FindInMedia MIT license. Training art licenses are listed per piece set."
+}

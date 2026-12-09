@@ -9,6 +9,7 @@
 - CPM dependencies and downloads carry SHA-256 pins.
 - First-party C++ formats strings with ``fmt``, not string streams.
 - CMake link ownership follows the layer graph.
+- ML inference (ONNX Runtime, OpenCV) stays in ``src/adapters/chess_vision``.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ SOURCES = ("src/**/*.hpp", "src/**/*.cpp")
 FIRST_PARTY = (*SOURCES, "tests/**/*.hpp", "tests/**/*.cpp")
 QT = ("src/adapters/qt/**/*.hpp", "src/adapters/qt/**/*.cpp")
 SQLITE_LAYER = "src/adapters/sqlite/**"
+VISION_LAYER = "src/adapters/chess_vision/**"
+VISION_CMAKE = "src/adapters/chess_vision/CMakeLists.txt"
 ROOT_CMAKE = "CMakeLists.txt"
 CMAKE_FILES = ("cmake/**/*.cmake", "src/**/CMakeLists.txt")
 
@@ -47,6 +50,9 @@ PERSISTENCE_HEADER = (
 NETWORK = r"\bQNetwork\w*|\bQTcpSocket\b|\bQUdpSocket\b|\bcurl_\w+|#[ \t]*include[ \t]*[<\"]curl/"
 POSIX_PROCESS = r"(?<![\w:.>])(?:popen|fork|vfork|execl|execlp|execv|execvp|posix_spawnp?|system)[ \t]*\("
 STRING_STREAM = r"\b(?:std::)?o?stringstream\b"
+ML_HEADER = r"(?m)^[ \t]*#[ \t]*include[ \t]*[<\"](?:onnxruntime|opencv2?/|onnx/)"
+ML_API = r"\bOrt::\w+|\bOrt(?:Api|Session|Env)\w*\b|\bcv::(?:dnn|Mat|imread|resize)\b"
+ML_LINK = re.compile(r"onnxruntime|opencv|OpenCV", re.IGNORECASE)
 
 # Allowed link items per (file, target). Visibility keywords are always allowed.
 LINKS = {
@@ -64,10 +70,24 @@ LINKS = {
     },
     ("src/adapters/qt/CMakeLists.txt", "fim_presentation"): {"fim_host", "Qt6::Widgets"},
     ("src/app/CMakeLists.txt", "findinmedia"): {"fim_presentation", "fim_library"},
+    (VISION_CMAKE, "fim_chess_vision"): {"fim_core", "fim_onnxruntime"},
 }
 VISIBILITY = {"PUBLIC", "PRIVATE", "INTERFACE"}
 SHA256_PIN = re.compile(r"SHA256=[0-9a-f]{64}\b")
 SHA256_VARIABLE = re.compile(r"SHA256=\$\{[A-Z0-9_]+\}")
+
+
+def ml_links_stay_in_vision(context, rule):
+    """Only fim_chess_vision links an ML runtime."""
+    for path in (ROOT_CMAKE, *context.scope(CMAKE_FILES)):
+        text = context.read_view(path, "raw")
+        if text is None:
+            continue
+        for invocation in cmake_text.invocations(text, "target_link_libraries"):
+            target = invocation.first
+            for argument in invocation.arguments[1:]:
+                if ML_LINK.search(argument) and not (path == VISION_CMAKE and target == "fim_chess_vision"):
+                    yield f"{path}: {target} links {argument}; only fim_chess_vision may link an ML runtime"
 
 
 def links_follow_layers(context, rule):
@@ -180,6 +200,28 @@ def build() -> RuleSet:
                 pattern=STRING_STREAM,
                 requires=("stringstream",),
                 message="{path} formats with {match}; use fmt::format or fmt::format_to",
+            ),
+            Forbid(
+                id="ml.owner-include",
+                scope=SOURCES,
+                exclude=(VISION_LAYER,),
+                view="code",
+                pattern=ML_HEADER,
+                requires=("include",),
+                message="ML runtime header included outside src/adapters/chess_vision in {path}: {match}",
+            ),
+            Forbid(
+                id="ml.owner",
+                scope=SOURCES,
+                exclude=(VISION_LAYER,),
+                view="bare",
+                pattern=ML_API,
+                message="ML runtime API used outside src/adapters/chess_vision in {path}: {match}",
+            ),
+            Procedure(
+                id="cmake.ml-link",
+                function=ml_links_stay_in_vision,
+                needs=(ROOT_CMAKE,),
             ),
             Procedure(
                 id="cmake.link-ownership",
