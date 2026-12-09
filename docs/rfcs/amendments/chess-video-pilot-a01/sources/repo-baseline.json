@@ -1,0 +1,144 @@
+{
+  "schema": "findinmedia.authoring-baseline.v1",
+  "observed_on": "2026-10-03",
+  "repo_root": "/Users/jaeger/Documents/GitHub/FindInMedia",
+  "branch": "main",
+  "head": "c7dfd39f91249efc2d6f7278964261949c87e580",
+  "working_tree_status": [
+    " M .mask.json",
+    " M .mask.lock.json",
+    " M .mask/generated/implement-rfc/native-roles.lock.json"
+  ],
+  "purpose": "Read-only authoring baseline, not RFC_BASE_SHA or acceptance evidence",
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "sha256": "3ab39fb522cd793d5f94b39c56a76abcf85be0eede61e2b0cf60e3693be7b818"
+    },
+    {
+      "path": "README.md",
+      "sha256": "54cc0a9351e410d980c89a65fe9703ba50a0129304059847969b874b8dc8abc0"
+    },
+    {
+      "path": "docs/rfcs/README.md",
+      "sha256": "efceb2d8e75c6afe282b5250be043fae3351d54372999275d115a3e7867693d2"
+    },
+    {
+      "path": "docs/rfcs/RFC-FIM-0001-qt-rewrite.md",
+      "sha256": "946207b74b71b8193f556ccbde73eb3fdc2e8e45232dbffc8f8c2831298fbc8d"
+    },
+    {
+      "path": "docs/rfcs/RFC-FIM-0005-qt-settings.md",
+      "sha256": "539e3c6384d3b16d107d4e19bd111933a49f13dd2379e8c97df1bc60d8b4e15d"
+    },
+    {
+      "path": "docs/rfcs/plans/qt-rewrite/milestone-plan.json",
+      "sha256": "05a7a75bb292bbc452193e63c1610ae24b2958dbf9e659b7bf3cc443893f4b3f"
+    },
+    {
+      "path": "docs/rfcs/plans/qt-settings/milestone-plan.json",
+      "sha256": "165d436218308a27fafe00270d7c2230f49bb6b8838ab996a73c424d9077a460"
+    },
+    {
+      "path": "docs/issues/NEXT_ID",
+      "sha256": "1239a5ce927b9722928af25ef002ed37a4085f8e742a281b9e7d5356b336425a"
+    },
+    {
+      "path": "src/core/include/fim/core.hpp",
+      "sha256": "a3355ab3e98caa86a3535cf842af4459db3faf004f91d0e690f18d0c98a68461"
+    },
+    {
+      "path": "src/adapters/sqlite/include/fim/library.hpp",
+      "sha256": "a013a9dada4387ba16b7345cfb67e3edfe38e9414e439fe3538b012b6a7f5352"
+    },
+    {
+      "path": "src/adapters/sqlite/src/library.cpp",
+      "sha256": "f94b523a538b97563d7093be1f68829f8bab5aa969bf0f60a269329ca9e6d1da"
+    },
+    {
+      "path": "src/application/include/fim/worker.hpp",
+      "sha256": "3b5801b24a0986b00aeb67955c00c7db5ca8d82aeb4b09e15ba55b575348d8a9"
+    },
+    {
+      "path": "src/application/include/fim/host.hpp",
+      "sha256": "a2e3c8f69af2e6c37ea27f1522c170d67e6b4c77f9ee07ccad4e851b39e1bcf5"
+    },
+    {
+      "path": "src/application/include/fim/media_tools.hpp",
+      "sha256": "9ac8cca19743ac73085a15fb1f8557a686db5f073e910f838dc4ee9333f2bbec"
+    },
+    {
+      "path": "src/application/src/media_tools.cpp",
+      "sha256": "235fc39fa32cc7422064254f57bf33685fe1514b3fe4810987af60662c2915e6"
+    },
+    {
+      "path": "src/cli/main.cpp",
+      "sha256": "50dcd9dad5bea0d45e04524623cb1a725556b10996747efd3ccdbca52bd8c4df"
+    },
+    {
+      "path": ".mask/skill-config/implement-rfc/project.json",
+      "sha256": "669052d95c555f9a93e5a20f0a318397c0a4739f21f8b31f9729a146350c6409"
+    },
+    {
+      "path": ".mask/skill-config/implement-rfc/project.md",
+      "sha256": "664e30c17762c8c7cc5e9d10de0886f1cd5f02b261c39230de7516312c2339a1"
+    }
+  ],
+  "installed_kit": [
+    {
+      "path": ".agents/skills/author-rfc/SKILL.md",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/539ab7e83bbd0adae0c592a0a9f34ce66aa7645cb3a61117b92a229e959a03bd/payload/author-rfc/SKILL.md",
+      "sha256": "9f5292d0bd492bec097da2b08f994c8dc7e03a7174de2920e2111dd0466f02d1"
+    },
+    {
+      "path": ".agents/skills/author-rfc/references/artifact-contract.md",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/539ab7e83bbd0adae0c592a0a9f34ce66aa7645cb3a61117b92a229e959a03bd/payload/author-rfc/references/artifact-contract.md",
+      "sha256": "9c9943a508d6a3040549fd2d0b801f13754d5530bdb74d85567aaa2e14ded25a"
+    },
+    {
+      "path": ".agents/skills/author-rfc/assets/rfc.template.md",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/539ab7e83bbd0adae0c592a0a9f34ce66aa7645cb3a61117b92a229e959a03bd/payload/author-rfc/assets/rfc.template.md",
+      "sha256": "b82f138dd4423582ca78cac02a577c45420fc0c8b924f6713a2a9f113074d1d0"
+    },
+    {
+      "path": ".agents/skills/author-rfc/assets/card.template.md",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/539ab7e83bbd0adae0c592a0a9f34ce66aa7645cb3a61117b92a229e959a03bd/payload/author-rfc/assets/card.template.md",
+      "sha256": "0d3d63f31f833d2db9a18d7481a38ccacba59e7a72c90ef1f377767134b6ec44"
+    },
+    {
+      "path": ".agents/skills/author-rfc/assets/decisions.template.md",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/539ab7e83bbd0adae0c592a0a9f34ce66aa7645cb3a61117b92a229e959a03bd/payload/author-rfc/assets/decisions.template.md",
+      "sha256": "d8d03de012a537c0b87da4f8ff1896a9ef3bb29cc12d7aa5f71026b9e83d8201"
+    },
+    {
+      "path": ".agents/skills/implement-rfc/examples/milestone-plans/README.md",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/5302aef5ca1ed648cb95ff2ec1c3a6e86d38a2f5d78d2f55dea8fc3fb6da3c5d/payload/implement-rfc/examples/milestone-plans/README.md",
+      "sha256": "6f4c24e0fe9190efc19ed8fa32cc34f3c70a0e3ed75d1e9e0470f72c49a277ff"
+    },
+    {
+      "path": ".agents/skills/implement-rfc/examples/milestone-plans/milestone-plan.json",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/5302aef5ca1ed648cb95ff2ec1c3a6e86d38a2f5d78d2f55dea8fc3fb6da3c5d/payload/implement-rfc/examples/milestone-plans/milestone-plan.json",
+      "sha256": "0e3d22c33f730254a78d6e8f036a351ffab01d7948357f273c0879fa717c3784"
+    },
+    {
+      "path": ".agents/skills/implement-rfc/examples/milestone-plans/IMPLEMENTATION_PROMPT.md",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/5302aef5ca1ed648cb95ff2ec1c3a6e86d38a2f5d78d2f55dea8fc3fb6da3c5d/payload/implement-rfc/examples/milestone-plans/IMPLEMENTATION_PROMPT.md",
+      "sha256": "5dce4bf092928bfa99fcf2c891522ee078bd0fbb38a60f0f82aeb61a50151065"
+    },
+    {
+      "path": ".agents/skills/implement-rfc/examples/milestone-plans/validate.py",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/5302aef5ca1ed648cb95ff2ec1c3a6e86d38a2f5d78d2f55dea8fc3fb6da3c5d/payload/implement-rfc/examples/milestone-plans/validate.py",
+      "sha256": "93969ebc75398c6af93aab2169ff18aa303e797bab93b7c1343979808921de52"
+    },
+    {
+      "path": ".agents/skills/implement-rfc/scripts/milestone_plan_contract.py",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/5302aef5ca1ed648cb95ff2ec1c3a6e86d38a2f5d78d2f55dea8fc3fb6da3c5d/payload/implement-rfc/scripts/milestone_plan_contract.py",
+      "sha256": "34f000169e748ea52abcfcb1ab897431d3ffae9581d29d3c409cd526ba242bff"
+    },
+    {
+      "path": ".agents/skills/implement-rfc/schemas/milestone-plan.schema.json",
+      "resolved_path": "/Users/jaeger/.mask/store/v1/5302aef5ca1ed648cb95ff2ec1c3a6e86d38a2f5d78d2f55dea8fc3fb6da3c5d/payload/implement-rfc/schemas/milestone-plan.schema.json",
+      "sha256": "b146094d7dbd335f45b8c2ec8fc7cc0b3c059ad6e92621e2f79f120d7792146d"
+    }
+  ]
+}

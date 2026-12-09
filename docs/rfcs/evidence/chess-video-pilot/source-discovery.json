@@ -1,0 +1,17 @@
+{
+  "schema": "findinmedia.chess-source-discovery.v1",
+  "date": "2026-10-03",
+  "owner_supplied_channel_playlists": "https://www.youtube.com/@AlexBanzea/playlists",
+  "owner_description": "Alex Jobava and Caro-Kann playlists",
+  "playlist_fetch": "web tool throttled; playlist identities and membership not verified",
+  "candidate_video": {
+    "url": "https://www.youtube.com/watch?v=8erPw1WADrQ",
+    "title": "The only Caro-Kann guide you will ever need",
+    "creator": "IM Alex Banzea",
+    "evidence": "YouTube search result metadata; no footage inspected",
+    "selected": false
+  },
+  "local_assets": null,
+  "analysis_cache_permission_basis": null,
+  "corpus_admission": "pending; public references do not satisfy authored local corpus prerequisite"
+}

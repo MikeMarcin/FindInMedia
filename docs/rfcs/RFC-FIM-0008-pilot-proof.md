@@ -9,19 +9,19 @@ metadata: {"milestone_plan": {"id": "chess-video-pilot", "path": "docs/rfcs/plan
 
 ## Problem and grounded current behavior
 
-Neither this pack nor the live caption product establishes board-extraction accuracy. A still-image recognizer's examples, a video chapter name or a correct transcript cannot prove that a sideline position was observed at a useful time. The [research notes](assets/chess-video-pilot/sources/EVIDENCE.md) identify prior art and free reuse candidates, while distinguishing claims from measured pilot evidence.
+Neither this pack nor the live caption product establishes board-extraction accuracy. A still-image recognizer's examples, a video chapter name or a correct transcript cannot prove that a sideline position was observed at a useful time. The [research notes](amendments/chess-video-pilot-a01/sources/EVIDENCE.md) identify prior art and free reuse candidates, while distinguishing claims from measured pilot evidence.
 
 The two supplied Alex Banzea links are candidate corpus references. Their pages could not be retrieved reliably during authoring; chapter names and times supplied in the mandate remain unverified. No frame extraction, watching, branch annotation, licensing determination or model execution occurred in this authoring task.
 
 ## Goals and boundaries
 
-Prove a small free/local loop: query an original position, find retained observed video occurrences, inspect why they match and open useful context. Start with two or three authorized videos/segments totaling no more than 30 analyzed minutes; include both Caro-Kann and Jobava London plus branching behavior actually present in the labeled selections. Alex is the first validation source, not a hardcoded product limit.
+Prove a small free/local loop: query an original position, find retained observed video occurrences, inspect why they match and open useful context. Start with two or three accessible selected videos/segments totaling no more than 30 analyzed minutes; include both Caro-Kann and Jobava London plus branching behavior actually present in the labeled selections. Alex is the first validation source, not a hardcoded product limit.
 
 Separate synthetic contract tests from manually labeled real footage. A synthetic branch graph proves bookkeeping; it does not prove detection of real sideline footage. Source bytes and authorized private labels stay in a disposable local corpus. Share minimal references and original test specifications. No whole-channel benchmark, full engine workflow or paid course is required.
 
 ## Proposed behavior and interfaces
 
-The [validation protocol](assets/chess-video-pilot/validation/PROTOCOL.md) is normative. It defines a frozen development/holdout split, manual label record, matching rule, metric denominators, sampling audit and proposed precision/coverage/timestamp/resource gates. The [corpus plan](assets/chess-video-pilot/validation/corpus-plan.json) contains only unverified candidates and required phenomena; it is not a dataset. The [fixture specification](assets/chess-video-pilot/validation/FIXTURES.md) explains original synthetic cases and later real cases.
+The [validation protocol](amendments/chess-video-pilot-a01/validation/PROTOCOL.md) is normative. It defines a frozen development/holdout split, manual label record, matching rule, metric denominators, sampling audit and proposed precision/coverage/timestamp/resource gates. The [corpus plan](amendments/chess-video-pilot-a01/validation/corpus-plan.json) contains only unverified candidates and required phenomena; it is not a dataset. The [fixture specification](amendments/chess-video-pilot-a01/validation/FIXTURES.md) explains original synthetic cases and later real cases.
 
 ### Corpus and ground truth
 
@@ -43,7 +43,7 @@ Measure decoder/inference/DB cost separately on the actual test hardware. The ha
 
 Run deterministic synthetic match/branch/correction fixtures through the real importer/query, then frozen extraction and UI tests. Inject cancellation, a decoder crash, disk exhaustion, schema mismatch and stale result completion. Record command/tool versions, artifact hashes, configuration, hardware, source/label IDs and raw counted outcomes. Keep failed gates and misses in the report; never overwrite them with an aggregate claim. Evaluate automatic results before applying holdout corrections, and report corrected usefulness separately.
 
-The pilot ends with a bounded usable integration, a reproducible validation report, declared supported layouts and unknown-state rates. A channel or opening becomes part of the measured envelope only after corresponding footage is labeled and evaluated. Dutch/Hikaru and long-term generalization remain later work. The [future handoff](assets/chess-video-pilot/IMPLEMENTATION_PROMPT.md) specifies milestone ordering and entrypoints without executing them now.
+The pilot ends with a bounded usable integration, a reproducible validation report, declared supported layouts and unknown-state rates. A channel or opening becomes part of the measured envelope only after corresponding footage is labeled and evaluated. Dutch/Hikaru and long-term generalization remain later work. The [future handoff](amendments/chess-video-pilot-a01/IMPLEMENTATION_PROMPT.md) specifies milestone ordering and entrypoints without executing them now.
 
 ## Significant alternatives
 
@@ -56,7 +56,7 @@ The pilot ends with a bounded usable integration, a reproducible validation repo
 
 ### AC09
 
-A permission-qualified, content/offset-hashed real Alex corpus and manual labels satisfy the protocol's count, phenomenon and split requirements. The corpus manifest records evidence, supported cache use and unresolved source/label limitations; original fixtures remain explicitly synthetic.
+A content/offset-hashed real Alex corpus obtained through bounded public YouTube intake or local files and manual labels satisfy the protocol's count, phenomenon and split requirements. The corpus manifest records video/playlist/channel selection and membership snapshot, acquisition/access evidence, supported cache use and unresolved source/label limitations; original fixtures remain explicitly synthetic.
 
 ### AC10
 
@@ -76,4 +76,12 @@ A scoped closeout records exact implementation/config/label identities, all gate
 
 ## Work and implementation handoff
 
-[Corpus/integration](../issues/10-backlog/FIM-0009-corpus-integration.md), [extraction](../issues/10-backlog/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) own the proof work. [Pilot closeout](../issues/10-backlog/FIM-0014-pilot-closeout.md) covers this RFC in full. See the [canonical plan](plans/chess-video-pilot/milestone-plan.json), [generated view](plans/chess-video-pilot/MILESTONES.md) and [future entrypoint](assets/chess-video-pilot/IMPLEMENTATION_PROMPT.md).
+[Corpus/integration](../issues/60-done/FIM-0009-corpus-integration.md), [extraction](../issues/50-blocked/FIM-0011-extraction.md) and [study/qualification](../issues/10-backlog/FIM-0012-study-qualification.md) own the proof work. [Pilot closeout](../issues/10-backlog/FIM-0014-pilot-closeout.md) covers this RFC in full. See the [canonical plan](plans/chess-video-pilot/milestone-plan.json), [generated view](../MILESTONES.md) and [future entrypoint](amendments/chess-video-pilot-a01/IMPLEMENTATION_PROMPT.md).
+
+## Native study engineering projection, 2026-10-09
+
+The independent fixture-backed native study implementation is recorded in the
+[chess pilot closeout](chess-video-pilot-closeout.md). It does not accept M2, the
+full study/qualification milestone or either RFC. Real foreground interaction,
+independent calibration/holdout qualification and the disclosed low-coverage
+limitations remain pending. FIM-0012/FIM-0013/FIM-0014 retain their broader gates.

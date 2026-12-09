@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FIM_SRC_APPLICATION_INCLUDE_FIM_WORKER_HPP
+#define FIM_SRC_APPLICATION_INCLUDE_FIM_WORKER_HPP
 
 #include "fim/core.hpp"
 #include <condition_variable>
@@ -10,30 +11,40 @@
 #include <thread>
 
 namespace fim {
-// A bounded serial effect lane. Superseded jobs still run one cancelled terminal.
-class Worker {
-  public:
-    using Task = std::function<void(std::stop_token)>;
-    explicit Worker(std::function<void()> cleanup = {});
-    ~Worker();
-    bool submit(Channel channel, Task task);
-    void cancel(Channel channel);
-    void shutdown();
+	/// \brief A bounded serial effect lane.
+	///
+	/// A bounded serial effect lane. Superseded jobs still run one cancelled terminal.
+	class worker
+	{
+	public:
+		/// \brief A job body; it observes the stop token.
+		using task = std::function<void(std::stop_token)>;
+		explicit worker(std::function<void()> aCleanup = { });
+		~worker();
+		/// \brief Queues a job, cancelling earlier jobs on its channel; false when shut down or 16 jobs are queued.
+		bool submit(channel aChannel, task aTask);
+		/// \brief Requests stop of the queued or running job on a channel.
+		void cancel(channel aChannel);
+		/// \brief Cancels every job, runs the cleanup and joins the thread.
+		void shutdown();
 
-  private:
-    struct Job {
-        Channel channel;
-        std::stop_source stop;
-        Task task;
-    };
-    void run();
-    std::mutex mutex_;
-    std::condition_variable ready_;
-    std::deque<Job> queue_;
-    std::optional<std::stop_source> active_;
-    Channel active_channel_{Channel::search};
-    bool closing_{};
-    std::function<void()> cleanup_;
-    std::jthread thread_;
-};
+	private:
+		struct job
+		{
+			channel          Channel;
+			std::stop_source Stop;
+			task             Task;
+		};
+		void                            run();
+		std::mutex                      Mutex;
+		std::condition_variable         Ready;
+		std::deque<job>                 Queue;
+		std::optional<std::stop_source> Active;
+		channel                         ActiveChannel{ channel::search };
+		bool                            Closing{ };
+		std::function<void()>           Cleanup;
+		std::jthread                    Thread;
+	};
 } // namespace fim
+
+#endif // FIM_SRC_APPLICATION_INCLUDE_FIM_WORKER_HPP

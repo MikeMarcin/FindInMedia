@@ -46,7 +46,7 @@
     "rfc-implementer": [
       "Build the C++20/Qt replacement using the BetterPullReview/aito deterministic core, imperative application host, Qt presentation pattern. The core has no Qt, filesystem, database, process, network, clock, thread or hidden globals. Widgets/models have no persistence, process or network effects.",
       "The owner authorized unattended implementation and smart scope choices; exact Rust parity is not required. Prioritize reliable caption import, fast timestamped search, transcript context, open-at-time, export, native accessible UX, bounded work and straightforward maintenance. Use CMake with CPS package exports and pinned CPM dependencies.",
-      "Preserve the pre-existing edits to apps/desktop/src/main.rs and apps/desktop/ui/app-window.slint. Do not reset or commit those user changes. Work with fixtures and disposable libraries; do not modify the real user library.",
+      "The legacy Rust workspace is retired from the repository. Never silently open or migrate a foreign or legacy Rust SQLite library. Work with fixtures and disposable libraries; do not modify the real user library.",
       "Work as a non-delegating milestone implementer. Keep board, RFC, durable handoff, acceptance and explicit-path commits coherent. Never push or publish without explicit authorization."
     ]
   },
@@ -67,10 +67,7 @@
       "docs/issues",
       "docs/rfcs"
     ],
-    "protected_globs": [
-      "apps/desktop/src/main.rs",
-      "apps/desktop/ui/app-window.slint"
-    ],
+    "protected_globs": [],
     "editable_globs": []
   }
 }

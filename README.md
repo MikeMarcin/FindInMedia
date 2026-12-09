@@ -5,7 +5,16 @@ that retains captions locally, searches their words, and takes you to the matchi
 timestamp.
 
 Import VTT or SRT transcripts, or a media file with a matching caption sidecar.
-Search all words, an exact phrase, or any word across the library or one recording.
+Search all words, an exact phrase, or any word across the library, one recording, or retained YouTube source collections.
+For one ASCII word of 3–12 characters, enable **Include caption variants** or use
+`search WORD --caption-variants` to also find unfinished words and bounded caption
+spellings. This transient option starts off, is unavailable in Exact phrase, and
+does not change saved settings. Results show exact matches first, then prefixes,
+then spellings, with the actual caption word shown for broadened hits. Expanded
+CLI TSV rows append the match class and actual word; ordinary TSV rows stay the same.
+Recovery observes at most 4,096 scoped vocabulary terms, admits eight spellings,
+and shares 2,001 candidate passages across at most three probes. A limit warning
+means expansion is incomplete, including when no results are returned.
 Select a timestamped result to read the surrounding transcript. Export the retained
 transcript as text, Markdown, VTT or SRT. Reimporting a source replaces its captions
 atomically and keeps its identity.
@@ -32,7 +41,7 @@ preferences. No Rust settings are imported.
 
 ## Build and run
 
-Requirements: CMake 4.3+, Ninja, a C++20 compiler, and Python 3.10+ for tests.
+Requirements: CMake 4.3+, Ninja, a C++20 compiler, and Python 3.13+ for tests.
 On macOS, CPM downloads a pinned, hash-verified official Qt 6.8.3 SDK.
 Other platforms need Qt 6.8+ Core/Gui/Widgets (Qt Test for development tests).
 CPM and SQLite FTS5 are also pinned and hash verified. A release build does not
@@ -87,22 +96,126 @@ build/dev/fim --data-dir build/example-library doctor
 ```
 
 The CLI imports caption files; `--media PATH_OR_URL` links playback for the
-desktop. Matching sidecars and YouTube import are available through the desktop.
+desktop. Matching sidecars are available through the desktop. YouTube discovery and caption collection import are available through both entrypoints.
 On macOS, tools are also discovered in the standard Homebrew bin directories.
 Local playback seeks automatically when `ffplay` is on PATH. Otherwise the
 default player opens and the status shows the timestamp to seek to. YouTube
 results open in the browser at the matching time.
 
-For captioned single YouTube videos, install `yt-dlp` on PATH, then choose
-File → Import YouTube video. Enter an HTTPS video URL and a caption language
-such as `en` or `pt-BR`. Captions remain searchable offline after import.
-Availability depends on the video's captions and the service. The tool limits
-runtime to 90 seconds and monitors process output and temporary files.
+Install `yt-dlp` on PATH, then choose File → Import YouTube. Enter a video,
+playlist, or channel URL (including a channel's `/videos` or `/playlists` page).
+Discover entries, browse a playlist, and select videos. Choose the caption
+language, import limit and optional refresh. Each video's outcome remains visible;
+completed imports survive a sibling failure or cancellation. Resume unfinished
+work using the displayed batch ID, including after restarting the app.
+
+Choose a retained source in the library to search its imported captions offline.
+Coverage reflects imported members, including earlier snapshots; discovery alone
+does not import a whole channel. Missing or stale caption bindings show a warning.
+Existing unclassified single-video imports remain separate from language-qualified
+collection imports; no old caption language is guessed or silently migrated.
+
+```sh
+build/dev/fim --data-dir build/example-library source resolve --url 'https://www.youtube.com/@AlexBanzea/playlists' --json
+build/dev/fim --data-dir build/example-library import-youtube 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --limit 5 --language en --json
+build/dev/fim --data-dir build/example-library import-youtube --resume BATCH_ID --json
+build/dev/fim --data-dir build/example-library collections --json
+build/dev/fim --data-dir build/example-library search 'development' --scope-playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID'
+```
+
+Discovery shows at most 50 entries per page. CLI nested expansion admits at most
+200 observed entries, depth 3, 90 seconds and 1 MiB of metadata. Collection import
+requires an explicit selection or limit. A watch URL with a playlist defaults to
+the video; choose the playlist checkbox or `--playlist` explicitly. Caption jobs
+retain the 90-second single-video limits; batches admit at most 200 selections and
+120 minutes of cumulative execution across resume. Availability depends on the
+video's captions and the service. The source catalog is bound to its Qt library
+folder; moving it alone to another folder is rejected.
+
+The experimental chess corpus intake uses `source acquire --selection FILE --json`.
+Its private JSON selection has schema `findinmedia.pilot-selection.v1`, an
+`access_basis`, a `cache_policy`, and 2–3 `selections`. Each selection specifies
+`url`, `source_url`, the discovered `snapshot`, and `start_ms`/`end_ms`. Selected
+analysis totals at most 30 minutes, with 20 minutes per selection. The current
+route retains a complete selected video stream at up to 720p to preserve its
+original clock, then analyzes only the declared interval. It rejects staging
+above 1 GiB, source cache above 5 GiB, insufficient free disk, changed membership,
+and unverified clocks. Failed selections publish no decode-eligible asset.
+Rerunning the same selection verifies completed hashes and explicitly resumes
+unfinished work; access denial receives no automatic retry. This intake does not
+implement or qualify chess recognition.
+
+A local selection instead supplies an absolute canonical `local_path`, its
+lowercase `sha256`, an explicit `source_offset_ms`, and `start_ms`/`end_ms` on the
+original source timeline. It retains an external file reference and verifies the
+hash; video bytes stay in that location. Referenced local assets total at most
+5 GiB. The probed video must fit 3840×2160 and contain the selected interval.
+Its clock mapping is `(asset PTS - probed start time) + source offset`; a cropped
+file therefore needs its known original offset. Missing clocks, invalid time
+bases, changed bytes and symbolic links are rejected. Local admission uses
+ffprobe and performs no download. The private selection still records the
+permitted access and cache basis.
 
 Caption imports are limited to 32 MiB, 200,000 cues and 16 KiB per cue. Queries
 are literal text, limited to 512 bytes and 32 terms. The desktop displays up to
 100 results; the CLI allows up to 200. Refine broad queries when more matches are
 available. Transcript and library pages contain at most 100 rows in the desktop.
+
+The experimental retained chess index imports original observation values into
+`chess-pilot.sqlite`, separately from captions. It preserves explicit unknown
+fields, immutable raw observations and append-only corrections. Exact legal
+state, six-field FEN identity, placement and declared related tags are separate
+query policies. Queries use retained membership and make no network requests.
+
+```sh
+build/dev/fim --data-dir /tmp/fim-original-chess chess import-observations tests/fixtures/chess/retained-observations.json --json
+build/dev/fim --data-dir /tmp/fim-original-chess chess query --fen 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1' --mode exact --json
+```
+
+Queries default to 50 results, capped at 200; pass `next_cursor` with `--cursor`.
+Publication invalidates old query cursors. `chess review --run UUID` provides at
+most 100 records per page and a correction base revision. `chess correct FILE`
+appends an explicit correction and stages a replacement; `chess resume --run UUID`
+rebuilds from retained evidence. Failed replacements keep prior published results.
+See the [original fixture and correction format](tests/fixtures/chess/README.md).
+These fixtures qualify retained-state behavior. The experimental local extraction
+path also uses this retained store:
+
+```sh
+build/dev/fim --data-dir /tmp/fim-local-chess chess extract /absolute/path/extraction-manifest.json --json
+build/dev/fim --data-dir /tmp/fim-local-chess chess extract-status --run JOB_UUID --json
+```
+
+The manifest pins authorized source bytes, original PTS/time mapping, layout,
+local extractor/runtime and template assets. Reusing the same manifest resumes
+its bounded checkpoint. Source/configuration drift and exhausted cumulative
+budgets return errors. The current baseline retains observations for review;
+automatic placement eligibility remains unavailable until independent calibration.
+See the [local extraction contract](scripts/chess_pilot/README.md).
+
+Choose File → Chess study (Cmd+Shift+K on macOS, Ctrl+Shift+K elsewhere) to
+query retained positions, or enter a retained run UUID to review observations.
+Paste a six-field FEN from your game workflow; Placement also accepts the first
+FEN field alone. Exact legal state, six-field identity, placement and declared
+related tags are explicit separate policies. Video, playlist and channel filters
+use retained membership offline. Source intake opens the existing bounded
+YouTube discovery/import surface; discovery does not index chess footage.
+
+Study pages contain at most 50 independently selectable occurrences, including
+separated returns to the same board. The details show field evidence, literal
+unknowns, branch purpose/boundaries, timestamp uncertainty, partial coverage and
+up to eight nearby caption cues (1 KiB text). Captions remain an unverified context
+aid. Open at time uses the application playback capability and configured lead-in.
+
+Review selected loads the observation and current correction revision. Correct
+selected appends an explicit position correction with your reason, reviewer and
+evidence reference. Use `?` for an unknown field, empty castling for known none,
+and literal `-` for known no en-passant target. Unedited unknown fields remain
+unknown. Republish run rebuilds retained state; cancellation and failed publication
+preserve queryable published data. Refresh starts again after a stale page cursor.
+The native fixture workflow is implemented; real foreground interaction,
+independent recognition calibration/holdout qualification and full pilot acceptance
+remain pending. No result asserts that it teaches a game mistake.
 
 ## Architecture and verification
 
@@ -145,7 +258,14 @@ and configure `CMAKE_PREFIX_PATH` to select another Qt toolchain. Native
 qualification exposed Cocoa accessibility lifetime failures in Qt's generated
 table children. The qualified configuration uses Qt 6.8.3 and bounded accessible
 rows through public Qt APIs, retaining text, selection and actions.
-Format C++ with the checked-in `.clang-format`.
+The [coding standard](_coding-standard/STANDARD.md) applies to all first-party
+C++. Format with clang-format 22 (`cmake --build --preset dev --target
+coding-format`; CTest runs `coding_format_check`), analyse with clang-tidy 22
+(`python3 _coding-standard/scripts/tidy.py --root . --build-dir build/dev
+--warnings-as-errors`) and format strings with fmt, never string streams.
+Public headers carry `/// \brief` contracts. Architecture boundaries are
+checked by `scripts/verify_architecture_boundaries.py --root . --gate
+core|architecture` (Python 3.13+).
 
 See the [rewrite RFC](docs/rfcs/RFC-FIM-0001-qt-rewrite.md),
 [delivery evidence](docs/rfcs/qt-rewrite-closeout.md), and
@@ -153,12 +273,13 @@ See the [rewrite RFC](docs/rfcs/RFC-FIM-0001-qt-rewrite.md),
 The [settings follow-up](docs/rfcs/RFC-FIM-0005-qt-settings.md) adds native,
 persistent preferences to this product.
 
-## Legacy Rust product
+## Legacy Rust libraries
 
-The Rust workspace is retained for reference and existing users. Its source and
-library are separate. The Qt app refuses an unrecognized or newer database;
-it never silently opens or migrates a Rust library.
+The retired Rust workspace was removed from this repository; git history keeps
+it. Libraries it created may still exist on disk. The Qt app and `fim` refuse
+an unrecognized, foreign or newer database without modifying it; they never
+silently open or migrate a Rust library.
 
-Semantic/AI search, ASR, model training, speakers/diarization, playlists/collections,
+Semantic/AI search, ASR, model training, speakers/diarization,
 and embedded playback are outside this rewrite's current scope. The active
 product focuses on fast, reliable local caption search.

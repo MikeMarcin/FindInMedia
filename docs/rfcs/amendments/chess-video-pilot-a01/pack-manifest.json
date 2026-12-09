@@ -1,0 +1,34 @@
+{
+  "schema": "findinmedia.authored-rfc-pack.v1",
+  "id": "findinmedia-chess-pilot-v2",
+  "version": 2,
+  "authored_on": "2026-10-03",
+  "status": "owner-requested-amendment",
+  "project": "findinmedia",
+  "display_name": "Find in Media",
+  "cli": "fim",
+  "integration_checkout": "/Users/jaeger/Documents/GitHub/FindInMedia",
+  "observed_head": "c7dfd39f91249efc2d6f7278964261949c87e580",
+  "milestone_plan": "milestone-plan.json",
+  "milestone_view": "MILESTONES.md",
+  "entrypoint": "IMPLEMENTATION_PROMPT.md",
+  "rfcs": [
+    "rfcs/RFC-DRAFT-0001-observed-chess-index.md",
+    "rfcs/RFC-DRAFT-0002-pilot-proof.md",
+    "rfcs/RFC-DRAFT-0003-youtube-collections.md"
+  ],
+  "cards": [
+    "issues/10-backlog/DRAFT-0001-corpus-integration.md",
+    "issues/10-backlog/DRAFT-0002-retained-query.md",
+    "issues/10-backlog/DRAFT-0003-extraction.md",
+    "issues/10-backlog/DRAFT-0004-study-qualification.md",
+    "issues/10-backlog/DRAFT-0005-index-closeout.md",
+    "issues/10-backlog/DRAFT-0006-pilot-closeout.md",
+    "issues/10-backlog/DRAFT-0007-youtube-collections.md",
+    "issues/10-backlog/DRAFT-0008-youtube-collections-closeout.md"
+  ],
+  "decision_record": "DECISIONS.md",
+  "implementation_executed": false,
+  "video_extraction_executed": false,
+  "amendment": "AMENDMENT-A01.md"
+}

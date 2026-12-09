@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_MODELS_HPP
+#define FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_MODELS_HPP
 
 #include "fim/presentation.hpp"
 #include <QAbstractListModel>
@@ -7,122 +8,159 @@
 #include <type_traits>
 
 namespace fim::qt {
-inline QString q(std::string_view s) {
-    return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
-}
-inline bool same_key(const Media &a, const Media &b) {
-    return a.id == b.id;
-}
-inline bool same_key(const Hit &a, const Hit &b) {
-    return a.key == b.key;
-}
+	/// \brief Converts UTF-8 text to a QString.
+	inline QString q(std::string_view aS)
+	{
+		return QString::fromUtf8(aS.data(), static_cast<qsizetype>(aS.size()));
+	}
+	inline bool same_key(const media& aA, const media& aB)
+	{
+		return aA.Id == aB.Id;
+	}
+	inline bool same_key(const hit& aA, const hit& aB)
+	{
+		return aA.Key == aB.Key;
+	}
 
-template <class Row> class RowsModel : public QAbstractListModel {
-  public:
-    explicit RowsModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
-    int rowCount(const QModelIndex &parent = {}) const override {
-        return parent.isValid() ? 0 : static_cast<int>(rows_.size());
-    }
-    QVariant data(const QModelIndex &index, int role) const override {
-        const auto *row = at(index.row());
-        if (!row || !index.isValid())
-            return {};
-        QString text;
-        if constexpr (std::is_same_v<Row, Media>)
-            text = q(row->title);
-        else
-            text = q(timecode(row->start_ms)) + " · " + q(row->title) + "\n" + q(row->text);
-        if (role == Qt::DisplayRole || role == Qt::AccessibleTextRole)
-            return text;
-        if (role == Qt::ToolTipRole) {
-            if constexpr (std::is_same_v<Row, Media>)
-                return text + "\n" + QString::number(row->cue_count) + " captions · " +
-                       q(timecode(row->duration_ms));
-            else
-                return text;
-        }
-        return {};
-    }
-    const Row *at(int index) const {
-        return index >= 0 && static_cast<std::size_t>(index) < rows_.size()
-                   ? &rows_[static_cast<std::size_t>(index)]
-                   : nullptr;
-    }
-    void apply(std::vector<Row> next) {
-        for (std::size_t i = 0; i < next.size(); ++i) {
-            if (i >= rows_.size() || !same_key(rows_[i], next[i])) {
-                auto found = std::find_if(
-                    rows_.begin() + static_cast<std::ptrdiff_t>(std::min(i, rows_.size())),
-                    rows_.end(), [&](const Row &row) { return same_key(row, next[i]); });
-                if (found == rows_.end()) {
-                    beginInsertRows({}, static_cast<int>(i), static_cast<int>(i));
-                    rows_.insert(rows_.begin() + static_cast<std::ptrdiff_t>(i), next[i]);
-                    endInsertRows();
-                } else {
-                    const auto from = static_cast<int>(found - rows_.begin());
-                    beginMoveRows({}, from, from, {}, static_cast<int>(i));
-                    auto moved = std::move(*found);
-                    rows_.erase(found);
-                    rows_.insert(rows_.begin() + static_cast<std::ptrdiff_t>(i), std::move(moved));
-                    endMoveRows();
-                }
-            }
-            if (rows_[i] != next[i]) {
-                rows_[i] = std::move(next[i]);
-                emit dataChanged(index(static_cast<int>(i)), index(static_cast<int>(i)));
-            }
-        }
-        if (rows_.size() > next.size()) {
-            beginRemoveRows({}, static_cast<int>(next.size()), static_cast<int>(rows_.size() - 1));
-            rows_.resize(next.size());
-            endRemoveRows();
-        }
-    }
+	/// \brief A list model of media or hits that preserves rows by semantic identity.
+	template <class Row>
+	class rows_model : public QAbstractListModel
+	{
+	public:
+		explicit rows_model(QObject* aParent = nullptr)
+			: QAbstractListModel(aParent)
+		{ }
+		int rowCount(const QModelIndex& aParent = { }) const override
+		{
+			return aParent.isValid() ? 0 : static_cast<int>(Rows.size());
+		}
+		QVariant data(const QModelIndex& aIndex, int aRole) const override
+		{
+			const auto* row = at(aIndex.row());
+			if (!row || !aIndex.isValid()) {
+				return { };
+			}
+			QString text;
+			if constexpr (std::is_same_v<Row, media>) {
+				text = q(row->Title);
+			} else {
+				text = q(timecode(row->StartMs)) + " · " + q(row->Title) + "\n" + q(row->Text);
+				if (row->MatchClass != match_class::exact) {
+					text += "\n[" + q(match_class_name(row->MatchClass)) + ": " + q(row->MatchedTerm) + "]";
+				}
+			}
+			if (aRole == Qt::DisplayRole || aRole == Qt::AccessibleTextRole) {
+				return text;
+			}
+			if (aRole == Qt::ToolTipRole) {
+				if constexpr (std::is_same_v<Row, media>) {
+					return text + "\n" + QString::number(row->CueCount) + " captions · " + q(timecode(row->DurationMs));
+				} else {
+					return text;
+				}
+			}
+			return { };
+		}
+		/// \brief The row at an index, or null when out of range.
+		const Row* at(int aIndex) const
+		{
+			return aIndex >= 0 && static_cast<std::size_t>(aIndex) < Rows.size()
+				? &Rows[static_cast<std::size_t>(aIndex)]
+				: nullptr;
+		}
+		/// \brief Replaces the rows with minimal insert, move, change and remove notifications.
+		void apply(std::vector<Row> aNext)
+		{
+			for (std::size_t i = 0; i < aNext.size(); ++i) {
+				if (i >= Rows.size() || !same_key(Rows[i], aNext[i])) {
+					auto found = std::find_if(
+						Rows.begin() + static_cast<std::ptrdiff_t>(std::min(i, Rows.size())),
+						Rows.end(), [&](const Row& aRow) { return same_key(aRow, aNext[i]); });
+					if (found == Rows.end()) {
+						beginInsertRows({ }, static_cast<int>(i), static_cast<int>(i));
+						Rows.insert(Rows.begin() + static_cast<std::ptrdiff_t>(i), aNext[i]);
+						endInsertRows();
+					} else {
+						const auto from = static_cast<int>(found - Rows.begin());
+						beginMoveRows({ }, from, from, { }, static_cast<int>(i));
+						auto moved = std::move(*found);
+						Rows.erase(found);
+						Rows.insert(Rows.begin() + static_cast<std::ptrdiff_t>(i), std::move(moved));
+						endMoveRows();
+					}
+				}
+				if (Rows[i] != aNext[i]) {
+					Rows[i] = std::move(aNext[i]);
+					emit dataChanged(index(static_cast<int>(i)), index(static_cast<int>(i)));
+				}
+			}
+			if (Rows.size() > aNext.size()) {
+				beginRemoveRows({ }, static_cast<int>(aNext.size()), static_cast<int>(Rows.size() - 1));
+				Rows.resize(aNext.size());
+				endRemoveRows();
+			}
+		}
 
-  private:
-    std::vector<Row> rows_;
-};
-using MediaModel = RowsModel<Media>;
-using ResultModel = RowsModel<Hit>;
+	private:
+		std::vector<Row> Rows;
+	};
+	using media_model  = rows_model<media>;
+	using result_model = rows_model<hit>;
 
-class CueModel final : public QAbstractTableModel {
-  public:
-    explicit CueModel(QObject *parent = nullptr) : QAbstractTableModel(parent) {}
-    int rowCount(const QModelIndex &parent = {}) const override {
-        return parent.isValid() ? 0 : static_cast<int>(cues_.size());
-    }
-    int columnCount(const QModelIndex &parent = {}) const override {
-        return parent.isValid() ? 0 : 2;
-    }
-    QVariant data(const QModelIndex &index, int role) const override {
-        const auto *cue = at(index.row());
-        if (!index.isValid() || !cue)
-            return {};
-        if (role == Qt::DisplayRole || role == Qt::AccessibleTextRole)
-            return index.column() == 0 ? q(timecode(cue->start_ms)) : q(cue->text);
-        if (role == Qt::ToolTipRole)
-            return q(cue->text);
-        return {};
-    }
-    const Cue *at(int row) const {
-        return row >= 0 && static_cast<std::size_t>(row) < cues_.size()
-                   ? &cues_[static_cast<std::size_t>(row)]
-                   : nullptr;
-    }
-    void apply(std::vector<Cue> cues) {
-        if (!cues_.empty()) {
-            beginRemoveRows({}, 0, static_cast<int>(cues_.size() - 1));
-            cues_.clear();
-            endRemoveRows();
-        }
-        if (!cues.empty()) {
-            beginInsertRows({}, 0, static_cast<int>(cues.size() - 1));
-            cues_ = std::move(cues);
-            endInsertRows();
-        }
-    }
+	/// \brief A two-column table of transcript cues.
+	class cue_model final : public QAbstractTableModel
+	{
+	public:
+		explicit cue_model(QObject* aParent = nullptr)
+			: QAbstractTableModel(aParent)
+		{ }
+		int rowCount(const QModelIndex& aParent = { }) const override
+		{
+			return aParent.isValid() ? 0 : static_cast<int>(Cues.size());
+		}
+		int columnCount(const QModelIndex& aParent = { }) const override
+		{
+			return aParent.isValid() ? 0 : 2;
+		}
+		QVariant data(const QModelIndex& aIndex, int aRole) const override
+		{
+			const auto* cue = at(aIndex.row());
+			if (!aIndex.isValid() || !cue) {
+				return { };
+			}
+			if (aRole == Qt::DisplayRole || aRole == Qt::AccessibleTextRole) {
+				return aIndex.column() == 0 ? q(timecode(cue->StartMs)) : q(cue->Text);
+			}
+			if (aRole == Qt::ToolTipRole) {
+				return q(cue->Text);
+			}
+			return { };
+		}
+		/// \brief The cue at a row, or null when out of range.
+		const cue* at(int aRow) const
+		{
+			return aRow >= 0 && static_cast<std::size_t>(aRow) < Cues.size()
+				? &Cues[static_cast<std::size_t>(aRow)]
+				: nullptr;
+		}
+		/// \brief Replaces every cue.
+		void apply(std::vector<cue> aCues)
+		{
+			if (!Cues.empty()) {
+				beginRemoveRows({ }, 0, static_cast<int>(Cues.size() - 1));
+				Cues.clear();
+				endRemoveRows();
+			}
+			if (!aCues.empty()) {
+				beginInsertRows({ }, 0, static_cast<int>(aCues.size() - 1));
+				Cues = std::move(aCues);
+				endInsertRows();
+			}
+		}
 
-  private:
-    std::vector<Cue> cues_;
-};
+	private:
+		std::vector<cue> Cues;
+	};
 } // namespace fim::qt
+
+#endif // FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_MODELS_HPP

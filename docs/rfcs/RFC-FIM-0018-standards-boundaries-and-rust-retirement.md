@@ -1,7 +1,7 @@
 ---
 id: "RFC-FIM-0018"
 title: "Architecture governance, BetterPullReview coding standard, and legacy Rust retirement"
-status: "Proposed"
+status: "Auto-Verified"
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
 ---
 

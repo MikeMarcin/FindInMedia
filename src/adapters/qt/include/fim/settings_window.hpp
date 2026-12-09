@@ -1,17 +1,22 @@
-#pragma once
+#ifndef FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_SETTINGS_WINDOW_HPP
+#define FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_SETTINGS_WINDOW_HPP
 
 #include "fim/host.hpp"
 #include <QDialog>
 #include <memory>
 
 namespace fim::qt {
-class SettingsWindow final : public QDialog {
-  public:
-    explicit SettingsWindow(Host &host, QWidget *parent = nullptr);
-    ~SettingsWindow() override;
+	/// \brief The preferences dialog.
+	class settings_window final : public QDialog
+	{
+	public:
+		explicit settings_window(host& aHost, QWidget* aParent = nullptr);
+		~settings_window() override;
 
-  private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
+	private:
+		struct impl;
+		std::unique_ptr<impl> Impl;
+	};
 } // namespace fim::qt
+
+#endif // FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_SETTINGS_WINDOW_HPP

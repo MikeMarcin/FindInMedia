@@ -1,0 +1,24 @@
+{
+  "amendment": "A01",
+  "published_on": "2026-10-04",
+  "authority": "Owner explicitly requests source kinds, C++ collection port and implementation",
+  "prior_plan_sha256": "35561076d4ec457a0e77faa75e819f35f0434da878c5de9395de089467ce2b2b",
+  "amended_source": "docs/rfcs/amendments/chess-video-pilot-a01/milestone-plan.json",
+  "amended_source_sha256": "31f4f73f845bde8868a579f3b4941749e38eb6294342ad89810999dc35ffe2a6",
+  "mapping": {
+    "RFC-DRAFT-0001": "RFC-FIM-0007",
+    "RFC-DRAFT-0002": "RFC-FIM-0008",
+    "RFC-DRAFT-0003": "RFC-FIM-0015",
+    "DRAFT-0001": "FIM-0009",
+    "DRAFT-0002": "FIM-0010",
+    "DRAFT-0003": "FIM-0011",
+    "DRAFT-0004": "FIM-0012",
+    "DRAFT-0005": "FIM-0013",
+    "DRAFT-0006": "FIM-0014",
+    "DRAFT-0007": "FIM-0016",
+    "DRAFT-0008": "FIM-0017"
+  },
+  "original_source_receipt_preserved": true,
+  "new_segment": "direct-a01-20261004",
+  "writer_reconciliation": "No active agents/processes; unrelated dirty MASK/roles and supplied recheck preserved"
+}

@@ -1,0 +1,67 @@
+{
+  "schema": "fim.youtube-collections.evidence.v1",
+  "revision": "05043e72313ec919d14092bb08165b6f6a8707e9",
+  "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "strategy": "direct; no delegated models",
+  "commands": [
+    {
+      "command": "cmake --preset dev; cmake --build --preset dev; ctest --preset dev",
+      "result": "7/7 passed; controlled subprocess, CLI, host/presentation, library, core and architecture"
+    },
+    {
+      "command": "cmake --preset core-only; cmake --build --preset core-only; ctest --preset core-only",
+      "result": "2/2 passed; no Qt/SQLite"
+    },
+    {
+      "command": "cmake --preset release; cmake --build --preset release; cmake --install build/release --prefix build/package/chess-pilot",
+      "result": "pass; production bundle with tests disabled"
+    },
+    {
+      "command": "python3 tests/cpp/youtube_cli_test.py build/package/chess-pilot/bin/fim tests/cpp/youtube_fixture.py",
+      "result": "pass on installed CLI"
+    },
+    {
+      "command": "codesign --verify --deep --strict build/package/chess-pilot/findinmedia.app",
+      "result": "pass"
+    }
+  ],
+  "native": {
+    "root": "/tmp/fim-native-collections-final",
+    "tool": "controlled yt-dlp fixture, no network",
+    "entry": "File \u2192 Import YouTube",
+    "observed": [
+      "channel /playlists discovery exposes nested playlist titles through accessibility",
+      "Browse selected playlist opens video selections; URL field readable and usable",
+      "Import selected shows two imported videos and one missing-caption failure",
+      "Resume unfinished retains completed entries and batch identity c9747c6c-6c34-4d92-ad07-8d6eecb90ea7",
+      "retained playlist scope shows 2 imported; keyboard Return search rollback displays 2 timestamped matches and retained transcript",
+      "separate controlled host tests exercise process cancellation within 3 seconds and cancelled batch resume"
+    ],
+    "scope": "actual Cocoa native presentation; Windows/Linux native qualification pending",
+    "cleanup": "explicit disposable process terminated; no observation after quit to avoid relaunch"
+  },
+  "real_service": {
+    "entry": "fim source resolve --url https://www.youtube.com/@AlexBanzea/playlists --json",
+    "result": "17 actual public playlists discovered; Jobava 2025 resolves 12 videos",
+    "yt_dlp": "2026.08.19",
+    "root": "/tmp/fim-youtube-live-20261004",
+    "raw_artifacts": [
+      "build/verification/chess-video-pilot/alex-discovery.json",
+      "build/verification/chess-video-pilot/alex-jobava.json"
+    ],
+    "claim": "metadata discovery only; no caption availability or chess accuracy inferred"
+  },
+  "failures_corrected": [
+    "live SQLite PRAGMA statements initially prevented switching WAL; statement lifetimes corrected",
+    "snapshot storage insertion initially omitted; failing public CLI oracle corrected implementation",
+    "stale-binding oracle initially omitted valid Spanish binding; expected results corrected",
+    "native Return on playlist activated default import; added explicit browse button",
+    "native observation after shutdown relaunched default app and created empty databases; exact process stopped and empty files preserved under build/verification/chess-video-pilot/default-launch-recovery"
+  ],
+  "limits": [
+    "old single-video unclassified imports are preserved separately; unknown language not migrated",
+    "catalog scopes retain historical imported membership; discovery is partial and never whole-channel coverage",
+    "Unix child process group termination qualified on macOS; other platform native evidence remains unclaimed",
+    "manual chess corpus, extraction and qualification remain pending"
+  ]
+}

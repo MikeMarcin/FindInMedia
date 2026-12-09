@@ -1,12 +1,12 @@
 {
   "packages": [
     {
-      "commit": "08cde8d82f248970fe76d42896832010aee2e5c1",
+      "commit": "cc19b194f134e4c42fc07ecb470d0bbac242ccf7",
       "git_object_format": "sha1",
-      "id": "code-simplifier",
+      "id": "author-rfc",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
-      "path": "skills/code-simplifier",
-      "payload_digest": "sha256:4a35a7a74188dc860c6c44563801d6ba7988330457622e5db62c4bbe80cf990e",
+      "path": "skills/author-rfc",
+      "payload_digest": "sha256:7d8b2e45ede1a6b3b7514b6011d55d965f31a9011c6d2011d47875faddc3d028",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
@@ -14,12 +14,77 @@
       "source": "agentskills"
     },
     {
-      "commit": "08cde8d82f248970fe76d42896832010aee2e5c1",
+      "commit": "68e77b8ffc6440236f745334c73ff25eedf02c13",
+      "git_object_format": "sha1",
+      "id": "code-simplifier",
+      "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "path": "skills/code-simplifier",
+      "payload_digest": "sha256:3298c6c52e2db26777199617523b6bfcf788382e52a9ef1813fed91a37a6719a",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git",
+      "selector": {
+        "ref": "refs/heads/main"
+      },
+      "source": "agentskills"
+    },
+    {
+      "commit": "7dbb6c97f06de06be3cfdda8f347fafa2c22e3d4",
+      "git_object_format": "sha1",
+      "id": "cpp-architecture-rules",
+      "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "path": "skills/cpp-architecture-rules",
+      "payload_digest": "sha256:97f880ca224122fc117db1994847cb1f4ebbffbc203ca43419762673d159d76f",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git",
+      "selector": {
+        "ref": "refs/heads/main"
+      },
+      "source": "agentskills"
+    },
+    {
+      "commit": "cc19b194f134e4c42fc07ecb470d0bbac242ccf7",
+      "git_object_format": "sha1",
+      "id": "grill-me",
+      "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "path": "skills/grill-me",
+      "payload_digest": "sha256:435b076a405b3af34dac9b6b5f702d672e52ec9b9db9a9e58beab2f104fe0521",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git",
+      "selector": {
+        "ref": "refs/heads/main"
+      },
+      "source": "agentskills"
+    },
+    {
+      "commit": "34a74d4bf6e7a5ace84340a1dd14d068a5335b49",
+      "git_object_format": "sha1",
+      "id": "grill-rfc",
+      "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "path": "skills/grill-rfc",
+      "payload_digest": "sha256:c2ebc83bf704b44621e2e33533dac3c7bb5de166db2fa712811bbd6ced4c32c9",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git",
+      "selector": {
+        "ref": "refs/heads/main"
+      },
+      "source": "agentskills"
+    },
+    {
+      "commit": "7dbb6c97f06de06be3cfdda8f347fafa2c22e3d4",
       "git_object_format": "sha1",
       "id": "implement-rfc",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/implement-rfc",
-      "payload_digest": "sha256:3efdb6758555e0d4ba97650c45f50d2583747fac8f1488ce298b8c4608904e47",
+      "payload_digest": "sha256:4c59df7cb9c882922539d3e36064ba8c0def8f8b05a29407be8341bb9d3d59df",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git",
+      "selector": {
+        "ref": "refs/heads/main"
+      },
+      "source": "agentskills"
+    },
+    {
+      "commit": "677128ae334a4cbb9d9fdee0028aec698f351d48",
+      "git_object_format": "sha1",
+      "id": "remote-station",
+      "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "path": "skills/remote-station",
+      "payload_digest": "sha256:640efad6ba82b8e73ee74e7291ba8ebd09467d20021bb76818525ba751565d5c",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
@@ -29,5 +94,5 @@
   ],
   "resolver": "mask-lock-v1",
   "schema_version": 1,
-  "selection_digest": "sha256:5b2b9911458bf1203865ddb5d434fa66e3bede835e4998e128f46e378c2aaf3b"
+  "selection_digest": "sha256:525e10abf86b9c331e19fd0591db6d379a02b0332f9c3e4095e069270d02fd09"
 }

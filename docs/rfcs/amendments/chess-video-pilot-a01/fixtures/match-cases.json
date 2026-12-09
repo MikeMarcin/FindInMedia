@@ -1,0 +1,816 @@
+{
+  "schema": "findinmedia.chess-match-fixtures.v1",
+  "origin": "original-synthetic-specification",
+  "not_an_observation_import": true,
+  "policy": "strict-legal-state-v1",
+  "notes": "Expected behavior, not passing test results. Hidden values are author-declared synthetic inputs, never extracted FEN guesses.",
+  "query_cases": [
+    {
+      "id": "same-complete-state",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": true,
+        "fen_identity": true,
+        "placement": true
+      }
+    },
+    {
+      "id": "transposition-different-clock",
+      "query": {
+        "fen": "rnbqkbnr/ppp1pppp/8/3p4/8/5NP1/PPPPPP1P/RNBQKB1R b KQkq - 0 2",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/ppp1pppp/8/3p4/8/5NP1/PPPPPP1P/RNBQKB1R",
+          "side_to_move": "b",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 1,
+          "fullmove_number": 2
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": true,
+        "fen_identity": false,
+        "placement": true
+      },
+      "move_order_a": [
+        "Nf3",
+        "d5",
+        "g3"
+      ],
+      "move_order_b": [
+        "g3",
+        "d5",
+        "Nf3"
+      ]
+    },
+    {
+      "id": "side-to-move-conflict",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "b",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "castling-known-none-conflict",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "castling-subset-conflict",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "unknown-turn",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": null,
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "unknown-castling",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": null,
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "unknown-ep",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": null,
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "visual-placement-only",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": null,
+          "castling": null,
+          "en_passant": null,
+          "halfmove_clock": null,
+          "fullmove_number": null
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "known-legal-state-unknown-counters",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": null,
+          "fullmove_number": null
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": true,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "different-fullmove-counter",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 9
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": true,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "supported-ep-state",
+      "query": {
+        "fen": "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "4k3/8/8/3pP3/8/8/8/4K3",
+          "side_to_move": "w",
+          "castling": [],
+          "en_passant": "d6",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": true,
+        "fen_identity": true,
+        "placement": true
+      }
+    },
+    {
+      "id": "capturable-ep-conflict",
+      "query": {
+        "fen": "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "4k3/8/8/3pP3/8/8/8/4K3",
+          "side_to_move": "w",
+          "castling": [],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "noncapturable-literal-ep-conflict",
+      "query": {
+        "fen": "4k3/8/8/3p4/8/8/8/4K3 w - d6 0 2",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "4k3/8/8/3p4/8/8/8/4K3",
+          "side_to_move": "w",
+          "castling": [],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      },
+      "note": "Strict-v1 preserves literal FEN target; rules-library normalization must not silently erase it."
+    },
+    {
+      "id": "placement-differs",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/ppp1pppp/8/3p4/8/5NP1/PPPPPP1P/RNBQKB1R",
+          "side_to_move": "b",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": false
+      }
+    },
+    {
+      "id": "orientation-unresolved",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "unknown",
+        "state_origin": "synthetic_author_declared",
+        "orientation_candidates": [
+          "white_bottom",
+          "black_bottom"
+        ]
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": false,
+        "review_only": true
+      }
+    },
+    {
+      "id": "unknown-square",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": null,
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": false,
+        "review_only": true
+      },
+      "unknown_squares": [
+        "e4"
+      ]
+    },
+    {
+      "id": "conflicted-hidden-evidence",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared",
+        "conflicted_fields": [
+          "side_to_move"
+        ]
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": true
+      }
+    },
+    {
+      "id": "black-bottom-resolved",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "black_bottom",
+        "state_origin": "synthetic_author_declared",
+        "canonical_squares_resolved": true
+      },
+      "expected": {
+        "exact_legal": true,
+        "fen_identity": true,
+        "placement": true
+      }
+    },
+    {
+      "id": "partial-query-exact-rejected",
+      "query": {
+        "position": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
+        },
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_error": "insufficient_state",
+        "placement": true
+      }
+    },
+    {
+      "id": "partial-query-unknown-square-rejected",
+      "query": {
+        "position": {
+          "placement": null,
+          "unknown_squares": [
+            "e4"
+          ]
+        },
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_error": "insufficient_state",
+        "placement_error": "insufficient_placement"
+      }
+    },
+    {
+      "id": "declared-related-tag",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/ppp1pppp/8/3p4/8/5NP1/PPPPPP1P/RNBQKB1R",
+          "side_to_move": "b",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 2
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "exact_legal": false,
+        "fen_identity": false,
+        "placement": false,
+        "related_tag_match": true
+      },
+      "declared_tags": [
+        "original-study-tag"
+      ],
+      "note": "A declared tag relation is not board equality or proof of instruction."
+    },
+    {
+      "id": "unsupported-variant",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "variant": "chess960"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "error": "unsupported_variant"
+      }
+    },
+    {
+      "id": "malformed-placement",
+      "query": {
+        "fen": "9/8/8/8/8/8/8/8 w - - 0 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "error": "invalid_position"
+      }
+    },
+    {
+      "id": "negative-clock",
+      "query": {
+        "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - -1 1",
+        "variant": "orthodox"
+      },
+      "observation": {
+        "state": {
+          "placement": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+          "side_to_move": "w",
+          "castling": [
+            "K",
+            "Q",
+            "k",
+            "q"
+          ],
+          "en_passant": "-",
+          "halfmove_clock": 0,
+          "fullmove_number": 1
+        },
+        "orientation": "white_bottom",
+        "state_origin": "synthetic_author_declared"
+      },
+      "expected": {
+        "error": "invalid_position"
+      }
+    }
+  ],
+  "projection_cases": [
+    {
+      "id": "collapse-adjacent-only",
+      "samples_ms": [
+        0,
+        500,
+        1000,
+        1500,
+        2000
+      ],
+      "same_complete_placement": true,
+      "expected_occurrences": 1,
+      "same_episode": true
+    },
+    {
+      "id": "keep-separated-return",
+      "dwell_intervals_ms": [
+        [
+          0,
+          2000
+        ],
+        [
+          12000,
+          14000
+        ]
+      ],
+      "same_complete_placement": true,
+      "intervening_reset": true,
+      "expected_occurrences": 2,
+      "expected_anchors_ms": [
+        0,
+        12000
+      ]
+    },
+    {
+      "id": "unknown-gap-no-merge",
+      "dwell_intervals_ms": [
+        [
+          0,
+          2000
+        ],
+        [
+          2500,
+          4500
+        ]
+      ],
+      "unknown_gap_ms": [
+        2000,
+        2500
+      ],
+      "expected_occurrences": 2
+    },
+    {
+      "id": "reset-no-legal-continuity",
+      "from_fen": "rnbqkbnr/ppp1pppp/8/3p4/8/5NP1/PPPPPP1P/RNBQKB1R b KQkq - 0 2",
+      "to_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "boundary_kind": "reset",
+      "expected_edge": "discontinuity",
+      "expected_purpose": "unknown"
+    },
+    {
+      "id": "anchor-correction-reopens-descendants",
+      "corrected_fields": [
+        "side_to_move"
+      ],
+      "expected_stale_exact_keys": true,
+      "expected_raw_observations_preserved": true
+    },
+    {
+      "id": "atomic-reindex-interrupted",
+      "previous_generation": "original-generation-1",
+      "new_generation_state": "staging-cancelled",
+      "expected_visible_generation": "original-generation-1"
+    },
+    {
+      "id": "caption-binding-stale",
+      "expected_visual_results_preserved": true,
+      "expected_context_status": "caption_binding_stale"
+    },
+    {
+      "id": "source-time-offset",
+      "local_pts_ms": 2000,
+      "verified_offset_ms": 108000,
+      "expected_source_anchor_ms": 110000
+    }
+  ]
+}

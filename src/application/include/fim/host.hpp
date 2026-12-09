@@ -1,38 +1,74 @@
-#pragma once
+#ifndef FIM_SRC_APPLICATION_INCLUDE_FIM_HOST_HPP
+#define FIM_SRC_APPLICATION_INCLUDE_FIM_HOST_HPP
 
 #include "fim/presentation.hpp"
 #include <QObject>
 #include <memory>
 
 namespace fim {
-class Host final : public QObject {
-    Q_OBJECT
-  public:
-    explicit Host(std::string data_directory, QObject *parent = nullptr);
-    ~Host() override;
-    void search(std::string query, SearchMode mode = SearchMode::all_words, MediaId scope = 0);
-    void load_library(std::size_t offset = 0);
-    void show_context(MediaId media, int ordinal = 0);
-    void import_files(std::vector<std::string> paths);
-    void import_youtube(std::string url, std::string language = "en");
-    void export_media(MediaId media, std::string output, std::string format);
-    void open_media(MediaId media, Milliseconds time);
-    void cancel_operation();
-    std::string data_directory() const;
-    const SettingsProjection &settings() const;
-    void load_settings();
-    void save_settings(Settings values);
-    void refresh_media_tools();
-    void reveal_data_directory();
-  signals:
-    void search_changed(const fim::SearchProjection &projection);
-    void library_changed(const fim::LibraryProjection &projection);
-    void context_changed(const fim::ContextProjection &projection);
-    void operation_changed(const fim::OperationProjection &projection);
-    void settings_changed(const fim::SettingsProjection &projection);
+	/// \brief Owns jobs, effects and cancellation for the desktop presentation.
+	class host final : public QObject
+	{
+		Q_OBJECT
+	public:
+		explicit host(std::string aDataDirectory, QObject* aParent = nullptr);
+		~host() override;
+		/// \brief Searches the library; results arrive through search_changed.
+		void search(std::string aQuery, search_mode aMode = search_mode::all_words, media_id aScope = 0,
+					std::string aSourceScope = { }, bool aCaptionVariants = false);
+		/// \brief Loads a page of the media list.
+		void load_library(std::size_t aOffset = 0);
+		/// \brief Loads the transcript around a cue of a media item.
+		void show_context(media_id aMedia, int aOrdinal = 0);
+		/// \brief Imports caption files from local paths.
+		void import_files(std::vector<std::string> aPaths);
+		/// \brief Downloads and imports the captions of one YouTube video.
+		void import_youtube(std::string aUrl, std::string aLanguage = "en");
+		/// \brief Cancels a pending YouTube source resolution.
+		void cancel_source_discovery();
+		/// \brief Lists a page of the videos a YouTube source names.
+		void resolve_youtube(std::string aUrl, std::size_t aOffset = 0, bool aPlaylistScope = false);
+		/// \brief Starts a caption batch for selected videos of a source page.
+		void import_collection(source_page aPage, std::vector<std::string> aUrls, std::string aLanguage,
+							   bool aRefresh = false);
+		/// \brief Resumes an interrupted caption batch.
+		void resume_youtube(std::string aBatchId);
+		/// \brief Loads a page of imported collections.
+		void load_collections(std::size_t aOffset = 0);
+		/// \brief Exports a media transcript to a file.
+		void export_media(media_id aMedia, std::string aOutput, std::string aFormat);
+		/// \brief Opens a media item in the player at a time.
+		void open_media(media_id aMedia, milliseconds aTime);
+		/// \brief Opens a source URI in the player at a time.
+		void open_source(std::string aUri, milliseconds aTime);
+		/// \brief Cancels the pending import, export or batch.
+		void cancel_operation();
+		/// \brief The directory that holds the library.
+		std::string data_directory() const;
+		/// \brief The latest settings projection.
+		const settings_projection& settings() const;
+		/// \brief Reads the settings file.
+		void load_settings();
+		/// \brief Validates and writes the settings file.
+		void save_settings(fim::settings aValues);
+		/// \brief Rediscovers the downloader and player.
+		void refresh_media_tools();
+		/// \brief Shows the data directory in the system file manager.
+		void reveal_data_directory();
+	signals:
+		void search_changed(const fim::search_projection& aProjection);
+		void library_changed(const fim::library_projection& aProjection);
+		void context_changed(const fim::context_projection& aProjection);
+		void operation_changed(const fim::operation_projection& aProjection);
+		void source_changed(const fim::source_projection& aProjection);
+		void collections_changed(const fim::collections_projection& aProjection);
+		void caption_batch_changed(const fim::caption_batch& aBatch);
+		void settings_changed(const fim::settings_projection& aProjection);
 
-  private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
+	private:
+		struct impl;
+		std::unique_ptr<impl> Impl;
+	};
 } // namespace fim
+
+#endif // FIM_SRC_APPLICATION_INCLUDE_FIM_HOST_HPP

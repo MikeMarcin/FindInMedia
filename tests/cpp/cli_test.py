@@ -32,4 +32,21 @@ with tempfile.TemporaryDirectory(prefix="fim-cli-") as temporary:
     assert len(run("list").stdout.splitlines()) == 1
     run("search", "***", success=False)
     run("transcript", media_id, "--format", "html", success=False)
+    spelling = Path(temporary) / "spelling.vtt"
+    spelling.write_text("WEBVTT\n\n00:00:30.000 --> 00:00:35.000\ncalled meeps architecture\n", encoding="utf-8")
+    spelling_id = run("import", str(spelling), "--title", "Spelling").stdout.split("\t")[0]
+    assert not run("search", "mips").stdout
+    expanded = run("search", "mips", "--caption-variants").stdout
+    assert "00:00:30\tSpelling\tcalled meeps architecture\tspelling\tmeeps" in expanded
+    assert not run("search", "networ").stdout
+    assert "\tprefix\tnetworking" in run("search", "networ", "--caption-variants").stdout
+    assert not run("search", "mips", "--caption-variants", "--media", media_id).stdout
+    assert run("search", "mips", "--caption-variants", "--media", spelling_id).stdout == expanded
+    for text, extra in [("mips architecture", ()), ("日本語", ()), ('"mips"', ()), ("mips", ("--phrase",))]:
+        assert "Caption variants require" in run("search", text, "--caption-variants", *extra, success=False).stderr
+    run("search", "mips", "--phrase", "--any", "--caption-variants", success=False)
+    # Negative control: removing the essential caption disables spelling recovery.
+    spelling.write_text("WEBVTT\n\n00:00:30.000 --> 00:00:35.000\nunrelated caption\n", encoding="utf-8")
+    run("import", str(spelling))
+    assert not run("search", "mips", "--caption-variants").stdout
 print("CLI import, reopen, cross-cue search, reimport, export and failure paths pass")
