@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0025"
 title: "Adopt BetterPullReview coding standard and migrate first-party C++"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0018"]
 depends_on: ["FIM-0024"]
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
