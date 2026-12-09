@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0028"
 title: "Native fim chess extract integration and verified model provenance packaging"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0019"]
 depends_on: ["FIM-0027"]
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
