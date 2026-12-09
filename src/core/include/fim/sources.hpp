@@ -1,65 +1,91 @@
-#pragma once
+#ifndef FIM_SRC_CORE_INCLUDE_FIM_SOURCES_HPP
+#define FIM_SRC_CORE_INCLUDE_FIM_SOURCES_HPP
 #include "fim/core.hpp"
 #include <optional>
 
 namespace fim {
-enum class SourceKind { video, playlist, channel, channel_playlists };
-struct YouTubeSource {
-    SourceKind kind{SourceKind::video};
-    std::string id;
-    std::string url;
-    bool operator==(const YouTubeSource &) const = default;
-};
-struct SourceEntry {
-    YouTubeSource source;
-    std::string title;
-    std::string creator;
-    std::string channel_id;
-    std::optional<Milliseconds> duration;
-    std::string availability;
-};
-struct SourcePage {
-    YouTubeSource source;
-    std::string title;
-    std::string creator;
-    std::vector<SourceEntry> entries;
-    std::size_t offset{};
-    bool has_more{};
-    std::string snapshot;
-};
-struct VideoSegment {
-    // A canonical video URL or a verified local content identity, supplied by the host.
-    std::string source_identity;
-    Milliseconds start_ms{};
-    Milliseconds end_ms{};
-};
-Milliseconds validate_pilot_selection(const std::vector<VideoSegment> &segments);
-struct Collection {
-    std::string id;
-    std::string kind;
-    std::string url;
-    std::string title;
-    std::string creator;
-    std::size_t imported{};
-};
-struct MediaBinding {
-    MediaId id{};
-    std::string source_key;
-};
-struct BatchItem {
-    SourceEntry entry;
-    std::string state{"pending"};
-    MediaId media{};
-    std::string error;
-};
-struct CaptionBatch {
-    std::string id;
-    SourcePage page;
-    std::string language;
-    bool refresh{};
-    std::vector<BatchItem> items;
-    std::int64_t elapsed_ms{};
-};
-YouTubeSource plan_youtube_source(std::string_view input, bool playlist_scope = false);
-std::string source_kind_name(SourceKind kind);
+	/// \brief Kind of YouTube source a URL names.
+	enum class source_kind { video,
+							 playlist,
+							 channel,
+							 channel_playlists };
+	/// \brief A recognised YouTube source with its canonical identifier and URL.
+	struct you_tube_source
+	{
+		source_kind Kind{ source_kind::video };
+		std::string Id;
+		std::string Url;
+		bool        operator==(const you_tube_source&) const = default;
+	};
+	/// \brief One video listed by a source page.
+	struct source_entry
+	{
+		you_tube_source             Source;
+		std::string                 Title;
+		std::string                 Creator;
+		std::string                 ChannelId;
+		std::optional<milliseconds> Duration;
+		std::string                 Availability;
+	};
+	/// \brief A bounded page of a source's videos.
+	struct source_page
+	{
+		you_tube_source           Source;
+		std::string               Title;
+		std::string               Creator;
+		std::vector<source_entry> Entries;
+		std::size_t               Offset{ };
+		bool                      HasMore{ };
+		std::string               Snapshot;
+	};
+	/// \brief A selected time range of one video for the chess pilot.
+	struct video_segment
+	{
+		// A canonical video URL or a verified local content identity, supplied by the host.
+		std::string  SourceIdentity;
+		milliseconds StartMs{ };
+		milliseconds EndMs{ };
+	};
+	/// \brief Checks pilot segments and returns their total duration; throws fim::error when invalid.
+	milliseconds validate_pilot_selection(const std::vector<video_segment>& aSegments);
+	/// \brief A playlist or channel the user has imported captions from.
+	struct collection
+	{
+		std::string Id;
+		std::string Kind;
+		std::string Url;
+		std::string Title;
+		std::string Creator;
+		std::size_t Imported{ };
+	};
+	/// \brief Links an imported media item to its source key.
+	struct media_binding
+	{
+		media_id    Id{ };
+		std::string SourceKey;
+	};
+	/// \brief Import state of one video in a caption batch.
+	struct batch_item
+	{
+		source_entry Entry;
+		std::string  State{ "pending" };
+		media_id     Media{ };
+		std::string  Error;
+	};
+	/// \brief A resumable caption import over selected videos of a source page.
+	struct caption_batch
+	{
+		std::string             Id;
+		source_page             Page;
+		std::string             Language;
+		bool                    Refresh{ };
+		std::vector<batch_item> Items;
+		std::int64_t            ElapsedMs{ };
+	};
+	/// \brief Recognises a YouTube URL or identifier; throws fim::error when it names no source.
+	you_tube_source plan_youtube_source(std::string_view aInput, bool aPlaylistScope = false);
+	/// \brief Stable lowercase name of a source kind.
+	std::string source_kind_name(source_kind aKind);
 } // namespace fim
+
+#endif // FIM_SRC_CORE_INCLUDE_FIM_SOURCES_HPP

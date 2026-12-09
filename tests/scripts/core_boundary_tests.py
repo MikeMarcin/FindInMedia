@@ -40,10 +40,12 @@ class CoreContract(BoundaryContract):
         self.assert_fires({CPP: "void g(sqlite3 *db) { sqlite3_close(db); }\n"}, "core.sqlite-api")
 
     def test_cmake_links(self):
-        self.assert_fires(
-            {"CMakeLists.txt": CLEAN["CMakeLists.txt"] + "target_link_libraries(fim_core PRIVATE Qt6::Core)\n"},
-            "core.cmake-links",
-        )
+        for item in ("Qt6::Core", "fmt::fmt"):
+            with self.subTest(item=item):
+                self.assert_fires(
+                    {"CMakeLists.txt": CLEAN["CMakeLists.txt"] + f"target_link_libraries(fim_core PRIVATE {item})\n"},
+                    "core.cmake-links",
+                )
 
     def test_cmake_sources(self):
         self.assert_fires(

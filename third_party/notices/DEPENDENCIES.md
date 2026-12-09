@@ -4,12 +4,14 @@
 | --- | --- | --- | --- |
 | SQLite | 3.53.4 | https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip | Public domain |
 | CPM.cmake | 0.43.1 | https://github.com/cpm-cmake/CPM.cmake | MIT |
+| {fmt} | 12.2.0 | https://github.com/fmtlib/fmt/releases/download/12.2.0/fmt-12.2.0.zip | MIT with optional object-form exception |
 | macOS Qt Core/Gui/Widgets/Test SDK | 6.8.3 | https://download.qt.io/online/qtsdkrepository/mac_x64/desktop/qt6_683/qt6_683/qt.qt6.683.clang_64/6.8.3-0-202503201723qtbase-MacOS-MacOS_14-Clang-MacOS-MacOS_14-X86_64-ARM64.7z | Qt LGPL/GPL/commercial options; retained source licenses and attributions |
 
 CPM verifies these SHA-256 pins:
 
 - SQLite: `1e71ddf93849c6a6ecf58b827c0692073d2dd7ee40196158068f7b29f422e87d`
 - CPM script: `1c40fc102ce9625d7de7eb14f541cab30cc3138dca627f0b0ec40293ce6c2934`
+- {fmt} release archive: `a2f4a8d51178f954e4c339007f77edd76ba0cb2e36f87a48e5a5403d9be5878f`
 - Official universal macOS Qt SDK: `c4dfc40f1be702eaa08e08cf87a749c44c55e5eb09e46a7933f18ab4b7ca7ac7`
 
 SQLite was also checked against the official download page's SHA3-256

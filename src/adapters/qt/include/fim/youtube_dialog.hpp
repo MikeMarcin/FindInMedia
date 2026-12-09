@@ -1,15 +1,20 @@
-#pragma once
+#ifndef FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_YOUTUBE_DIALOG_HPP
+#define FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_YOUTUBE_DIALOG_HPP
 #include "fim/host.hpp"
 #include <QDialog>
 #include <memory>
 namespace fim::qt {
-class YouTubeDialog final : public QDialog {
-  public:
-    YouTubeDialog(Host &host, std::string language, QWidget *parent = nullptr);
-    ~YouTubeDialog() override;
+	/// \brief Dialog that resolves a YouTube source and imports selected captions.
+	class you_tube_dialog final : public QDialog
+	{
+	public:
+		you_tube_dialog(host& aHost, std::string aLanguage, QWidget* aParent = nullptr);
+		~you_tube_dialog() override;
 
-  private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
+	private:
+		struct impl;
+		std::unique_ptr<impl> Impl;
+	};
 } // namespace fim::qt
+
+#endif // FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_YOUTUBE_DIALOG_HPP

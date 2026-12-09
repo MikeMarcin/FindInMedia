@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FIM_SRC_APPLICATION_INCLUDE_FIM_PRESENTATION_HPP
+#define FIM_SRC_APPLICATION_INCLUDE_FIM_PRESENTATION_HPP
 
 #include "fim/core.hpp"
 #include "fim/sources.hpp"
@@ -6,48 +7,64 @@
 #include <vector>
 
 namespace fim {
-struct SearchProjection {
-    std::vector<Hit> hits;
-    bool has_more{};
-    bool busy{};
-    std::string query;
-    std::string error;
-};
-struct LibraryProjection {
-    std::vector<Media> media;
-    std::int64_t total{};
-    std::size_t offset{};
-    std::string error;
-};
-struct ContextProjection {
-    Media media;
-    std::vector<Cue> cues;
-    int selected_ordinal{-1};
-    std::string error;
-};
-struct OperationProjection {
-    bool busy{};
-    bool error{};
-    std::string message;
-};
-struct SourceProjection {
-    SourcePage page;
-    bool busy{};
-    std::string error;
-};
-struct CollectionsProjection {
-    std::vector<Collection> collections;
-    std::size_t offset{};
-    std::string error;
-};
-struct SettingsProjection {
-    Settings values;
-    bool ready{};
-    bool busy{};
-    bool writable{true};
-    std::string error;
-    std::string filename;
-    std::string downloader;
-    std::string player;
-};
+	/// \brief What the presentation shows for the current search.
+	struct search_projection
+	{
+		std::vector<hit> Hits;
+		bool             HasMore{ };
+		bool             Busy{ };
+		std::string      Query;
+		std::string      Error;
+	};
+	/// \brief A page of the media list.
+	struct library_projection
+	{
+		std::vector<media> Media;
+		std::int64_t       Total{ };
+		std::size_t        Offset{ };
+		std::string        Error;
+	};
+	/// \brief The transcript shown around a selected cue.
+	struct context_projection
+	{
+		media            Media;
+		std::vector<cue> Cues;
+		int              SelectedOrdinal{ -1 };
+		std::string      Error;
+	};
+	/// \brief Progress of the current long-running operation.
+	struct operation_projection
+	{
+		bool        Busy{ };
+		bool        Error{ };
+		std::string Message;
+	};
+	/// \brief A resolved page of a YouTube source.
+	struct source_projection
+	{
+		source_page Page;
+		bool        Busy{ };
+		std::string Error;
+	};
+	/// \brief A page of imported collections.
+	struct collections_projection
+	{
+		std::vector<collection> Collections;
+		std::size_t             Offset{ };
+		std::string             Error;
+	};
+	/// \brief Current settings and the state of the settings file and tools.
+	struct settings_projection
+	{
+		settings    Values;
+		bool        Ready{ };
+		bool        Busy{ };
+		bool        Writable{ true };
+		std::string Error;
+		std::string Filename;
+		std::string Downloader;
+		std::string Player;
+	};
 } // namespace fim
+
+#endif // FIM_SRC_APPLICATION_INCLUDE_FIM_PRESENTATION_HPP

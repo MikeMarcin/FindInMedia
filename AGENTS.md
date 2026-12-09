@@ -27,6 +27,8 @@ engine: scripts/verify_architecture_boundaries.py --root . --gate core|architect
 (Python 3.13+). A rule change needs firing and hostile cases in
 tests/scripts/*_boundary_tests.py; see .mask/skill-config/cpp-architecture-rules/project.md.
 Core-only must continue to build without Qt or SQLite. Format touched C++ with
-the checked-in clang-format configuration.
+clang-format 22 and the checked-in configuration, keep
+clang-tidy 22 clean, and follow _coding-standard/STANDARD.md (fmt, include
+guards, Doxygen briefs on public API).
 
 When calling request_user_input, never set autoResolutionMs; wait for the owner.

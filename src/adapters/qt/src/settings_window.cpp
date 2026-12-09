@@ -16,253 +16,270 @@
 #include <QVBoxLayout>
 
 namespace fim::qt {
-namespace {
-QLabel *note(const QString &text, QWidget *parent) {
-    auto *label = new QLabel(text, parent);
-    label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
-    return label;
-}
-QLineEdit *read_only(const QString &name, QWidget *parent) {
-    auto *field = new QLineEdit(parent);
-    field->setObjectName(name);
-    field->setReadOnly(true);
-    return field;
-}
-} // namespace
-struct SettingsWindow::Impl {
-    SettingsWindow *window;
-    Host &host;
-    QTabWidget *tabs;
-    QComboBox *mode;
-    QCheckBox *live_search;
-    QSpinBox *limit;
-    QSpinBox *lead_in;
-    QLineEdit *language;
-    QComboBox *format;
-    QLineEdit *filename;
-    QLineEdit *downloader;
-    QLineEdit *player;
-    QLabel *status;
-    QDialogButtonBox *buttons;
-    QPushButton *refresh;
-    bool loaded{};
-    bool submitting{};
-    bool close_after_save{};
+	namespace {
+		QLabel* note(const QString& aText, QWidget* aParent)
+		{
+			auto* label = new QLabel(aText, aParent);
+			label->setTextFormat(Qt::PlainText);
+			label->setWordWrap(true);
+			return label;
+		}
+		QLineEdit* read_only(const QString& aName, QWidget* aParent)
+		{
+			auto* field = new QLineEdit(aParent);
+			field->setObjectName(aName);
+			field->setReadOnly(true);
+			return field;
+		}
+	} // namespace
+	struct settings_window::impl
+	{
+		settings_window*  Window;
+		host&             Host;
+		QTabWidget*       Tabs;
+		QComboBox*        Mode;
+		QCheckBox*        LiveSearch;
+		QSpinBox*         Limit;
+		QSpinBox*         LeadIn;
+		QLineEdit*        Language;
+		QComboBox*        Format;
+		QLineEdit*        Filename;
+		QLineEdit*        Downloader;
+		QLineEdit*        Player;
+		QLabel*           Status;
+		QDialogButtonBox* Buttons;
+		QPushButton*      Refresh;
+		bool              Loaded{ };
+		bool              Submitting{ };
+		bool              CloseAfterSave{ };
 
-    Impl(SettingsWindow *w, Host &h) : window(w), host(h) {
-        window->setObjectName("settingsWindow");
-        window->setWindowTitle("Settings — FindInMedia");
-        window->setAttribute(Qt::WA_DeleteOnClose);
-        window->resize(570, 460);
-        auto *layout = new QVBoxLayout(window);
-        tabs = new QTabWidget(window);
-        tabs->setObjectName("settingsTabs");
-        layout->addWidget(tabs, 1);
+		impl(settings_window* aW, host& aH)
+			: Window(aW)
+			, Host(aH)
+		{
+			Window->setObjectName("settingsWindow");
+			Window->setWindowTitle("Settings — FindInMedia");
+			Window->setAttribute(Qt::WA_DeleteOnClose);
+			Window->resize(570, 460);
+			auto* layout = new QVBoxLayout(Window);
+			Tabs         = new QTabWidget(Window);
+			Tabs->setObjectName("settingsTabs");
+			layout->addWidget(Tabs, 1);
 
-        auto *search_page = new QWidget(tabs);
-        auto *search = new QFormLayout(search_page);
-        search->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        mode = new QComboBox(search_page);
-        mode->setObjectName("defaultSearchMode");
-        mode->addItems({"All words", "Exact phrase", "Any word"});
-        enable_row_accessibility(mode->view());
-        search->addRow("Default matching mode", mode);
-        live_search = new QCheckBox("Search as I type", search_page);
-        live_search->setObjectName("searchAsYouType");
-        search->addRow(live_search);
-        limit = new QSpinBox(search_page);
-        limit->setObjectName("resultLimit");
-        limit->setRange(1, 100);
-        search->addRow("Maximum search results", limit);
-        lead_in = new QSpinBox(search_page);
-        lead_in->setObjectName("playbackLeadIn");
-        lead_in->setRange(0, 30);
-        lead_in->setSuffix(" s");
-        search->addRow("Playback lead-in", lead_in);
-        search->addRow(note("Lead-in opens a moment slightly before its caption. Playback never "
-                            "starts before the beginning of the recording.",
-                            search_page));
-        search->addRow(note("Apply changes to use the matching mode now. You can also change it "
-                            "for an individual search in the main window. Press Return or Search "
-                            "to search when search as you type is off.",
-                            search_page));
-        tabs->addTab(search_page, "Search && playback");
+			auto* searchPage = new QWidget(Tabs);
+			auto* search     = new QFormLayout(searchPage);
+			search->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+			Mode = new QComboBox(searchPage);
+			Mode->setObjectName("defaultSearchMode");
+			Mode->addItems({ "All words", "Exact phrase", "Any word" });
+			enable_row_accessibility(Mode->view());
+			search->addRow("Default matching mode", Mode);
+			LiveSearch = new QCheckBox("Search as I type", searchPage);
+			LiveSearch->setObjectName("searchAsYouType");
+			search->addRow(LiveSearch);
+			Limit = new QSpinBox(searchPage);
+			Limit->setObjectName("resultLimit");
+			Limit->setRange(1, 100);
+			search->addRow("Maximum search results", Limit);
+			LeadIn = new QSpinBox(searchPage);
+			LeadIn->setObjectName("playbackLeadIn");
+			LeadIn->setRange(0, 30);
+			LeadIn->setSuffix(" s");
+			search->addRow("Playback lead-in", LeadIn);
+			search->addRow(note("Lead-in opens a moment slightly before its caption. Playback never "
+								"starts before the beginning of the recording.",
+								searchPage));
+			search->addRow(note("Apply changes to use the matching mode now. You can also change it "
+								"for an individual search in the main window. Press Return or Search "
+								"to search when search as you type is off.",
+								searchPage));
+			Tabs->addTab(searchPage, "Search && playback");
 
-        auto *import_page = new QWidget(tabs);
-        auto *imports = new QFormLayout(import_page);
-        imports->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        language = new QLineEdit(import_page);
-        language->setObjectName("defaultCaptionLanguage");
-        language->setMaxLength(16);
-        language->setPlaceholderText("en");
-        imports->addRow("YouTube caption language", language);
-        imports->addRow(note("A language code such as en, es or pt-BR. You can change it when "
-                             "importing a video. Availability depends on the video's captions.",
-                             import_page));
-        format = new QComboBox(import_page);
-        format->setObjectName("defaultExportFormat");
-        format->addItem("Markdown (.md)", "md");
-        format->addItem("Plain text (.txt)", "txt");
-        format->addItem("WebVTT (.vtt)", "vtt");
-        format->addItem("SubRip (.srt)", "srt");
-        enable_row_accessibility(format->view());
-        imports->addRow("Default transcript format", format);
-        imports->addRow(note("The export dialog starts with this format. Original captions remain "
-                             "in your local library.",
-                             import_page));
-        tabs->addTab(import_page, "Import && export");
+			auto* importPage = new QWidget(Tabs);
+			auto* imports    = new QFormLayout(importPage);
+			imports->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+			Language = new QLineEdit(importPage);
+			Language->setObjectName("defaultCaptionLanguage");
+			Language->setMaxLength(16);
+			Language->setPlaceholderText("en");
+			imports->addRow("YouTube caption language", Language);
+			imports->addRow(note("A language code such as en, es or pt-BR. You can change it when "
+								 "importing a video. Availability depends on the video's captions.",
+								 importPage));
+			Format = new QComboBox(importPage);
+			Format->setObjectName("defaultExportFormat");
+			Format->addItem("Markdown (.md)", "md");
+			Format->addItem("Plain text (.txt)", "txt");
+			Format->addItem("WebVTT (.vtt)", "vtt");
+			Format->addItem("SubRip (.srt)", "srt");
+			enable_row_accessibility(Format->view());
+			imports->addRow("Default transcript format", Format);
+			imports->addRow(note("The export dialog starts with this format. Original captions remain "
+								 "in your local library.",
+								 importPage));
+			Tabs->addTab(importPage, "Import && export");
 
-        auto *library_page = new QWidget(tabs);
-        auto *library = new QFormLayout(library_page);
-        library->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        auto *directory = read_only("libraryDirectory", library_page);
-        directory->setText(q(host.data_directory()));
-        library->addRow("Library folder", directory);
-        auto *reveal = new QPushButton("Open library folder", library_page);
-        library->addRow(reveal);
-        filename = read_only("settingsFilename", library_page);
-        library->addRow("Preferences file", filename);
-        downloader = read_only("downloaderPath", library_page);
-        library->addRow("YouTube captions (yt-dlp)", downloader);
-        player = read_only("playerPath", library_page);
-        library->addRow("Local playback (ffplay)", player);
-        library->addRow(note("Install yt-dlp to import YouTube captions. Without ffplay, local "
-                             "media opens in your default player with a timestamp to seek to. "
-                             "YouTube moments open in your browser.",
-                             library_page));
-        refresh = new QPushButton("Refresh tools", library_page);
-        library->addRow(refresh);
-        library->addRow(note("Appearance follows your system font, palette and style. Each Qt "
-                             "library keeps its own preferences; the Rust library stays separate.",
-                             library_page));
-        tabs->addTab(library_page, "Library && tools");
+			auto* libraryPage = new QWidget(Tabs);
+			auto* library     = new QFormLayout(libraryPage);
+			library->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+			auto* directory = read_only("libraryDirectory", libraryPage);
+			directory->setText(q(Host.data_directory()));
+			library->addRow("Library folder", directory);
+			auto* reveal = new QPushButton("Open library folder", libraryPage);
+			library->addRow(reveal);
+			Filename = read_only("settingsFilename", libraryPage);
+			library->addRow("Preferences file", Filename);
+			Downloader = read_only("downloaderPath", libraryPage);
+			library->addRow("YouTube captions (yt-dlp)", Downloader);
+			Player = read_only("playerPath", libraryPage);
+			library->addRow("Local playback (ffplay)", Player);
+			library->addRow(note("Install yt-dlp to import YouTube captions. Without ffplay, local "
+								 "media opens in your default player with a timestamp to seek to. "
+								 "YouTube moments open in your browser.",
+								 libraryPage));
+			Refresh = new QPushButton("Refresh tools", libraryPage);
+			library->addRow(Refresh);
+			library->addRow(note("Appearance follows your system font, palette and style. Each Qt "
+								 "library keeps its own preferences; the Rust library stays separate.",
+								 libraryPage));
+			Tabs->addTab(libraryPage, "Library && tools");
 
-        status = note("", window);
-        status->setObjectName("settingsStatus");
-        status->setAccessibleName("Settings status");
-        layout->addWidget(status);
-        buttons =
-            new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Apply |
-                                     QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults,
-                                 window);
-        buttons->setObjectName("settingsButtons");
-        layout->addWidget(buttons);
-        QObject::connect(buttons->button(QDialogButtonBox::Save), &QPushButton::clicked, window,
-                         [this] { save(true); });
-        QObject::connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, window,
-                         [this] { save(false); });
-        QObject::connect(buttons, &QDialogButtonBox::rejected, window, &QDialog::reject);
-        QObject::connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked,
-                         window, [this] { set_fields(Settings{}); });
-        QObject::connect(mode, &QComboBox::currentIndexChanged, window,
-                         [this] { update_buttons(); });
-        QObject::connect(live_search, &QCheckBox::toggled, window, [this] { update_buttons(); });
-        QObject::connect(limit, &QSpinBox::valueChanged, window, [this] { update_buttons(); });
-        QObject::connect(lead_in, &QSpinBox::valueChanged, window, [this] { update_buttons(); });
-        QObject::connect(language, &QLineEdit::textChanged, window, [this] { update_buttons(); });
-        QObject::connect(format, &QComboBox::currentIndexChanged, window,
-                         [this] { update_buttons(); });
-        QObject::connect(reveal, &QPushButton::clicked, &host, &Host::reveal_data_directory);
-        QObject::connect(refresh, &QPushButton::clicked, &host, &Host::refresh_media_tools);
-        QObject::connect(&host, &Host::settings_changed, window,
-                         [this](const SettingsProjection &p) { apply(p); });
-        mode->setAccessibleName("Default matching mode");
-        limit->setAccessibleName("Maximum search results");
-        lead_in->setAccessibleName("Playback lead-in seconds");
-        language->setAccessibleName("Default YouTube caption language");
-        format->setAccessibleName("Default transcript format");
-        directory->setAccessibleName("Library folder");
-        filename->setAccessibleName("Preferences file");
-        downloader->setAccessibleName("YouTube downloader path");
-        player->setAccessibleName("Local player path");
-        apply(host.settings());
-    }
-    Settings draft() const {
-        return {static_cast<SearchMode>(mode->currentIndex()),
-                live_search->isChecked(),
-                static_cast<std::size_t>(limit->value()),
-                lead_in->value(),
-                language->text().trimmed().toStdString(),
-                format->currentData().toString().toStdString()};
-    }
-    void set_fields(const Settings &values) {
-        const QSignalBlocker m(mode), s(live_search), l(limit), p(lead_in), c(language), e(format);
-        mode->setCurrentIndex(static_cast<int>(values.search_mode));
-        live_search->setChecked(values.search_as_you_type);
-        limit->setValue(static_cast<int>(values.result_limit));
-        lead_in->setValue(values.playback_lead_in_seconds);
-        language->setText(q(values.caption_language));
-        format->setCurrentIndex(format->findData(q(values.export_format)));
-        update_buttons();
-    }
-    void update_buttons() {
-        const auto &p = host.settings();
-        const bool editable = p.ready && !p.busy && p.writable;
-        const bool dirty = draft() != p.values || !p.error.empty();
-        buttons->button(QDialogButtonBox::Save)->setEnabled(p.ready && !p.busy && p.writable);
-        buttons->button(QDialogButtonBox::Apply)->setEnabled(editable && dirty);
-        buttons->button(QDialogButtonBox::RestoreDefaults)->setEnabled(editable);
-        buttons->button(QDialogButtonBox::Cancel)->setEnabled(!submitting);
-        refresh->setEnabled(p.ready && !p.busy);
-    }
-    void apply(const SettingsProjection &p) {
-        if (p.ready && !loaded) {
-            loaded = true;
-            set_fields(p.values);
-        }
-        const bool editable = p.ready && !p.busy && p.writable;
-        QWidget *fields[]{mode, live_search, limit, lead_in, language, format};
-        for (auto *field : fields)
-            field->setEnabled(editable);
-        filename->setText(q(p.filename));
-        downloader->setText(p.downloader.empty() ? "Not found" : q(p.downloader));
-        player->setText(p.player.empty() ? "Not found — default player" : q(p.player));
-        QString message = q(p.error);
-        if (p.busy)
-            message = submitting ? "Saving preferences…" : "Loading preferences and tools…";
-        if (submitting && !p.busy) {
-            submitting = false;
-            if (p.error.empty()) {
-                set_fields(p.values);
-                message = "Preferences saved.";
-                if (close_after_save)
-                    window->accept();
-            }
-        }
-        show_status(message);
-        update_buttons();
-    }
-    void show_status(const QString &message) {
-        if (status->text() == message)
-            return;
-        status->setText(message);
-        status->setToolTip(message);
-        status->setAccessibleDescription(message);
-        if (!message.isEmpty()) {
-            QAccessibleAnnouncementEvent announcement(status, message);
-            QAccessible::updateAccessibility(&announcement);
-        }
-    }
-    void save(bool close) {
-        try {
-            validate_settings(draft());
-        } catch (const Error &error) {
-            show_status(q(error.what()));
-            language->setFocus();
-            return;
-        }
-        if (draft() == host.settings().values && host.settings().error.empty()) {
-            if (close)
-                window->accept();
-            return;
-        }
-        submitting = true;
-        close_after_save = close;
-        host.save_settings(draft());
-    }
-};
-SettingsWindow::SettingsWindow(Host &host, QWidget *parent)
-    : QDialog(parent), impl_(std::make_unique<Impl>(this, host)) {}
-SettingsWindow::~SettingsWindow() = default;
+			Status = note("", Window);
+			Status->setObjectName("settingsStatus");
+			Status->setAccessibleName("Settings status");
+			layout->addWidget(Status);
+			Buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Apply | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults,
+										   Window);
+			Buttons->setObjectName("settingsButtons");
+			layout->addWidget(Buttons);
+			QObject::connect(Buttons->button(QDialogButtonBox::Save), &QPushButton::clicked, Window,
+							 [this] { save(true); });
+			QObject::connect(Buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, Window,
+							 [this] { save(false); });
+			QObject::connect(Buttons, &QDialogButtonBox::rejected, Window, &QDialog::reject);
+			QObject::connect(Buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked,
+							 Window, [this] { set_fields(settings{ }); });
+			QObject::connect(Mode, &QComboBox::currentIndexChanged, Window,
+							 [this] { update_buttons(); });
+			QObject::connect(LiveSearch, &QCheckBox::toggled, Window, [this] { update_buttons(); });
+			QObject::connect(Limit, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
+			QObject::connect(LeadIn, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
+			QObject::connect(Language, &QLineEdit::textChanged, Window, [this] { update_buttons(); });
+			QObject::connect(Format, &QComboBox::currentIndexChanged, Window,
+							 [this] { update_buttons(); });
+			QObject::connect(reveal, &QPushButton::clicked, &Host, &host::reveal_data_directory);
+			QObject::connect(Refresh, &QPushButton::clicked, &Host, &host::refresh_media_tools);
+			QObject::connect(&Host, &host::settings_changed, Window,
+							 [this](const settings_projection& aP) { apply(aP); });
+			Mode->setAccessibleName("Default matching mode");
+			Limit->setAccessibleName("Maximum search results");
+			LeadIn->setAccessibleName("Playback lead-in seconds");
+			Language->setAccessibleName("Default YouTube caption language");
+			Format->setAccessibleName("Default transcript format");
+			directory->setAccessibleName("Library folder");
+			Filename->setAccessibleName("Preferences file");
+			Downloader->setAccessibleName("YouTube downloader path");
+			Player->setAccessibleName("Local player path");
+			apply(Host.settings());
+		}
+		settings draft() const
+		{
+			return { static_cast<search_mode>(Mode->currentIndex()),
+					 LiveSearch->isChecked(),
+					 static_cast<std::size_t>(Limit->value()),
+					 LeadIn->value(),
+					 Language->text().trimmed().toStdString(),
+					 Format->currentData().toString().toStdString() };
+		}
+		void set_fields(const settings& aValues)
+		{
+			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format);
+			Mode->setCurrentIndex(static_cast<int>(aValues.SearchMode));
+			LiveSearch->setChecked(aValues.SearchAsYouType);
+			Limit->setValue(static_cast<int>(aValues.ResultLimit));
+			LeadIn->setValue(aValues.PlaybackLeadInSeconds);
+			Language->setText(q(aValues.CaptionLanguage));
+			Format->setCurrentIndex(Format->findData(q(aValues.ExportFormat)));
+			update_buttons();
+		}
+		void update_buttons()
+		{
+			const auto& p        = Host.settings();
+			const bool  editable = p.Ready && !p.Busy && p.Writable;
+			const bool  dirty    = draft() != p.Values || !p.Error.empty();
+			Buttons->button(QDialogButtonBox::Save)->setEnabled(p.Ready && !p.Busy && p.Writable);
+			Buttons->button(QDialogButtonBox::Apply)->setEnabled(editable && dirty);
+			Buttons->button(QDialogButtonBox::RestoreDefaults)->setEnabled(editable);
+			Buttons->button(QDialogButtonBox::Cancel)->setEnabled(!Submitting);
+			Refresh->setEnabled(p.Ready && !p.Busy);
+		}
+		void apply(const settings_projection& aP)
+		{
+			if (aP.Ready && !Loaded) {
+				Loaded = true;
+				set_fields(aP.Values);
+			}
+			const bool editable = aP.Ready && !aP.Busy && aP.Writable;
+			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format };
+			for (auto* field : fields) {
+				field->setEnabled(editable);
+			}
+			Filename->setText(q(aP.Filename));
+			Downloader->setText(aP.Downloader.empty() ? "Not found" : q(aP.Downloader));
+			Player->setText(aP.Player.empty() ? "Not found — default player" : q(aP.Player));
+			QString message = q(aP.Error);
+			if (aP.Busy) {
+				message = Submitting ? "Saving preferences…" : "Loading preferences and tools…";
+			}
+			if (Submitting && !aP.Busy) {
+				Submitting = false;
+				if (aP.Error.empty()) {
+					set_fields(aP.Values);
+					message = "Preferences saved.";
+					if (CloseAfterSave) {
+						Window->accept();
+					}
+				}
+			}
+			show_status(message);
+			update_buttons();
+		}
+		void show_status(const QString& aMessage)
+		{
+			if (Status->text() == aMessage) {
+				return;
+			}
+			Status->setText(aMessage);
+			Status->setToolTip(aMessage);
+			Status->setAccessibleDescription(aMessage);
+			if (!aMessage.isEmpty()) {
+				QAccessibleAnnouncementEvent announcement(Status, aMessage);
+				QAccessible::updateAccessibility(&announcement);
+			}
+		}
+		void save(bool aClose)
+		{
+			try {
+				validate_settings(draft());
+			} catch (const error& failure) {
+				show_status(q(failure.what()));
+				Language->setFocus();
+				return;
+			}
+			if (draft() == Host.settings().Values && Host.settings().Error.empty()) {
+				if (aClose) {
+					Window->accept();
+				}
+				return;
+			}
+			Submitting     = true;
+			CloseAfterSave = aClose;
+			Host.save_settings(draft());
+		}
+	};
+	settings_window::settings_window(host& aHost, QWidget* aParent)
+		: QDialog(aParent)
+		, Impl(std::make_unique<impl>(this, aHost))
+	{ }
+	settings_window::~settings_window() = default;
 } // namespace fim::qt

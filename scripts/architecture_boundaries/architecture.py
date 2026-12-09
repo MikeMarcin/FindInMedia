@@ -50,7 +50,7 @@ STRING_STREAM = r"\b(?:std::)?o?stringstream\b"
 
 # Allowed link items per (file, target). Visibility keywords are always allowed.
 LINKS = {
-    (ROOT_CMAKE, "fim_library"): {"fim_core", "fim_sqlite"},
+    (ROOT_CMAKE, "fim_library"): {"fim_core", "fim_sqlite", "fmt::fmt"},
     (ROOT_CMAKE, "fim"): {"fim_library", "fim_host"},
     ("src/application/CMakeLists.txt", "fim_worker"): {"fim_core", "Threads::Threads"},
     ("src/application/CMakeLists.txt", "fim_host"): {
@@ -60,6 +60,7 @@ LINKS = {
         "fim_library",
         "fim_worker",
         "ZLIB::ZLIB",
+        "fmt::fmt",
     },
     ("src/adapters/qt/CMakeLists.txt", "fim_presentation"): {"fim_host", "Qt6::Widgets"},
     ("src/app/CMakeLists.txt", "findinmedia"): {"fim_presentation", "fim_library"},

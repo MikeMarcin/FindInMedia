@@ -30,7 +30,7 @@ EFFECT_STD = (
     r"\bstd::(?:filesystem|thread|jthread|async|mutex|chrono|random_device|this_thread"
     r"|ifstream|ofstream|fstream|getenv|system|cin|cout|cerr|clog)\b"
 )
-FOREIGN_LINK = r"\b(?:Qt[0-9]*::|fim_sqlite|SQLite|Threads::|ZLIB::|onnx|whisper|fim_library|fim_host)"
+FOREIGN_LINK = r"\b(?:Qt[0-9]*::|fim_sqlite|SQLite|Threads::|ZLIB::|onnx|whisper|fim_library|fim_host|fmt::)"
 
 
 def core_sources_stay_in_core(context, rule):

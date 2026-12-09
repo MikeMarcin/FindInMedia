@@ -1,4 +1,5 @@
-#pragma once
+#ifndef FIM_SRC_CORE_INCLUDE_FIM_CORE_HPP
+#define FIM_SRC_CORE_INCLUDE_FIM_CORE_HPP
 
 #include <cstdint>
 #include <stdexcept>
@@ -7,158 +8,226 @@
 #include <vector>
 
 namespace fim {
-using MediaId = std::int64_t;
-using Milliseconds = std::int64_t;
+	/// \brief Stable library identifier of one imported media item.
+	using media_id = std::int64_t;
+	/// \brief A media timestamp or duration in milliseconds.
+	using milliseconds = std::int64_t;
 
-inline constexpr std::size_t max_caption_bytes = 32 * 1024 * 1024;
-inline constexpr std::size_t max_cues = 200'000;
-inline constexpr std::size_t max_cue_bytes = 16 * 1024;
-inline constexpr std::size_t max_results = 200;
-inline constexpr std::size_t max_variant_vocabulary = 4096;
-inline constexpr std::size_t max_search_candidates = 2001;
+	/// \brief Largest caption file, in bytes, that import accepts.
+	inline constexpr std::size_t max_caption_bytes = 32 * 1024 * 1024;
+	/// \brief Most cues one caption track may hold.
+	inline constexpr std::size_t max_cues = 200'000;
+	/// \brief Largest single cue text, in bytes.
+	inline constexpr std::size_t max_cue_bytes = 16 * 1024;
+	/// \brief Most hits one search page may request.
+	inline constexpr std::size_t max_results = 200;
+	/// \brief Most vocabulary words considered when planning caption variants.
+	inline constexpr std::size_t max_variant_vocabulary = 4096;
+	/// \brief Most candidate passages one search examines before ranking.
+	inline constexpr std::size_t max_search_candidates = 2001;
 
-class Error : public std::runtime_error {
-  public:
-    using std::runtime_error::runtime_error;
-};
+	/// \brief Domain failure with a user-presentable message.
+	class error : public std::runtime_error
+	{
+	public:
+		using std::runtime_error::runtime_error;
+	};
 
-enum class CaptionFormat { vtt, srt };
-enum class SearchMode { all_words, phrase, any_word };
-enum class MatchClass { exact, prefix, spelling };
-std::string_view match_class_name(MatchClass value);
+	/// \brief Caption file syntax accepted by the parser.
+	enum class caption_format { vtt,
+								srt };
+	/// \brief How the words of a query combine.
+	enum class search_mode { all_words,
+							 phrase,
+							 any_word };
+	/// \brief Why a hit matched: the literal word, a prefix of it, or a caption spelling variant.
+	enum class match_class { exact,
+							 prefix,
+							 spelling };
+	/// \brief Stable lowercase name of a match class, used in JSON and presentation.
+	std::string_view match_class_name(match_class aValue);
 
-struct Settings {
-    SearchMode search_mode{SearchMode::all_words};
-    bool search_as_you_type{true};
-    std::size_t result_limit{100};
-    int playback_lead_in_seconds{};
-    std::string caption_language{"en"};
-    std::string export_format{"md"};
-    bool operator==(const Settings &) const = default;
-};
+	/// \brief User preferences persisted by the host and validated by the core.
+	struct settings
+	{
+		search_mode SearchMode{ search_mode::all_words };
+		bool        SearchAsYouType{ true };
+		std::size_t ResultLimit{ 100 };
+		int         PlaybackLeadInSeconds{ };
+		std::string CaptionLanguage{ "en" };
+		std::string ExportFormat{ "md" };
+		bool        operator==(const settings&) const = default;
+	};
 
-bool valid_caption_language(std::string_view language);
-void validate_settings(const Settings &settings);
-Milliseconds playback_start(Milliseconds timestamp, int lead_in_seconds);
+	/// \brief Whether a caption language code is 2 to 16 letters, digits and inner hyphens.
+	bool valid_caption_language(std::string_view aLanguage);
+	/// \brief Throws fim::error when any setting is outside its allowed range.
+	void validate_settings(const settings& aSettings);
+	/// \brief Playback position for a hit: the timestamp less a lead-in clamped to 0..30 seconds, never before zero.
+	milliseconds playback_start(milliseconds aTimestamp, int aLeadInSeconds);
 
-struct Cue {
-    int ordinal{};
-    Milliseconds start_ms{};
-    Milliseconds end_ms{};
-    std::string text;
-    bool operator==(const Cue &) const = default;
-};
+	/// \brief One timed caption.
+	struct cue
+	{
+		int          Ordinal{ };
+		milliseconds StartMs{ };
+		milliseconds EndMs{ };
+		std::string  Text;
+		bool         operator==(const cue&) const = default;
+	};
 
-struct Track {
-    std::vector<Cue> cues;
-    std::vector<std::string> warnings;
-};
+	/// \brief A parsed caption track and the recoverable problems found while parsing it.
+	struct track
+	{
+		std::vector<cue>         Cues;
+		std::vector<std::string> Warnings;
+	};
 
-struct CueSpan {
-    int ordinal{};
-    std::size_t begin{};
-    std::size_t end{};
-};
+	/// \brief The byte range one cue occupies inside a passage.
+	struct cue_span
+	{
+		int         Ordinal{ };
+		std::size_t Begin{ };
+		std::size_t End{ };
+	};
 
-struct Passage {
-    std::string text;
-    std::vector<CueSpan> spans;
-};
+	/// \brief Adjacent cues joined into one searchable text, with the span of each cue.
+	struct passage
+	{
+		std::string           Text;
+		std::vector<cue_span> Spans;
+	};
 
-struct Query {
-    std::string literal;
-    std::string match;
-    SearchMode mode{SearchMode::all_words};
-    std::size_t limit{100};
-    MediaId media_id{};
-    bool caption_variants{};
-};
+	/// \brief A planned search: the literal text, the FTS match expression and its scope.
+	struct query
+	{
+		std::string Literal;
+		std::string Match;
+		search_mode Mode{ search_mode::all_words };
+		std::size_t Limit{ 100 };
+		media_id    MediaId{ };
+		bool        CaptionVariants{ };
+	};
 
-struct VariantPlan {
-    std::string word;
-    std::vector<std::string> spellings;
-    bool incomplete{};
-};
-bool caption_variants_eligible(std::string_view text, SearchMode mode);
-VariantPlan plan_caption_variants(const Query &query, const std::vector<std::string> &vocabulary,
-                                  bool vocabulary_capped = false);
+	/// \brief Caption spelling variants chosen for a single-word query.
+	struct variant_plan
+	{
+		std::string              Word;
+		std::vector<std::string> Spellings;
+		bool                     Incomplete{ };
+	};
+	/// \brief Whether a query may be widened with caption spelling variants.
+	bool caption_variants_eligible(std::string_view aText, search_mode aMode);
+	/// \brief Selects spelling variants of the query word from a bounded caption vocabulary.
+	variant_plan plan_caption_variants(const query& aQuery, const std::vector<std::string>& aVocabulary,
+									   bool aVocabularyCapped = false);
 
-struct ResultKey {
-    MediaId media_id{};
-    int cue_ordinal{};
-    int byte_offset{};
-    bool operator==(const ResultKey &) const = default;
-};
+	/// \brief Semantic identity of a hit, used to preserve selection across result pages.
+	struct result_key
+	{
+		media_id MediaId{ };
+		int      CueOrdinal{ };
+		int      ByteOffset{ };
+		bool     operator==(const result_key&) const = default;
+	};
 
-struct Media {
-    MediaId id{};
-    std::string title;
-    std::string source_key;
-    std::string playback_uri;
-    int cue_count{};
-    Milliseconds duration_ms{};
-    bool operator==(const Media &) const = default;
-};
+	/// \brief One imported media item as listed in the library.
+	struct media
+	{
+		media_id     Id{ };
+		std::string  Title;
+		std::string  SourceKey;
+		std::string  PlaybackUri;
+		int          CueCount{ };
+		milliseconds DurationMs{ };
+		bool         operator==(const media&) const = default;
+	};
 
-struct Hit {
-    ResultKey key;
-    std::string title;
-    std::string text;
-    std::string playback_uri;
-    Milliseconds start_ms{};
-    Milliseconds end_ms{};
-    int match_begin{};
-    int match_end{};
-    double rank{};
-    MatchClass match_class{MatchClass::exact};
-    std::string matched_term;
-    bool operator==(const Hit &) const = default;
-};
+	/// \brief One search result: a matched cue with its ranking and match explanation.
+	struct hit
+	{
+		result_key   Key;
+		std::string  Title;
+		std::string  Text;
+		std::string  PlaybackUri;
+		milliseconds StartMs{ };
+		milliseconds EndMs{ };
+		int          MatchBegin{ };
+		int          MatchEnd{ };
+		double       Rank{ };
+		match_class  MatchClass{ match_class::exact };
+		std::string  MatchedTerm;
+		bool         operator==(const hit&) const = default;
+	};
 
-enum class Channel : std::size_t {
-    search,
-    context,
-    library,
-    mutation,
-    opening,
-    settings,
-    discovery,
-    collections,
-    count
-};
-struct Ticket {
-    Channel channel{Channel::search};
-    std::uint64_t generation{};
-    bool operator==(const Ticket &) const = default;
-};
+	/// \brief Independent interaction lanes; each tracks its own request generation.
+	enum class channel : std::size_t {
+		search,
+		context,
+		library,
+		mutation,
+		opening,
+		settings,
+		discovery,
+		collections,
+		count
+	};
+	/// \brief Identifies one request on a channel so stale completions can be discarded.
+	struct ticket
+	{
+		channel       Channel{ channel::search };
+		std::uint64_t Generation{ };
+		bool          operator==(const ticket&) const = default;
+	};
 
-// Compact deterministic interaction authority. No effects or result pages live here.
-class Session {
-  public:
-    Ticket begin(Channel channel);
-    bool current(Ticket ticket) const;
-    bool pending(Channel channel) const;
-    bool complete(Ticket ticket);
-    void cancel(Channel channel);
-    void shutdown();
-    bool alive() const {
-        return alive_;
-    }
+	/// \brief Compact deterministic interaction authority.
+	///
+	/// Compact deterministic interaction authority. No effects or result pages live here.
+	class session
+	{
+	public:
+		/// \brief Starts a request on a channel, superseding any earlier one.
+		ticket begin(channel aChannel);
+		/// \brief Whether a ticket is still the latest request on its channel.
+		bool current(ticket aTicket) const;
+		/// \brief Whether a channel has a request that has not completed.
+		bool pending(channel aChannel) const;
+		/// \brief Marks a ticket's request complete; returns false when it was superseded.
+		bool complete(ticket aTicket);
+		/// \brief Supersedes any pending request on a channel.
+		void cancel(channel aChannel);
+		/// \brief Stops accepting completions; every ticket becomes stale.
+		void shutdown();
+		/// \brief Whether the session has not been shut down.
+		bool alive() const
+		{
+			return Alive;
+		}
 
-  private:
-    std::uint64_t generations_[static_cast<std::size_t>(Channel::count)]{};
-    bool pending_[static_cast<std::size_t>(Channel::count)]{};
-    bool alive_{true};
-};
+	private:
+		std::uint64_t Generations[static_cast<std::size_t>(channel::count)]{ };
+		bool          Pending[static_cast<std::size_t>(channel::count)]{ };
+		bool          Alive{ true };
+	};
 
-Milliseconds parse_time(std::string_view text);
-std::string timecode(Milliseconds time, bool milliseconds = false, char decimal = '.');
-bool valid_utf8(std::string_view text);
-std::string clean_caption(std::string_view text);
-Track parse_captions(std::string_view bytes, CaptionFormat format);
-std::vector<Passage> build_passages(const std::vector<Cue> &cues);
-Query plan_query(std::string_view text, SearchMode mode = SearchMode::all_words,
-                 MediaId media_id = 0, std::size_t limit = 100, bool caption_variants = false);
-std::string export_transcript(const Media &media, const std::vector<Cue> &cues,
-                              std::string_view format);
+	/// \brief Parses a VTT or SRT timestamp; throws fim::error when malformed.
+	milliseconds parse_time(std::string_view aText);
+	/// \brief Formats a time as HH:MM:SS, optionally with milliseconds after the given separator.
+	std::string timecode(milliseconds aTime, bool aMilliseconds = false, char aDecimal = '.');
+	/// \brief Whether the bytes are well-formed UTF-8.
+	bool valid_utf8(std::string_view aText);
+	/// \brief Removes caption markup and collapses whitespace in cue text.
+	std::string clean_caption(std::string_view aText);
+	/// \brief Parses caption bytes into cues; throws fim::error on invalid UTF-8, exceeded bounds or no usable cue.
+	track parse_captions(std::string_view aBytes, caption_format aFormat);
+	/// \brief Groups cues into bounded passages for full-text indexing.
+	std::vector<passage> build_passages(const std::vector<cue>& aCues);
+	/// \brief Plans a search from user text; throws fim::error when the text is empty, too long or has no searchable word.
+	query plan_query(std::string_view aText, search_mode aMode = search_mode::all_words,
+					 media_id aMediaId = 0, std::size_t aLimit = 100, bool aCaptionVariants = false);
+	/// \brief Renders a media transcript as txt, md, vtt or srt; throws fim::error for any other format.
+	std::string export_transcript(const media& aMedia, const std::vector<cue>& aCues,
+								  std::string_view aFormat);
 } // namespace fim
+
+#endif // FIM_SRC_CORE_INCLUDE_FIM_CORE_HPP

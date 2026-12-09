@@ -8,118 +8,136 @@
 #include <tuple>
 
 namespace fim {
-namespace {
-using namespace sqlite_detail;
-void cancelled(std::stop_token stop) {
-    if (stop.stop_requested())
-        throw Error("Cancelled");
-}
+	namespace {
+		using namespace sqlite_detail;
+		void cancelled(std::stop_token aStop)
+		{
+			if (aStop.stop_requested()) {
+				throw error("Cancelled");
+			}
+		}
 
-struct TokenBounds {
-    int wanted{};
-    int length{};
-    int index{};
-    int begin{-1};
-    int end{-1};
-};
-int token_bounds(void *value, int, const char *, int, int start, int end) {
-    auto &bounds = *static_cast<TokenBounds *>(value);
-    if (bounds.index == bounds.wanted)
-        bounds.begin = start;
-    if (bounds.index == bounds.wanted + bounds.length - 1)
-        bounds.end = end;
-    ++bounds.index;
-    return SQLITE_OK;
-}
-void match_boundary(const Fts5ExtensionApi *api, Fts5Context *fts, sqlite3_context *context, int,
-                    sqlite3_value **) {
-    int count{};
-    if (api->xInstCount(fts, &count) != SQLITE_OK) {
-        sqlite3_result_error(context, "FTS match count failed", -1);
-        return;
-    }
-    int first = -1, length = 1;
-    for (int i = 0; i < count; ++i) {
-        int phrase{}, column{}, offset{};
-        if (api->xInst(fts, i, &phrase, &column, &offset) != SQLITE_OK) {
-            sqlite3_result_error(context, "FTS match offset failed", -1);
-            return;
-        }
-        if (column == 0 && (first < 0 || offset < first)) {
-            first = offset;
-            length = api->xPhraseSize(fts, phrase);
-        }
-    }
-    const char *text{};
-    int bytes{};
-    TokenBounds bounds{first, length};
-    if (first < 0 || api->xColumnText(fts, 0, &text, &bytes) != SQLITE_OK ||
-        api->xTokenize(fts, text, bytes, &bounds, token_bounds) != SQLITE_OK) {
-        sqlite3_result_error(context, "FTS tokenization failed", -1);
-        return;
-    }
-    sqlite3_result_int(context, api->xUserData(fts) ? bounds.end : bounds.begin);
-}
-void register_fts(sqlite3 *db) {
-    fts5_api *api{};
-    Statement statement(db, "SELECT fts5(?1)");
-    check(sqlite3_bind_pointer(statement.get(), 1, &api, "fts5_api_ptr", nullptr), db);
-    statement.step();
-    if (!api)
-        throw Error("SQLite FTS5 is unavailable");
-    check(api->xCreateFunction(api, "fim_anchor", nullptr, match_boundary, nullptr), db);
-    check(api->xCreateFunction(api, "fim_match_end", api, match_boundary, nullptr), db);
-}
-Media read_media(Statement &statement) {
-    return {statement.integer(0),
-            statement.text(1),
-            statement.text(2),
-            statement.text(3),
-            static_cast<int>(statement.integer(4)),
-            statement.integer(5)};
-}
-} // namespace
+		struct token_bounds
+		{
+			int Wanted{ };
+			int Length{ };
+			int Index{ };
+			int Begin{ -1 };
+			int End{ -1 };
+		};
+		int collect_token_bounds(void* aValue, int, const char*, int, int aStart, int aEnd)
+		{
+			auto& bounds = *static_cast<token_bounds*>(aValue);
+			if (bounds.Index == bounds.Wanted) {
+				bounds.Begin = aStart;
+			}
+			if (bounds.Index == bounds.Wanted + bounds.Length - 1) {
+				bounds.End = aEnd;
+			}
+			++bounds.Index;
+			return SQLITE_OK;
+		}
+		void match_boundary(const Fts5ExtensionApi* aApi, Fts5Context* aFts, sqlite3_context* aContext, int,
+							sqlite3_value**)
+		{
+			int count{ };
+			if (aApi->xInstCount(aFts, &count) != SQLITE_OK) {
+				sqlite3_result_error(aContext, "FTS match count failed", -1);
+				return;
+			}
+			int first = -1, length = 1;
+			for (int i = 0; i < count; ++i) {
+				int phrase{ }, column{ }, offset{ };
+				if (aApi->xInst(aFts, i, &phrase, &column, &offset) != SQLITE_OK) {
+					sqlite3_result_error(aContext, "FTS match offset failed", -1);
+					return;
+				}
+				if (column == 0 && (first < 0 || offset < first)) {
+					first  = offset;
+					length = aApi->xPhraseSize(aFts, phrase);
+				}
+			}
+			const char*  text{ };
+			int          bytes{ };
+			token_bounds bounds{ first, length };
+			if (first < 0 || aApi->xColumnText(aFts, 0, &text, &bytes) != SQLITE_OK || aApi->xTokenize(aFts, text, bytes, &bounds, collect_token_bounds) != SQLITE_OK) {
+				sqlite3_result_error(aContext, "FTS tokenization failed", -1);
+				return;
+			}
+			sqlite3_result_int(aContext, aApi->xUserData(aFts) ? bounds.End : bounds.Begin);
+		}
+		void register_fts(sqlite3* aDb)
+		{
+			fts5_api* api{ };
+			statement statement(aDb, "SELECT fts5(?1)");
+			check(sqlite3_bind_pointer(statement.get(), 1, static_cast<void*>(&api), "fts5_api_ptr", nullptr), aDb);
+			statement.step();
+			if (!api) {
+				throw error("SQLite FTS5 is unavailable");
+			}
+			check(api->xCreateFunction(api, "fim_anchor", nullptr, match_boundary, nullptr), aDb);
+			check(api->xCreateFunction(api, "fim_match_end", api, match_boundary, nullptr), aDb);
+		}
+		media read_media(statement& aStatement)
+		{
+			return { aStatement.integer(0),
+					 aStatement.text(1),
+					 aStatement.text(2),
+					 aStatement.text(3),
+					 static_cast<int>(aStatement.integer(4)),
+					 aStatement.integer(5) };
+		}
+	} // namespace
 
-struct Library::Impl {
-    sqlite3 *db{};
-    ~Impl() {
-        if (db)
-            sqlite3_close_v2(db);
-    }
-};
+	struct library::impl
+	{
+		sqlite3* Db{ };
+		~impl()
+		{
+			if (Db) {
+				sqlite3_close_v2(Db);
+			}
+		}
+	};
 
-Library::Library(const std::filesystem::path &database) : impl_(std::make_unique<Impl>()) {
-    if (database != ":memory:" && !database.parent_path().empty())
-        std::filesystem::create_directories(database.parent_path());
-    const auto native = database.u8string();
-    check(sqlite3_open_v2(reinterpret_cast<const char *>(native.c_str()), &impl_->db,
-                          SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX,
-                          nullptr),
-          impl_->db);
-    auto *db = impl_->db;
-    sqlite3_busy_timeout(db, 1500);
-    {
-        Statement identity(db, "PRAGMA application_id");
-        identity.step();
-        const auto application = identity.integer(0);
-        if (application != 0 && application != 0x46494d51)
-            throw Error("This database belongs to another application");
-        if (application == 0) {
-            Statement tables(db, "SELECT 1 FROM sqlite_schema WHERE type='table' AND name NOT LIKE "
-                                 "'sqlite_%' LIMIT 1");
-            if (tables.step())
-                throw Error("Existing database is not a FindInMedia Qt library; choose a separate "
-                            "data directory");
-        }
-        Statement version(db, "PRAGMA user_version");
-        version.step();
-        if (version.integer(0) > 1)
-            throw Error("Library was created by a newer FindInMedia version");
-    }
-    execute(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
-    {
-        Transaction transaction(db);
-        execute(db, R"sql(
+	library::library(const std::filesystem::path& aDatabase)
+		: Impl(std::make_unique<impl>())
+	{
+		if (aDatabase != ":memory:" && !aDatabase.parent_path().empty()) {
+			std::filesystem::create_directories(aDatabase.parent_path());
+		}
+		const auto native = aDatabase.u8string();
+		check(sqlite3_open_v2(reinterpret_cast<const char*>(native.c_str()), &Impl->Db,
+							  SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX,
+							  nullptr),
+			  Impl->Db);
+		auto* db = Impl->Db;
+		sqlite3_busy_timeout(db, 1500);
+		{
+			statement identity(db, "PRAGMA application_id");
+			identity.step();
+			const auto application = identity.integer(0);
+			if (application != 0 && application != 0x46494d51) {
+				throw error("This database belongs to another application");
+			}
+			if (application == 0) {
+				statement tables(db, "SELECT 1 FROM sqlite_schema WHERE type='table' AND name NOT LIKE "
+									 "'sqlite_%' LIMIT 1");
+				if (tables.step()) {
+					throw error("Existing database is not a FindInMedia Qt library; choose a separate "
+								"data directory");
+				}
+			}
+			statement version(db, "PRAGMA user_version");
+			version.step();
+			if (version.integer(0) > 1) {
+				throw error("Library was created by a newer FindInMedia version");
+			}
+		}
+		execute(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+		{
+			transaction transaction(db);
+			execute(db, R"sql(
 CREATE TABLE IF NOT EXISTS media(
  id INTEGER PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
  playback_uri TEXT NOT NULL, cue_count INTEGER NOT NULL, duration_ms INTEGER NOT NULL);
@@ -145,136 +163,138 @@ CREATE TRIGGER IF NOT EXISTS passage_delete AFTER DELETE ON passages BEGIN
 PRAGMA application_id=0x46494d51;
 PRAGMA user_version=1;
 )sql");
-        transaction.commit();
-    }
-    register_fts(db);
-}
-Library::~Library() = default;
+			transaction.commit();
+		}
+		register_fts(db);
+	}
+	library::~library() = default;
 
-Media Library::import_track(const ImportSpec &source, const Track &track, std::stop_token stop) {
-    if (source.source_key.empty() || source.source_key.size() > 4096 || source.title.empty() ||
-        source.title.size() > 1024 || source.playback_uri.size() > 4096 || track.cues.empty() ||
-        track.cues.size() > max_cues)
-        throw Error("Invalid caption import");
-    for (std::size_t i = 0; i < track.cues.size(); ++i) {
-        const auto &c = track.cues[i];
-        if (c.ordinal != static_cast<int>(i) || c.start_ms < 0 || c.end_ms <= c.start_ms ||
-            c.text.empty() || c.text.size() > max_cue_bytes || !valid_utf8(c.text))
-            throw Error("Invalid caption cue");
-    }
-    cancelled(stop);
-    const auto passages = build_passages(track.cues);
-    auto *db = impl_->db;
-    Cancellation cancellation(db, stop);
-    Transaction transaction(db);
-    Statement upsert(db,
-                     "INSERT INTO media(source_key,title,playback_uri,cue_count,duration_ms) "
-                     "VALUES(?1,?2,?3,?4,?5) "
-                     "ON CONFLICT(source_key) DO UPDATE SET "
-                     "title=excluded.title,playback_uri=excluded.playback_uri,"
-                     "cue_count=excluded.cue_count,duration_ms=excluded.duration_ms RETURNING id");
-    upsert.bind(1, source.source_key);
-    upsert.bind(2, source.title);
-    upsert.bind(3, source.playback_uri);
-    upsert.bind(4, static_cast<std::int64_t>(track.cues.size()));
-    const auto duration =
-        std::max_element(track.cues.begin(), track.cues.end(), [](const Cue &a, const Cue &b) {
-            return a.end_ms < b.end_ms;
-        })->end_ms;
-    upsert.bind(5, duration);
-    upsert.step();
-    const auto id = upsert.integer(0);
-    upsert.step(); // Finish RETURNING before COMMIT.
-    Statement remove_passages(db, "DELETE FROM passages WHERE media_id=?1");
-    remove_passages.bind(1, id);
-    remove_passages.step();
-    Statement remove_cues(db, "DELETE FROM cues WHERE media_id=?1");
-    remove_cues.bind(1, id);
-    remove_cues.step();
-    Statement insert_cue(db, "INSERT INTO cues VALUES(?1,?2,?3,?4,?5)");
-    for (const auto &cue : track.cues) {
-        cancelled(stop);
-        insert_cue.bind(1, id);
-        insert_cue.bind(2, cue.ordinal);
-        insert_cue.bind(3, cue.start_ms);
-        insert_cue.bind(4, cue.end_ms);
-        insert_cue.bind(5, cue.text);
-        insert_cue.step();
-        insert_cue.reset();
-    }
-    Statement insert_passage(db, "INSERT INTO passages(media_id,text) VALUES(?1,?2)");
-    Statement insert_span(db, "INSERT INTO spans VALUES(?1,?2,?3,?4)");
-    for (const auto &passage : passages) {
-        cancelled(stop);
-        insert_passage.bind(1, id);
-        insert_passage.bind(2, passage.text);
-        insert_passage.step();
-        insert_passage.reset();
-        const auto passage_id = sqlite3_last_insert_rowid(db);
-        for (const auto &span : passage.spans) {
-            insert_span.bind(1, passage_id);
-            insert_span.bind(2, span.ordinal);
-            insert_span.bind(3, static_cast<std::int64_t>(span.begin));
-            insert_span.bind(4, static_cast<std::int64_t>(span.end));
-            insert_span.step();
-            insert_span.reset();
-        }
-    }
-    cancelled(stop);
-    transaction.commit();
-    return {id,
-            source.title,
-            source.source_key,
-            source.playback_uri,
-            static_cast<int>(track.cues.size()),
-            duration};
-}
+	media library::import_track(const import_spec& aSource, const track& aTrack, std::stop_token aStop)
+	{
+		if (aSource.SourceKey.empty() || aSource.SourceKey.size() > 4096 || aSource.Title.empty() || aSource.Title.size() > 1024 || aSource.PlaybackUri.size() > 4096 || aTrack.Cues.empty() || aTrack.Cues.size() > max_cues) {
+			throw error("Invalid caption import");
+		}
+		for (std::size_t i = 0; i < aTrack.Cues.size(); ++i) {
+			const auto& c = aTrack.Cues[i];
+			if (c.Ordinal != static_cast<int>(i) || c.StartMs < 0 || c.EndMs <= c.StartMs || c.Text.empty() || c.Text.size() > max_cue_bytes || !valid_utf8(c.Text)) {
+				throw error("Invalid caption cue");
+			}
+		}
+		cancelled(aStop);
+		const auto   passages = build_passages(aTrack.Cues);
+		auto*        db       = Impl->Db;
+		cancellation cancellation(db, aStop);
+		transaction  transaction(db);
+		statement    upsert(db,
+							"INSERT INTO media(source_key,title,playback_uri,cue_count,duration_ms) "
+							"VALUES(?1,?2,?3,?4,?5) "
+							"ON CONFLICT(source_key) DO UPDATE SET "
+							"title=excluded.title,playback_uri=excluded.playback_uri,"
+							"cue_count=excluded.cue_count,duration_ms=excluded.duration_ms RETURNING id");
+		upsert.bind(1, aSource.SourceKey);
+		upsert.bind(2, aSource.Title);
+		upsert.bind(3, aSource.PlaybackUri);
+		upsert.bind(4, static_cast<std::int64_t>(aTrack.Cues.size()));
+		const auto duration = std::max_element(aTrack.Cues.begin(), aTrack.Cues.end(), [](const cue& aA, const cue& aB) {
+								  return aA.EndMs < aB.EndMs;
+							  })->EndMs;
+		upsert.bind(5, duration);
+		upsert.step();
+		const auto id = upsert.integer(0);
+		upsert.step(); // Finish RETURNING before COMMIT.
+		statement removePassages(db, "DELETE FROM passages WHERE media_id=?1");
+		removePassages.bind(1, id);
+		removePassages.step();
+		statement removeCues(db, "DELETE FROM cues WHERE media_id=?1");
+		removeCues.bind(1, id);
+		removeCues.step();
+		statement insertCue(db, "INSERT INTO cues VALUES(?1,?2,?3,?4,?5)");
+		for (const auto& cue : aTrack.Cues) {
+			cancelled(aStop);
+			insertCue.bind(1, id);
+			insertCue.bind(2, cue.Ordinal);
+			insertCue.bind(3, cue.StartMs);
+			insertCue.bind(4, cue.EndMs);
+			insertCue.bind(5, cue.Text);
+			insertCue.step();
+			insertCue.reset();
+		}
+		statement insertPassage(db, "INSERT INTO passages(media_id,text) VALUES(?1,?2)");
+		statement insertSpan(db, "INSERT INTO spans VALUES(?1,?2,?3,?4)");
+		for (const auto& passage : passages) {
+			cancelled(aStop);
+			insertPassage.bind(1, id);
+			insertPassage.bind(2, passage.Text);
+			insertPassage.step();
+			insertPassage.reset();
+			const auto passageId = sqlite3_last_insert_rowid(db);
+			for (const auto& span : passage.Spans) {
+				insertSpan.bind(1, passageId);
+				insertSpan.bind(2, span.Ordinal);
+				insertSpan.bind(3, static_cast<std::int64_t>(span.Begin));
+				insertSpan.bind(4, static_cast<std::int64_t>(span.End));
+				insertSpan.step();
+				insertSpan.reset();
+			}
+		}
+		cancelled(aStop);
+		transaction.commit();
+		return { id,
+				 aSource.Title,
+				 aSource.SourceKey,
+				 aSource.PlaybackUri,
+				 static_cast<int>(aTrack.Cues.size()),
+				 duration };
+	}
 
-SearchPage Library::search(const Query &query, std::stop_token stop,
-                           const std::vector<MediaBinding> *scope) {
-    cancelled(stop);
-    // Revalidate at the adapter boundary; callers cannot smuggle raw MATCH syntax.
-    const auto plan =
-        plan_query(query.literal, query.mode, query.media_id, query.limit, query.caption_variants);
-    auto *db = impl_->db;
-    Cancellation cancellation(db, stop);
-    execute(db, "CREATE TEMP TABLE IF NOT EXISTS query_scope(id INTEGER,source_key TEXT,PRIMARY "
-                "KEY(id,source_key)); DELETE FROM query_scope;");
-    if (scope) {
-        if (scope->size() > 50'000)
-            throw Error("Too many retained source bindings");
-        Statement member(db, "INSERT OR IGNORE INTO query_scope VALUES(?1,?2)");
-        for (const auto &binding : *scope) {
-            cancelled(stop);
-            member.bind(1, binding.id);
-            member.bind(2, binding.source_key);
-            member.step();
-            member.reset();
-        }
-    }
-    SearchPage page;
-    auto warn = [&](std::string_view text) {
-        if (!page.warning.empty())
-            page.warning += "; ";
-        page.warning += text;
-    };
-    if (scope) {
-        Statement stale(db, "SELECT count(*) FROM query_scope qs LEFT JOIN media m ON m.id=qs.id "
-                            "AND m.source_key=qs.source_key WHERE m.id IS NULL");
-        stale.step();
-        if (stale.integer(0) > 0)
-            warn("Some retained source bindings are stale; reimport the source to repair them");
-        else if (scope->empty())
-            warn("No imported captions in this source scope; coverage is incomplete");
-    }
-    std::vector<std::pair<MatchClass, std::string>> probes{{MatchClass::exact, plan.match}};
-    if (plan.caption_variants) {
-        execute(db, "CREATE VIRTUAL TABLE IF NOT EXISTS temp.query_vocabulary "
-                    "USING fts5vocab(main,fim_fts,instance)");
-        const auto lexical = plan_caption_variants(plan, {});
-        const std::string first(1, lexical.word.front());
-        const std::string after(1, static_cast<char>(lexical.word.front() + 1));
-        Statement vocabulary(db, R"sql(
+	search_page library::search(const query& aQuery, std::stop_token aStop,
+								const std::vector<media_binding>* aScope)
+	{
+		cancelled(aStop);
+		// Revalidate at the adapter boundary; callers cannot smuggle raw MATCH syntax.
+		const auto   plan = plan_query(aQuery.Literal, aQuery.Mode, aQuery.MediaId, aQuery.Limit, aQuery.CaptionVariants);
+		auto*        db   = Impl->Db;
+		cancellation cancellation(db, aStop);
+		execute(db, "CREATE TEMP TABLE IF NOT EXISTS query_scope(id INTEGER,source_key TEXT,PRIMARY "
+					"KEY(id,source_key)); DELETE FROM query_scope;");
+		if (aScope) {
+			if (aScope->size() > 50'000) {
+				throw error("Too many retained source bindings");
+			}
+			statement member(db, "INSERT OR IGNORE INTO query_scope VALUES(?1,?2)");
+			for (const auto& binding : *aScope) {
+				cancelled(aStop);
+				member.bind(1, binding.Id);
+				member.bind(2, binding.SourceKey);
+				member.step();
+				member.reset();
+			}
+		}
+		search_page page;
+		auto        warn = [&](std::string_view aText) {
+			if (!page.Warning.empty()) {
+				page.Warning += "; ";
+			}
+			page.Warning += aText;
+		};
+		if (aScope) {
+			statement stale(db, "SELECT count(*) FROM query_scope qs LEFT JOIN media m ON m.id=qs.id "
+								"AND m.source_key=qs.source_key WHERE m.id IS NULL");
+			stale.step();
+			if (stale.integer(0) > 0) {
+				warn("Some retained source bindings are stale; reimport the source to repair them");
+			} else if (aScope->empty()) {
+				warn("No imported captions in this source scope; coverage is incomplete");
+			}
+		}
+		std::vector<std::pair<match_class, std::string>> probes{ { match_class::exact, plan.Match } };
+		if (plan.CaptionVariants) {
+			execute(db, "CREATE VIRTUAL TABLE IF NOT EXISTS temp.query_vocabulary "
+						"USING fts5vocab(main,fim_fts,instance)");
+			const auto        lexical = plan_caption_variants(plan, { });
+			const std::string first(1, lexical.Word.front());
+			const std::string after(1, static_cast<char>(lexical.Word.front() + 1));
+			statement         vocabulary(db, R"sql(
 SELECT DISTINCT v.term FROM temp.query_vocabulary v JOIN passages p ON p.id=v.doc
 WHERE (?1=0 OR p.media_id=?1) AND (?2=0 OR EXISTS(
  SELECT 1 FROM query_scope qs JOIN media m ON m.id=qs.id AND m.source_key=qs.source_key
@@ -282,33 +302,34 @@ WHERE (?1=0 OR p.media_id=?1) AND (?2=0 OR EXISTS(
 AND length(CAST(v.term AS BLOB)) BETWEEN 3 AND 12
 ORDER BY v.term LIMIT 4096
 )sql");
-        vocabulary.bind(1, plan.media_id);
-        vocabulary.bind(2, scope ? 1 : 0);
-        vocabulary.bind(3, first);
-        vocabulary.bind(4, after);
-        std::vector<std::string> words;
-        while (vocabulary.step()) {
-            cancelled(stop);
-            words.push_back(vocabulary.text(0));
-        }
-        page.vocabulary_observations = words.size();
-        const auto variants =
-            plan_caption_variants(plan, words, words.size() == max_variant_vocabulary);
-        probes.emplace_back(MatchClass::prefix, "\"" + variants.word + "\"*");
-        std::string spellings;
-        for (const auto &word : variants.spellings) {
-            if (!spellings.empty())
-                spellings += " OR ";
-            spellings += "\"" + word + "\"";
-        }
-        if (!spellings.empty())
-            probes.emplace_back(MatchClass::spelling, std::move(spellings));
-        if (variants.incomplete) {
-            page.has_more = true;
-            warn("Caption expansion is incomplete: vocabulary or spelling limit reached");
-        }
-    }
-    Statement statement(db, R"sql(
+			vocabulary.bind(1, plan.MediaId);
+			vocabulary.bind(2, aScope ? 1 : 0);
+			vocabulary.bind(3, first);
+			vocabulary.bind(4, after);
+			std::vector<std::string> words;
+			while (vocabulary.step()) {
+				cancelled(aStop);
+				words.push_back(vocabulary.text(0));
+			}
+			page.VocabularyObservations = words.size();
+			const auto variants         = plan_caption_variants(plan, words, words.size() == max_variant_vocabulary);
+			probes.emplace_back(match_class::prefix, "\"" + variants.Word + "\"*");
+			std::string spellings;
+			for (const auto& word : variants.Spellings) {
+				if (!spellings.empty()) {
+					spellings += " OR ";
+				}
+				spellings += "\"" + word + "\"";
+			}
+			if (!spellings.empty()) {
+				probes.emplace_back(match_class::spelling, std::move(spellings));
+			}
+			if (variants.Incomplete) {
+				page.HasMore = true;
+				warn("Caption expansion is incomplete: vocabulary or spelling limit reached");
+			}
+		}
+		statement                                statement(db, R"sql(
 WITH matches AS MATERIALIZED(
  SELECT p.id,p.media_id,p.text,bm25(fim_fts) AS score,
  fim_anchor(fim_fts) AS anchor,fim_match_end(fim_fts) AS match_end
@@ -323,180 +344,211 @@ JOIN spans s ON s.passage_id=matches.id AND s.begin_byte<=matches.anchor AND s.e
 JOIN cues c ON c.media_id=m.id AND c.ordinal=s.ordinal
 ORDER BY matches.score,m.id,c.ordinal,matches.anchor
 )sql");
-    std::set<std::tuple<MediaId, int, int>> seen;
-    for (const auto &[match_class, match] : probes) {
-        if (page.candidate_passages == max_search_candidates)
-            break;
-        cancelled(stop);
-        ++page.retrieval_probes;
-        statement.bind(1, match);
-        statement.bind(2, plan.media_id);
-        statement.bind(3, scope ? 1 : 0);
-        statement.bind(4,
-                       static_cast<std::int64_t>(max_search_candidates - page.candidate_passages));
-        while (statement.step()) {
-            cancelled(stop);
-            ++page.candidate_passages;
-            const auto media_id = statement.integer(0);
-            const auto ordinal = static_cast<int>(statement.integer(3));
-            const auto begin = static_cast<int>(statement.integer(7));
-            const auto end = static_cast<int>(statement.integer(8));
-            const auto cue_offset = begin - static_cast<int>(statement.integer(9));
-            if (!seen.emplace(media_id, ordinal, cue_offset).second)
-                continue;
-            if (!plan.caption_variants && page.hits.size() == plan.limit) {
-                page.has_more = true;
-                break;
-            }
-            auto text = statement.text(6);
-            auto matched =
-                text.substr(static_cast<std::size_t>(begin), static_cast<std::size_t>(end - begin));
-            page.hits.push_back({{media_id, ordinal, cue_offset},
-                                 statement.text(1),
-                                 std::move(text),
-                                 statement.text(2),
-                                 statement.integer(4),
-                                 statement.integer(5),
-                                 begin,
-                                 end,
-                                 statement.real(10),
-                                 match_class,
-                                 std::move(matched)});
-        }
-        statement.reset();
-    }
-    std::sort(page.hits.begin(), page.hits.end(), [](const Hit &a, const Hit &b) {
-        return std::tuple(a.match_class, a.rank, a.key.media_id, a.key.cue_ordinal,
-                          a.key.byte_offset) < std::tuple(b.match_class, b.rank, b.key.media_id,
-                                                          b.key.cue_ordinal, b.key.byte_offset);
-    });
-    if (page.hits.size() > plan.limit) {
-        page.hits.resize(plan.limit);
-        page.has_more = true;
-    }
-    if (page.candidate_passages == max_search_candidates) {
-        page.has_more = true;
-        if (plan.caption_variants)
-            warn("Caption expansion is incomplete: shared passage limit reached");
-    }
-    return page;
-}
+		std::set<std::tuple<media_id, int, int>> seen;
+		for (const auto& [match_class, match] : probes) {
+			if (page.CandidatePassages == max_search_candidates) {
+				break;
+			}
+			cancelled(aStop);
+			++page.RetrievalProbes;
+			statement.bind(1, match);
+			statement.bind(2, plan.MediaId);
+			statement.bind(3, aScope ? 1 : 0);
+			statement.bind(4,
+						   static_cast<std::int64_t>(max_search_candidates - page.CandidatePassages));
+			while (statement.step()) {
+				cancelled(aStop);
+				++page.CandidatePassages;
+				const auto mediaId   = statement.integer(0);
+				const auto ordinal   = static_cast<int>(statement.integer(3));
+				const auto begin     = static_cast<int>(statement.integer(7));
+				const auto end       = static_cast<int>(statement.integer(8));
+				const auto cueOffset = begin - static_cast<int>(statement.integer(9));
+				if (!seen.emplace(mediaId, ordinal, cueOffset).second) {
+					continue;
+				}
+				if (!plan.CaptionVariants && page.Hits.size() == plan.Limit) {
+					page.HasMore = true;
+					break;
+				}
+				auto text    = statement.text(6);
+				auto matched = text.substr(static_cast<std::size_t>(begin), static_cast<std::size_t>(end - begin));
+				page.Hits.push_back({ { mediaId, ordinal, cueOffset },
+									  statement.text(1),
+									  std::move(text),
+									  statement.text(2),
+									  statement.integer(4),
+									  statement.integer(5),
+									  begin,
+									  end,
+									  statement.real(10),
+									  match_class,
+									  std::move(matched) });
+			}
+			statement.reset();
+		}
+		std::sort(page.Hits.begin(), page.Hits.end(), [](const hit& aA, const hit& aB) {
+			return std::tuple(aA.MatchClass, aA.Rank, aA.Key.MediaId, aA.Key.CueOrdinal,
+							  aA.Key.ByteOffset)
+				< std::tuple(aB.MatchClass, aB.Rank, aB.Key.MediaId,
+							 aB.Key.CueOrdinal, aB.Key.ByteOffset);
+		});
+		if (page.Hits.size() > plan.Limit) {
+			page.Hits.resize(plan.Limit);
+			page.HasMore = true;
+		}
+		if (page.CandidatePassages == max_search_candidates) {
+			page.HasMore = true;
+			if (plan.CaptionVariants) {
+				warn("Caption expansion is incomplete: shared passage limit reached");
+			}
+		}
+		return page;
+	}
 
-std::vector<Cue> Library::context_window(MediaId id, Milliseconds begin, Milliseconds end,
-                                         std::size_t limit) {
-    if (begin < 0 || end < begin || limit < 1 || limit > 8)
-        throw Error("Invalid context window");
-    Statement s(impl_->db, "SELECT ordinal,start_ms,end_ms,text FROM cues WHERE media_id=?1 "
-                           "AND end_ms>?2 AND start_ms<?3 ORDER BY ordinal LIMIT ?4");
-    s.bind(1, id);
-    s.bind(2, begin);
-    s.bind(3, end);
-    s.bind(4, static_cast<std::int64_t>(limit));
-    std::vector<Cue> rows;
-    while (s.step())
-        rows.push_back({static_cast<int>(s.integer(0)), s.integer(1), s.integer(2), s.text(3)});
-    return rows;
-}
-std::optional<Media> Library::find_source(std::string_view source_key) {
-    Statement s(impl_->db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM "
-                           "media WHERE source_key=?1");
-    s.bind(1, source_key);
-    if (s.step())
-        return read_media(s);
-    return {};
-}
+	std::vector<cue> library::context_window(media_id aId, milliseconds aBegin, milliseconds aEnd,
+											 std::size_t aLimit)
+	{
+		if (aBegin < 0 || aEnd < aBegin || aLimit < 1 || aLimit > 8) {
+			throw error("Invalid context window");
+		}
+		statement s(Impl->Db, "SELECT ordinal,start_ms,end_ms,text FROM cues WHERE media_id=?1 "
+							  "AND end_ms>?2 AND start_ms<?3 ORDER BY ordinal LIMIT ?4");
+		s.bind(1, aId);
+		s.bind(2, aBegin);
+		s.bind(3, aEnd);
+		s.bind(4, static_cast<std::int64_t>(aLimit));
+		std::vector<cue> rows;
+		while (s.step()) {
+			rows.push_back({ static_cast<int>(s.integer(0)), s.integer(1), s.integer(2), s.text(3) });
+		}
+		return rows;
+	}
+	std::optional<media> library::find_source(std::string_view aSourceKey)
+	{
+		statement s(Impl->Db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM "
+							  "media WHERE source_key=?1");
+		s.bind(1, aSourceKey);
+		if (s.step()) {
+			return read_media(s);
+		}
+		return { };
+	}
 
-MediaPage Library::list_media(std::size_t offset, std::size_t limit) {
-    auto *db = impl_->db;
-    Statement count(db, "SELECT count(*) FROM media");
-    count.step();
-    MediaPage page{{}, count.integer(0)};
-    Statement statement(db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM "
-                            "media ORDER BY title COLLATE NOCASE,id LIMIT ?1 OFFSET ?2");
-    statement.bind(1, static_cast<std::int64_t>(std::clamp<std::size_t>(limit, 1, 200)));
-    statement.bind(2, static_cast<std::int64_t>(std::min<std::size_t>(offset, 10'000'000)));
-    while (statement.step())
-        page.media.push_back(read_media(statement));
-    return page;
-}
-Media Library::media(MediaId id) {
-    Statement statement(
-        impl_->db,
-        "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM media WHERE id=?1");
-    statement.bind(1, id);
-    if (!statement.step())
-        throw Error("Media is no longer in this library");
-    return read_media(statement);
-}
-std::vector<Cue> Library::cues(MediaId id, int from, std::size_t limit) {
-    Statement statement(impl_->db, "SELECT ordinal,start_ms,end_ms,text FROM cues WHERE "
-                                   "media_id=?1 AND ordinal>=?2 ORDER BY ordinal LIMIT ?3");
-    statement.bind(1, id);
-    statement.bind(2, std::max(0, from));
-    statement.bind(3, static_cast<std::int64_t>(std::clamp<std::size_t>(limit, 1, max_cues)));
-    std::vector<Cue> cues;
-    while (statement.step())
-        cues.push_back({static_cast<int>(statement.integer(0)), statement.integer(1),
-                        statement.integer(2), statement.text(3)});
-    return cues;
-}
-std::vector<Cue> Library::all_cues(MediaId id) {
-    return cues(id, 0, max_cues);
-}
+	media_page library::list_media(std::size_t aOffset, std::size_t aLimit)
+	{
+		auto*     db = Impl->Db;
+		statement count(db, "SELECT count(*) FROM media");
+		count.step();
+		media_page page{ { }, count.integer(0) };
+		statement  statement(db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM "
+								 "media ORDER BY title COLLATE NOCASE,id LIMIT ?1 OFFSET ?2");
+		statement.bind(1, static_cast<std::int64_t>(std::clamp<std::size_t>(aLimit, 1, 200)));
+		statement.bind(2, static_cast<std::int64_t>(std::min<std::size_t>(aOffset, 10'000'000)));
+		while (statement.step()) {
+			page.Media.push_back(read_media(statement));
+		}
+		return page;
+	}
+	media library::media(media_id aId)
+	{
+		statement statement(
+			Impl->Db,
+			"SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM media WHERE id=?1");
+		statement.bind(1, aId);
+		if (!statement.step()) {
+			throw error("Media is no longer in this library");
+		}
+		return read_media(statement);
+	}
+	std::vector<cue> library::cues(media_id aId, int aFrom, std::size_t aLimit)
+	{
+		statement statement(Impl->Db, "SELECT ordinal,start_ms,end_ms,text FROM cues WHERE "
+									  "media_id=?1 AND ordinal>=?2 ORDER BY ordinal LIMIT ?3");
+		statement.bind(1, aId);
+		statement.bind(2, std::max(0, aFrom));
+		statement.bind(3, static_cast<std::int64_t>(std::clamp<std::size_t>(aLimit, 1, max_cues)));
+		std::vector<cue> cues;
+		while (statement.step()) {
+			cues.push_back({ static_cast<int>(statement.integer(0)), statement.integer(1),
+							 statement.integer(2), statement.text(3) });
+		}
+		return cues;
+	}
+	std::vector<cue> library::all_cues(media_id aId)
+	{
+		return cues(aId, 0, max_cues);
+	}
 
-std::filesystem::path default_data_directory() {
+	std::filesystem::path default_data_directory()
+	{
 #ifdef _WIN32
-    if (const auto *p = std::getenv("LOCALAPPDATA"))
-        return std::filesystem::path(p) / "FindInMediaQt";
+		if (const auto* p = std::getenv("LOCALAPPDATA")) {
+			return std::filesystem::path(p) / "FindInMediaQt";
+		}
 #elif defined(__APPLE__)
-    if (const auto *p = std::getenv("HOME"))
-        return std::filesystem::path(p) / "Library/Application Support/FindInMediaQt";
+		if (const auto* p = std::getenv("HOME")) {
+			return std::filesystem::path(p) / "Library/Application Support/FindInMediaQt";
+		}
 #else
-    if (const auto *p = std::getenv("XDG_DATA_HOME"); p && *p)
-        return std::filesystem::path(p) / "findinmedia-qt";
-    if (const auto *p = std::getenv("HOME"))
-        return std::filesystem::path(p) / ".local/share/findinmedia-qt";
+		if (const auto* p = std::getenv("XDG_DATA_HOME"); p && *p) {
+			return std::filesystem::path(p) / "findinmedia-qt";
+		}
+		if (const auto* p = std::getenv("HOME")) {
+			return std::filesystem::path(p) / ".local/share/findinmedia-qt";
+		}
 #endif
-    throw Error("Set --data-dir; a user data directory could not be determined");
-}
-std::string read_caption_file(const std::filesystem::path &path) {
-    if (!std::filesystem::is_regular_file(path))
-        throw Error("Choose a regular caption file");
-    if (std::filesystem::file_size(path) > max_caption_bytes)
-        throw Error("Caption exceeds the 32 MiB limit");
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream)
-        throw Error("Could not read caption file");
-    std::string bytes;
-    char buffer[64 * 1024];
-    while (stream.read(buffer, sizeof buffer) || stream.gcount() > 0) {
-        if (bytes.size() + static_cast<std::size_t>(stream.gcount()) > max_caption_bytes)
-            throw Error("Caption exceeds the 32 MiB limit");
-        bytes.append(buffer, static_cast<std::size_t>(stream.gcount()));
-    }
-    if (stream.bad())
-        throw Error("Caption read failed");
-    return bytes;
-}
-CaptionFormat caption_format(const std::filesystem::path &path) {
-    auto ext = path.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
-        return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : static_cast<char>(c);
-    });
-    if (ext == ".vtt")
-        return CaptionFormat::vtt;
-    if (ext == ".srt")
-        return CaptionFormat::srt;
-    throw Error("Choose a .vtt or .srt caption file");
-}
-Media import_caption_file(Library &library, const std::filesystem::path &path, std::string title,
-                          std::string playback_uri, std::stop_token stop) {
-    cancelled(stop);
-    auto track = parse_captions(read_caption_file(path), caption_format(path));
-    if (title.empty())
-        title = path.stem().string();
-    return library.import_track({std::filesystem::weakly_canonical(path).string(), std::move(title),
-                                 std::move(playback_uri)},
-                                track, stop);
-}
+		throw error("Set --data-dir; a user data directory could not be determined");
+	}
+	std::string read_caption_file(const std::filesystem::path& aPath)
+	{
+		if (!std::filesystem::is_regular_file(aPath)) {
+			throw error("Choose a regular caption file");
+		}
+		if (std::filesystem::file_size(aPath) > max_caption_bytes) {
+			throw error("Caption exceeds the 32 MiB limit");
+		}
+		std::ifstream stream(aPath, std::ios::binary);
+		if (!stream) {
+			throw error("Could not read caption file");
+		}
+		std::string bytes;
+		char        buffer[64 * 1024];
+		while (stream.read(buffer, sizeof buffer) || stream.gcount() > 0) {
+			if (bytes.size() + static_cast<std::size_t>(stream.gcount()) > max_caption_bytes) {
+				throw error("Caption exceeds the 32 MiB limit");
+			}
+			bytes.append(buffer, static_cast<std::size_t>(stream.gcount()));
+		}
+		if (stream.bad()) {
+			throw error("Caption read failed");
+		}
+		return bytes;
+	}
+	caption_format detect_caption_format(const std::filesystem::path& aPath)
+	{
+		auto ext = aPath.extension().string();
+		std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char aC) {
+			return aC >= 'A' && aC <= 'Z' ? static_cast<char>(aC + 32) : static_cast<char>(aC);
+		});
+		if (ext == ".vtt") {
+			return caption_format::vtt;
+		}
+		if (ext == ".srt") {
+			return caption_format::srt;
+		}
+		throw error("Choose a .vtt or .srt caption file");
+	}
+	media import_caption_file(library& aLibrary, const std::filesystem::path& aPath, std::string aTitle,
+							  std::string aPlaybackUri, std::stop_token aStop)
+	{
+		cancelled(aStop);
+		auto track = parse_captions(read_caption_file(aPath), detect_caption_format(aPath));
+		if (aTitle.empty()) {
+			aTitle = aPath.stem().string();
+		}
+		return aLibrary.import_track({ std::filesystem::weakly_canonical(aPath).string(), std::move(aTitle),
+									   std::move(aPlaybackUri) },
+									 track, aStop);
+	}
 } // namespace fim

@@ -1,85 +1,131 @@
-#pragma once
+#ifndef FIM_SRC_CORE_INCLUDE_FIM_CHESS_HPP
+#define FIM_SRC_CORE_INCLUDE_FIM_CHESS_HPP
 #include "fim/core.hpp"
 #include <array>
 #include <map>
 #include <optional>
 
 namespace fim::chess {
-inline constexpr std::string_view key_policy = "strict-legal-state-v1";
-inline constexpr std::size_t max_records = 50'000;
-enum class Status { unknown, supported, verified, conflicted };
-struct Evidence {
-    Status status{Status::unknown};
-    std::string origin;
-    std::vector<std::string> references;
-    bool established() const;
-    bool operator==(const Evidence &) const = default;
-};
-template <typename T> struct Field {
-    std::optional<T> value;
-    Evidence evidence;
-    bool known() const {
-        return value.has_value() && evidence.established();
-    }
-    bool operator==(const Field &) const = default;
-};
-struct Position {
-    Field<std::string> placement, turn, castling, en_passant;
-    Field<std::int64_t> halfmove, fullmove;
-    std::string orientation{"unknown"};
-    bool square_conflict{}, animated{}, calibration_accepted{};
-    bool operator==(const Position &) const = default;
-};
-struct Eligibility {
-    std::optional<std::string> placement_key, exact_key, identity_key;
-    std::vector<std::string> unknown, conflicts;
-    std::string review_reason;
-};
-using Board = std::array<char, 64>;
-Board parse_placement(std::string_view value);
-std::string placement(const Board &board);
-Position parse_fen(std::string_view fen, std::string_view variant = "orthodox");
-Eligibility validate_position(const Position &position);
-enum class Mode { exact, identity, placement, related };
-std::string_view mode_name(Mode mode);
-std::string query_key(const Position &query, Mode mode);
-struct Match {
-    bool matched{};
-    std::string match_class, reason;
-    std::vector<std::string> unknown, conflicts;
-};
-Match match_position(const Position &query, const Position &candidate, Mode mode);
-// An explicit evidenced anchor plus a uniquely compatible orthodox single ply.
-// Returns no state at a reset, unknown interval or ambiguous continuation.
-std::optional<Position> corroborate(const Position &anchor, const Position &observed,
-                                    std::string_view anchor_id);
-struct Observation {
-    std::string id, segment, episode, track;
-    Milliseconds decoder_ms{}, source_ms{}, segment_start{}, segment_end{};
-    Position position;
-    std::string boundary{"observed"}, anchor_reference;
-    std::vector<std::string> tags;
-};
-struct Occurrence {
-    std::string id, episode, track, representative;
-    std::vector<std::string> observations, tags;
-    Position position;
-    Eligibility eligibility;
-    Milliseconds first_stable{}, last_stable{}, anchor{}, uncertainty{};
-    std::optional<Milliseconds> last_before, first_after;
-    std::string continuity{"discontinuity"};
-};
-std::vector<Occurrence> project_observations(std::vector<Observation> observations);
-std::vector<Observation> order_observations(std::vector<Observation> observations);
-class Projector {
-  public:
-    void push(Observation observation);
-    std::vector<Occurrence> finish();
+	/// \brief Version tag of the position key derivation.
+	inline constexpr std::string_view key_policy = "strict-legal-state-v1";
+	/// \brief Most observations one projection accepts.
+	inline constexpr std::size_t max_records = 50'000;
+	/// \brief Strength of the evidence behind a position field.
+	enum class status { unknown,
+						supported,
+						verified,
+						conflicted };
+	/// \brief Where a field value came from and how strongly it is supported.
+	struct evidence
+	{
+		status                   Status{ status::unknown };
+		std::string              Origin;
+		std::vector<std::string> References;
+		bool                     established() const;
+		bool                     operator==(const evidence&) const = default;
+	};
+	/// \brief A position field value together with its evidence.
+	template <typename T>
+	struct field
+	{
+		std::optional<T> Value;
+		evidence         Evidence;
+		bool             known() const
+		{
+			return Value.has_value() && Evidence.established();
+		}
+		bool operator==(const field&) const = default;
+	};
+	/// \brief A chess position whose fields may each be known or unknown.
+	struct position
+	{
+		field<std::string>  Placement, Turn, Castling, EnPassant;
+		field<std::int64_t> Halfmove, Fullmove;
+		std::string         Orientation{ "unknown" };
+		bool                SquareConflict{ }, Animated{ }, CalibrationAccepted{ };
+		bool                operator==(const position&) const = default;
+	};
+	/// \brief Which search keys a position supports and why others are withheld.
+	struct eligibility
+	{
+		std::optional<std::string> PlacementKey, ExactKey, IdentityKey;
+		std::vector<std::string>   Unknown, Conflicts;
+		std::string                ReviewReason;
+	};
+	/// \brief Squares a8..h1 in FEN order; '.' marks an empty square.
+	using board = std::array<char, 64>;
+	/// \brief Parses a FEN placement field; throws fim::error when malformed.
+	board parse_placement(std::string_view aValue);
+	/// \brief Formats a board as a FEN placement field.
+	std::string placement(const board& aBoard);
+	/// \brief Parses a full FEN into an evidenced position; throws fim::error when malformed.
+	position parse_fen(std::string_view aFen, std::string_view aVariant = "orthodox");
+	/// \brief Derives the search keys a position is eligible for.
+	eligibility validate_position(const position& aPosition);
+	/// \brief How strictly a query position must agree with a candidate.
+	enum class mode { exact,
+					  identity,
+					  placement,
+					  related };
+	/// \brief Stable lowercase name of a match mode.
+	std::string_view mode_name(mode aMode);
+	/// \brief Search key of a position in the given mode; empty when the position is not eligible.
+	std::string query_key(const position& aQuery, mode aMode);
+	/// \brief Result of comparing a query position with a candidate.
+	struct match
+	{
+		bool                     Matched{ };
+		std::string              MatchClass, Reason;
+		std::vector<std::string> Unknown, Conflicts;
+	};
+	/// \brief Compares a candidate with a query position under a match mode.
+	match match_position(const position& aQuery, const position& aCandidate, mode aMode);
+	/// \brief Infers a state from an evidenced anchor and one compatible move.
+	///
+	/// An explicit evidenced anchor plus a uniquely compatible orthodox single ply.
+	/// Returns no state at a reset, unknown interval or ambiguous continuation.
+	std::optional<position> corroborate(const position& aAnchor, const position& aObserved,
+										std::string_view aAnchorId);
+	/// \brief One position observed in an episode at a source time.
+	struct observation
+	{
+		std::string              Id, Segment, Episode, Track;
+		milliseconds             DecoderMs{ }, SourceMs{ }, SegmentStart{ }, SegmentEnd{ };
+		position                 Position;
+		std::string              Boundary{ "observed" }, AnchorReference;
+		std::vector<std::string> Tags;
+	};
+	/// \brief Observations of one position merged into a searchable occurrence.
+	struct occurrence
+	{
+		std::string                 Id, Episode, Track, Representative;
+		std::vector<std::string>    Observations, Tags;
+		position                    Position;
+		eligibility                 Eligibility;
+		milliseconds                FirstStable{ }, LastStable{ }, Anchor{ }, Uncertainty{ };
+		std::optional<milliseconds> LastBefore, FirstAfter;
+		std::string                 Continuity{ "discontinuity" };
+	};
+	/// \brief Orders observations and projects them into occurrences.
+	std::vector<occurrence> project_observations(std::vector<observation> aObservations);
+	/// \brief Orders observations deterministically by episode, track and time.
+	std::vector<observation> order_observations(std::vector<observation> aObservations);
+	/// \brief Incremental form of project_observations for ordered observations.
+	class projector
+	{
+	public:
+		/// \brief Adds the next observation in order.
+		void push(observation aObservation);
+		/// \brief Returns the occurrences projected from every pushed observation.
+		std::vector<occurrence> finish();
 
-  private:
-    std::map<std::string, Observation> resolved_;
-    std::map<std::string, std::size_t> last_;
-    std::vector<Occurrence> out_;
-};
-bool valid_uuid(std::string_view value);
+	private:
+		std::map<std::string, observation> Resolved;
+		std::map<std::string, std::size_t> Last;
+		std::vector<occurrence>            Out;
+	};
+	/// \brief Whether the text is a lowercase canonical UUID.
+	bool valid_uuid(std::string_view aValue);
 } // namespace fim::chess
+
+#endif // FIM_SRC_CORE_INCLUDE_FIM_CHESS_HPP

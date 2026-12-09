@@ -1,148 +1,181 @@
 #include "fim/chess_store.hpp"
 #include "db_support.hpp"
 #include <algorithm>
+#include <fmt/format.h>
 #include <thread>
 
 namespace fim::chess {
-namespace {
-using namespace sqlite_detail;
-void bounded(std::string_view s, std::size_t size = 16 * 1024) {
-    if (s.size() > size || !valid_utf8(s))
-        throw Error("chess_record_limit");
-}
-void id(std::string_view s) {
-    if (!valid_uuid(s))
-        throw Error("invalid_uuid");
-}
-void cancelled(std::stop_token stop) {
-    if (stop.stop_requested())
-        throw Error("Cancelled");
-}
-void optional(Statement &s, int i, const std::optional<std::string> &v) {
-    if (v)
-        s.bind(i, *v);
-    else
-        check(sqlite3_bind_null(s.get(), i), sqlite3_db_handle(s.get()));
-}
-class CancellableLock {
-  public:
-    CancellableLock(sqlite3 *db, std::stop_token stop) : db_(db), stop_(stop) {
-        sqlite3_busy_handler(
-            db_,
-            [](void *self, int attempts) {
-                auto &lock = *static_cast<CancellableLock *>(self);
-                if (lock.stop_.stop_requested() || attempts >= 60)
-                    return 0;
-                sqlite3_sleep(25);
-                return lock.stop_.stop_requested() ? 0 : 1;
-            },
-            this);
-    }
-    ~CancellableLock() {
-        sqlite3_busy_timeout(db_, 1500);
-    }
+	namespace {
+		using namespace sqlite_detail;
+		void bounded(std::string_view aS, std::size_t aSize = 16 * 1024)
+		{
+			if (aS.size() > aSize || !valid_utf8(aS)) {
+				throw error("chess_record_limit");
+			}
+		}
+		void id(std::string_view aS)
+		{
+			if (!valid_uuid(aS)) {
+				throw error("invalid_uuid");
+			}
+		}
+		void cancelled(std::stop_token aStop)
+		{
+			if (aStop.stop_requested()) {
+				throw error("Cancelled");
+			}
+		}
+		void optional(statement& aS, int aI, const std::optional<std::string>& aV)
+		{
+			if (aV) {
+				aS.bind(aI, *aV);
+			} else {
+				check(sqlite3_bind_null(aS.get(), aI), sqlite3_db_handle(aS.get()));
+			}
+		}
+		class cancellable_lock
+		{
+		public:
+			cancellable_lock(sqlite3* aDb, std::stop_token aStop)
+				: Db(aDb)
+				, Stop(aStop)
+			{
+				sqlite3_busy_handler(
+					Db,
+					[](void* aSelf, int aAttempts) {
+						auto& lock = *static_cast<cancellable_lock*>(aSelf);
+						if (lock.Stop.stop_requested() || aAttempts >= 60) {
+							return 0;
+						}
+						sqlite3_sleep(25);
+						return lock.Stop.stop_requested() ? 0 : 1;
+					},
+					this);
+			}
+			~cancellable_lock()
+			{
+				sqlite3_busy_timeout(Db, 1500);
+			}
 
-  private:
-    sqlite3 *db_;
-    std::stop_token stop_;
-};
-} // namespace
-struct Store::Impl {
-    PayloadCodec codec;
-    std::string encode(std::string_view value) const {
-        return codec.encode ? codec.encode(value) : std::string(value);
-    }
-    std::string decode(std::string_view value) const {
-        return codec.decode ? codec.decode(value) : std::string(value);
-    }
-    sqlite3 *db{};
-    std::filesystem::path file;
-    std::uintmax_t storage_limit{256ULL * 1024 * 1024};
-    std::thread::id owner{std::this_thread::get_id()};
-    void check_owner() const {
-        if (owner != std::this_thread::get_id())
-            throw Error("chess_connection_wrong_worker");
-    }
-    ~Impl() {
-        if (db)
-            sqlite3_close_v2(db);
-    }
-};
-Store::Store(const std::filesystem::path &file, PayloadCodec codec)
-    : impl_(std::make_unique<Impl>()) {
-    impl_->codec = std::move(codec);
-    impl_->file = file;
-    const auto caption_file = file.parent_path() / "library.sqlite3";
-    if (std::filesystem::exists(caption_file)) {
-        struct ReadOnly {
-            sqlite3 *db{};
-            ~ReadOnly() {
-                if (db)
-                    sqlite3_close_v2(db);
-            }
-        } captions;
-        auto name = caption_file.u8string();
-        check(sqlite3_open_v2(reinterpret_cast<const char *>(name.c_str()), &captions.db,
-                              SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr),
-              captions.db);
-        Statement app(captions.db, "PRAGMA application_id");
-        app.step();
-        Statement version(captions.db, "PRAGMA user_version");
-        version.step();
-        if (app.integer(0) != 0x46494d51 || version.integer(0) != 1)
-            throw Error("Foreign, unknown or newer caption library is protected; choose a Qt root");
-    }
-    if (!file.parent_path().empty())
-        std::filesystem::create_directories(file.parent_path());
-    auto name = file.u8string();
-    auto *&db = impl_->db;
-    check(sqlite3_open_v2(reinterpret_cast<const char *>(name.c_str()), &db,
-                          SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX,
-                          nullptr),
-          db);
-    sqlite3_busy_timeout(db, 1500);
-    {
-        Statement app(db, "PRAGMA application_id");
-        app.step();
-        auto appid = app.integer(0);
-        Statement ver(db, "PRAGMA user_version");
-        ver.step();
-        auto version = ver.integer(0);
-        if (appid != 0 && appid != 0x46494d43)
-            throw Error("Foreign chess sidecar is protected");
-        if (version > 1)
-            throw Error("Newer chess sidecar is protected");
-        if (appid == 0) {
-            Statement tables(db, "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'");
-            if (tables.step() || version != 0)
-                throw Error("Unrecognized chess sidecar is protected");
-        } else if (version != 1)
-            throw Error("Unrecognized chess schema is protected");
-        if (appid == 0x46494d43) {
-            Statement tables(db,
-                             "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN "
-                             "('sources','assets','runs','segments','episodes','observations','"
-                             "corrections','generations','active_generations','occurrences','"
-                             "occurrence_tags','occurrence_evidence','memberships')");
-            tables.step();
-            if (tables.integer(0) != 13)
-                throw Error("Unrecognized chess schema is protected");
-            // Header capability commits atomically with rows. Inspect before any
-            // journal/schema writes; inline schema-1 rows need no codec.
-            Statement formats(
-                db,
-                "SELECT DISTINCT json_extract(header,'$.retained_payload_capability') FROM runs");
-            while (formats.step()) {
-                const auto capability = formats.text(0);
-                if (!capability.empty() && (capability != impl_->codec.capability ||
-                                            !impl_->codec.encode || !impl_->codec.decode))
-                    throw Error("unsupported_retained_capability");
-            }
-        }
-    }
-    execute(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;");
-    Transaction tx(db);
-    execute(db, R"sql(
+		private:
+			sqlite3*        Db;
+			std::stop_token Stop;
+		};
+	} // namespace
+	struct store::impl
+	{
+		payload_codec Codec;
+		std::string   encode(std::string_view aValue) const
+		{
+			return Codec.Encode ? Codec.Encode(aValue) : std::string(aValue);
+		}
+		std::string decode(std::string_view aValue) const
+		{
+			return Codec.Decode ? Codec.Decode(aValue) : std::string(aValue);
+		}
+		sqlite3*              Db{ };
+		std::filesystem::path File;
+		std::uintmax_t        StorageLimit{ 256ULL * 1024 * 1024 };
+		std::thread::id       Owner{ std::this_thread::get_id() };
+		void                  check_owner() const
+		{
+			if (Owner != std::this_thread::get_id()) {
+				throw error("chess_connection_wrong_worker");
+			}
+		}
+		~impl()
+		{
+			if (Db) {
+				sqlite3_close_v2(Db);
+			}
+		}
+	};
+	store::store(const std::filesystem::path& aDatabase, payload_codec aCodec)
+		: Impl(std::make_unique<impl>())
+	{
+		Impl->Codec            = std::move(aCodec);
+		Impl->File             = aDatabase;
+		const auto captionFile = aDatabase.parent_path() / "library.sqlite3";
+		if (std::filesystem::exists(captionFile)) {
+			struct read_only
+			{
+				sqlite3* Db{ };
+				~read_only()
+				{
+					if (Db) {
+						sqlite3_close_v2(Db);
+					}
+				}
+			} captions;
+			auto name = captionFile.u8string();
+			check(sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()), &captions.Db,
+								  SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr),
+				  captions.Db);
+			statement app(captions.Db, "PRAGMA application_id");
+			app.step();
+			statement version(captions.Db, "PRAGMA user_version");
+			version.step();
+			if (app.integer(0) != 0x46494d51 || version.integer(0) != 1) {
+				throw error("Foreign, unknown or newer caption library is protected; choose a Qt root");
+			}
+		}
+		if (!aDatabase.parent_path().empty()) {
+			std::filesystem::create_directories(aDatabase.parent_path());
+		}
+		auto   name = aDatabase.u8string();
+		auto*& db   = Impl->Db;
+		check(sqlite3_open_v2(reinterpret_cast<const char*>(name.c_str()), &db,
+							  SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX,
+							  nullptr),
+			  db);
+		sqlite3_busy_timeout(db, 1500);
+		{
+			statement app(db, "PRAGMA application_id");
+			app.step();
+			auto      appid = app.integer(0);
+			statement ver(db, "PRAGMA user_version");
+			ver.step();
+			auto version = ver.integer(0);
+			if (appid != 0 && appid != 0x46494d43) {
+				throw error("Foreign chess sidecar is protected");
+			}
+			if (version > 1) {
+				throw error("Newer chess sidecar is protected");
+			}
+			if (appid == 0) {
+				statement tables(db, "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'");
+				if (tables.step() || version != 0) {
+					throw error("Unrecognized chess sidecar is protected");
+				}
+			} else if (version != 1) {
+				throw error("Unrecognized chess schema is protected");
+			}
+			if (appid == 0x46494d43) {
+				statement tables(db,
+								 "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN "
+								 "('sources','assets','runs','segments','episodes','observations','"
+								 "corrections','generations','active_generations','occurrences','"
+								 "occurrence_tags','occurrence_evidence','memberships')");
+				tables.step();
+				if (tables.integer(0) != 13) {
+					throw error("Unrecognized chess schema is protected");
+				}
+				// Header capability commits atomically with rows. Inspect before any
+				// journal/schema writes; inline schema-1 rows need no codec.
+				statement formats(
+					db,
+					"SELECT DISTINCT json_extract(header,'$.retained_payload_capability') FROM runs");
+				while (formats.step()) {
+					const auto capability = formats.text(0);
+					if (!capability.empty() && (capability != Impl->Codec.Capability || !Impl->Codec.Encode || !Impl->Codec.Decode)) {
+						throw error("unsupported_retained_capability");
+					}
+				}
+			}
+		}
+		execute(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;");
+		transaction tx(db);
+		execute(db, R"sql(
 CREATE TABLE IF NOT EXISTS sources(source_id TEXT PRIMARY KEY,payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB))<=16384));
 CREATE TABLE IF NOT EXISTS assets(asset_id TEXT PRIMARY KEY,source_id TEXT NOT NULL REFERENCES sources,byte_hash TEXT NOT NULL,map_digest TEXT NOT NULL,duration_ms INTEGER NOT NULL CHECK(duration_ms>0),payload TEXT NOT NULL,UNIQUE(source_id,byte_hash,map_digest));
 CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY,asset_id TEXT NOT NULL REFERENCES assets,fingerprints TEXT NOT NULL,header TEXT NOT NULL,payload TEXT NOT NULL,state TEXT NOT NULL,checkpoint INTEGER NOT NULL DEFAULT 0,terminal_error TEXT NOT NULL DEFAULT '');
@@ -177,726 +210,790 @@ CREATE TRIGGER IF NOT EXISTS immutable_corrections BEFORE UPDATE ON corrections 
 CREATE TRIGGER IF NOT EXISTS retained_corrections BEFORE DELETE ON corrections BEGIN SELECT RAISE(ABORT,'Corrections are append-only'); END;
 PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 )sql");
-    tx.commit();
-}
-Store::~Store() = default;
-void Store::limit_storage(std::uintmax_t bytes) {
-    impl_->check_owner();
-    if (bytes < 4096 || bytes > 4ULL * 1024 * 1024 * 1024 || storage_bytes() > bytes)
-        throw Error("budget_exceeded:sidecar");
-    impl_->storage_limit = bytes;
-    Statement size(impl_->db, "PRAGMA page_size");
-    size.step();
-    const auto pages = bytes / static_cast<std::uintmax_t>(size.integer(0));
-    execute(impl_->db, ("PRAGMA max_page_count=" + std::to_string(pages)).c_str());
-}
-std::uintmax_t Store::storage_bytes() const {
-    impl_->check_owner();
-    std::uintmax_t total{};
-    for (const auto &suffix : {"", "-wal", "-shm"}) {
-        std::error_code error;
-        const auto path = impl_->file.string() + suffix;
-        if (std::filesystem::exists(path, error))
-            total += std::filesystem::file_size(path);
-        else if (error)
-            throw Error("disk_full");
-    }
-    return total;
-}
-std::string Store::extraction_job(std::string_view job) {
-    impl_->check_owner();
-    id(job);
-    Statement s(impl_->db, "SELECT payload FROM extraction_jobs WHERE job_id=?1");
-    s.bind(1, job);
-    return s.step() ? s.text(0) : std::string{};
-}
-void Store::extraction_checkpoint(std::string_view job, std::string_view fingerprint,
-                                  std::string_view payload,
-                                  const std::vector<ExtractionRecord> &records,
-                                  std::uintmax_t storage_limit, std::stop_token stop) {
-    impl_->check_owner();
-    cancelled(stop);
-    id(job);
-    bounded(fingerprint, 64);
-    bounded(payload, 256 * 1024);
-    std::uintmax_t estimate = payload.size() * 2 + 16 * 1024;
-    if (records.size() > 50 || storage_limit > 4ULL * 1024 * 1024 * 1024)
-        throw Error("budget_exceeded");
-    for (const auto &record : records) {
-        id(record.source);
-        bounded(record.track, 128);
-        bounded(record.payload);
-        if (record.pts < 0 || record.time < 0)
-            throw Error("invalid_clock");
-        estimate += record.payload.size() * 3 + 4096;
-    }
-    if (storage_bytes() + estimate > storage_limit)
-        throw Error("budget_exceeded:sidecar");
-    auto *db = impl_->db;
-    CancellableLock lock(db, stop);
-    Cancellation cancellation(db, stop);
-    {
-        Transaction tx(db);
-        Statement existing(db, "SELECT fingerprint FROM extraction_jobs WHERE job_id=?1");
-        existing.bind(1, job);
-        if (existing.step() && existing.text(0) != fingerprint)
-            throw Error("config_changed");
-        Statement save(db, "INSERT INTO extraction_jobs VALUES(?1,?2,?3) ON CONFLICT(job_id) DO "
-                           "UPDATE SET payload=excluded.payload");
-        save.bind(1, job);
-        save.bind(2, fingerprint);
-        save.bind(3, payload);
-        save.step();
-        for (const auto &record : records) {
-            cancelled(stop);
-            Statement old(db, "SELECT payload FROM extraction_samples WHERE job_id=?1 AND "
-                              "source_id=?2 AND track=?3 AND pts=?4");
-            old.bind(1, job);
-            old.bind(2, record.source);
-            old.bind(3, record.track);
-            old.bind(4, record.pts);
-            if (old.step() && old.text(0) != record.payload)
-                throw Error("conflicting_duplicate_pts");
-            Statement add(db, "INSERT OR IGNORE INTO extraction_samples VALUES(?1,?2,?3,?4,?5,?6)");
-            add.bind(1, job);
-            add.bind(2, record.source);
-            add.bind(3, record.track);
-            add.bind(4, record.pts);
-            add.bind(5, record.time);
-            add.bind(6, record.payload);
-            add.step();
-        }
-        Statement count(db, "SELECT count(*) FROM extraction_samples WHERE job_id=?1");
-        count.bind(1, job);
-        count.step();
-        if (count.integer(0) > 20'000)
-            throw Error("sample_limit");
-        cancelled(stop);
-        tx.commit();
-    }
-    // WAL contains regenerable transaction pages; checkpointing preserves all retained evidence.
-    execute(db, "PRAGMA wal_checkpoint(TRUNCATE)");
-    if (storage_bytes() > storage_limit)
-        throw Error("budget_exceeded:sidecar");
-}
-ExtractionRecord Store::extraction_record(std::string_view job, std::string_view source,
-                                          std::string_view track, std::int64_t pts,
-                                          std::string_view fingerprint) {
-    impl_->check_owner();
-    id(job);
-    id(source);
-    bounded(track, 128);
-    bounded(fingerprint, 64);
-    Statement s(impl_->db,
-                "SELECT s.payload,s.time_ms FROM extraction_samples s JOIN extraction_jobs j "
-                "USING(job_id) WHERE s.job_id=?1 AND s.source_id=?2 AND s.track=?3 AND s.pts=?4 "
-                "AND j.fingerprint=?5");
-    s.bind(1, job);
-    s.bind(2, source);
-    s.bind(3, track);
-    s.bind(4, pts);
-    s.bind(5, fingerprint);
-    if (!s.step())
-        throw Error("candidate_reference_conflict");
-    return {std::string(source), std::string(track), s.text(0), pts, s.integer(1)};
-}
-std::string Store::observation_payload(std::string_view observation) {
-    impl_->check_owner();
-    id(observation);
-    Statement s(impl_->db, "SELECT payload FROM observations WHERE observation_id=?1");
-    s.bind(1, observation);
-    if (!s.step())
-        throw Error("candidate_reference_conflict");
-    return impl_->decode(s.text(0));
-}
-std::vector<ExtractionRecord> Store::extraction_records(std::string_view job,
-                                                        std::string_view source) {
-    impl_->check_owner();
-    id(job);
-    id(source);
-    Statement s(impl_->db, "SELECT source_id,track,pts,time_ms,payload FROM extraction_samples "
-                           "WHERE job_id=?1 AND source_id=?2 ORDER BY time_ms,track,pts");
-    s.bind(1, job);
-    s.bind(2, source);
-    std::vector<ExtractionRecord> out;
-    while (s.step()) {
-        if (out.size() >= 20'000)
-            throw Error("sample_limit");
-        out.push_back({s.text(0), s.text(1), s.text(4), s.integer(2), s.integer(3)});
-    }
-    return out;
-}
-void Store::retain(const Import &in, std::stop_token stop) {
-    impl_->check_owner();
-    cancelled(stop);
-    auto *db = impl_->db;
-    id(in.source);
-    id(in.asset);
-    id(in.run);
-    bounded(in.header);
-    bounded(in.source_json);
-    bounded(in.asset_json);
-    bounded(in.run_json);
-    bounded(in.fingerprints);
-    Statement format(db, "SELECT json_extract(?1,'$.retained_payload_capability')");
-    format.bind(1, in.header);
-    format.step();
-    if (!format.text(0).empty() &&
-        (format.text(0) != impl_->codec.capability || !impl_->codec.encode || !impl_->codec.decode))
-        throw Error("unsupported_retained_capability");
-    std::uintmax_t estimated = 512 * 1024;
-    for (const auto &row : in.observations)
-        estimated += impl_->encode(row.payload).size() * 3 + 1024;
-    for (const auto &row : in.episodes)
-        estimated += row.payload.size() * 3 + 1024;
-    if (storage_bytes() + estimated > impl_->storage_limit)
-        throw Error("budget_exceeded:sidecar");
-    if (in.observations.size() > max_records || in.segments.empty() || in.segments.size() > 3)
-        throw Error("chess_job_limit");
-    CancellableLock lock(db, stop);
-    Cancellation cancellation(db, stop);
-    Transaction tx(db);
-    Statement existing(db, "SELECT fingerprints,header FROM runs WHERE run_id=?1");
-    existing.bind(1, in.run);
-    if (existing.step()) {
-        if (existing.text(0) != in.fingerprints || existing.text(1) != in.header)
-            throw Error("run_fingerprint_changed");
-    }
-    auto immutable = [&](const char *sql, std::string_view rowid, std::string_view json) {
-        Statement s(db, sql);
-        s.bind(1, rowid);
-        if (s.step() && s.text(0) != json)
-            throw Error("immutable_identity_changed");
-    };
-    immutable("SELECT payload FROM sources WHERE source_id=?1", in.source, in.source_json);
-    immutable("SELECT payload FROM assets WHERE asset_id=?1", in.asset, in.asset_json);
-    Statement source(db, "INSERT OR IGNORE INTO sources VALUES(?1,?2)");
-    source.bind(1, in.source);
-    source.bind(2, in.source_json);
-    source.step();
-    Statement asset(db, "INSERT OR IGNORE INTO assets VALUES(?1,?2,?3,?4,?5,?6)");
-    asset.bind(1, in.asset);
-    asset.bind(2, in.source);
-    asset.bind(3, in.byte_hash);
-    asset.bind(4, in.map_digest);
-    asset.bind(5, in.duration);
-    asset.bind(6, in.asset_json);
-    asset.step();
-    Statement run(db,
-                  "INSERT OR IGNORE INTO runs(run_id,asset_id,fingerprints,header,payload,state) "
-                  "VALUES(?1,?2,?3,?4,?5,'retained')");
-    run.bind(1, in.run);
-    run.bind(2, in.asset);
-    run.bind(3, in.fingerprints);
-    run.bind(4, in.header);
-    run.bind(5, in.run_json);
-    run.step();
-    Milliseconds total{};
-    for (const auto &r : in.segments) {
-        cancelled(stop);
-        id(r.id);
-        bounded(r.payload);
-        if (r.time < 0 || r.end <= r.time || r.end > in.duration || r.end - r.time > 1'200'000)
-            throw Error("segment_limit");
-        total += r.end - r.time;
-        immutable("SELECT payload FROM segments WHERE segment_id=?1", r.id, r.payload);
-        Statement s(db, "INSERT OR IGNORE INTO segments VALUES(?1,?2,?3,?4,?5)");
-        s.bind(1, r.id);
-        s.bind(2, in.run);
-        s.bind(3, r.time);
-        s.bind(4, r.end);
-        s.bind(5, r.payload);
-        s.step();
-    }
-    if (total > 1'800'000)
-        throw Error("segment_limit");
-    for (const auto &r : in.episodes) {
-        id(r.id);
-        bounded(r.payload);
-        immutable("SELECT payload FROM episodes WHERE episode_id=?1", r.id, r.payload);
-        Statement s(db, "INSERT OR IGNORE INTO episodes VALUES(?1,?2,?3,?4,?5,?6)");
-        s.bind(1, r.id);
-        s.bind(2, r.segment);
-        s.bind(3, r.time);
-        s.bind(4, r.end);
-        optional(s, 5, r.parent.empty() ? std::nullopt : std::optional(r.parent));
-        s.bind(6, r.payload);
-        s.step();
-    }
-    for (const auto &r : in.observations) {
-        cancelled(stop);
-        id(r.id);
-        bounded(r.payload);
-        const auto payload = impl_->encode(r.payload);
-        immutable("SELECT payload FROM observations WHERE observation_id=?1", r.id, payload);
-        Statement s(db, "INSERT OR IGNORE INTO observations VALUES(?1,?2,?3,?4,?5,?6,?7,?8)");
-        s.bind(1, r.id);
-        s.bind(2, in.run);
-        s.bind(3, r.segment);
-        s.bind(4, r.episode);
-        s.bind(5, r.track);
-        s.bind(6, r.decoder);
-        s.bind(7, r.time);
-        s.bind(8, payload);
-        s.step();
-    }
-    Statement count(db, "SELECT count(*) FROM observations WHERE run_id=?1");
-    count.bind(1, in.run);
-    count.step();
-    if (count.integer(0) > static_cast<std::int64_t>(max_records))
-        throw Error("observation_limit");
-    Statement retained_count(
-        db, "SELECT count(*) FROM observations o JOIN runs r USING(run_id) WHERE r.asset_id=?1");
-    retained_count.bind(1, in.asset);
-    retained_count.step();
-    if (retained_count.integer(0) > static_cast<std::int64_t>(max_records))
-        throw Error("retention_limit; explicit local retention management required");
-    Statement retained_bytes(db, "SELECT coalesce(sum(length(CAST(o.payload AS BLOB))),0) FROM "
-                                 "observations o JOIN runs r USING(run_id) WHERE r.asset_id=?1");
-    retained_bytes.bind(1, in.asset);
-    retained_bytes.step();
-    if (retained_bytes.integer(0) > 32 * 1024 * 1024)
-        throw Error("retention_limit; explicit local retention management required");
-    for (const auto &m : in.memberships) {
-        bounded(m.url, 4096);
-        bounded(m.snapshot, 128);
-        Statement s(db, "INSERT OR IGNORE INTO memberships VALUES(?1,?2,?3,?4)");
-        s.bind(1, in.source);
-        s.bind(2, m.kind);
-        s.bind(3, m.url);
-        s.bind(4, m.snapshot);
-        s.step();
-    }
-    cancelled(stop);
-    tx.commit();
-}
-Retained Store::load(std::string_view run) {
-    impl_->check_owner();
-    auto *db = impl_->db;
-    Retained r;
-    Statement s(db, "SELECT header,state,coalesce((SELECT generation_id FROM active_generations "
-                    "WHERE asset_id=runs.asset_id),'') FROM runs WHERE run_id=?1");
-    s.bind(1, run);
-    if (!s.step())
-        throw Error("unknown_run");
-    r.header = s.text(0);
-    r.state = s.text(1);
-    r.generation = s.text(2);
-    auto rows = [&](const char *sql, std::vector<std::string> &out) {
-        Statement q(db, sql);
-        q.bind(1, run);
-        while (q.step()) {
-            if (out.size() >= max_records)
-                throw Error("retention_limit");
-            out.push_back(impl_->decode(q.text(0)));
-        }
-    };
-    rows("SELECT payload FROM observations WHERE run_id=?1 ORDER BY source_ms,track,observation_id",
-         r.observations);
-    rows("SELECT e.payload FROM episodes e JOIN segments s USING(segment_id) WHERE s.run_id=?1 "
-         "ORDER BY e.start_ms,e.episode_id",
-         r.episodes);
-    rows("SELECT payload FROM corrections WHERE run_id=?1 ORDER BY sequence", r.corrections);
-    return r;
-}
-std::string Store::run_header(std::string_view run) {
-    impl_->check_owner();
-    id(run);
-    Statement s(impl_->db, "SELECT header FROM runs WHERE run_id=?1");
-    s.bind(1, run);
-    if (!s.step())
-        throw Error("unknown_run");
-    return s.text(0);
-}
-std::int64_t Store::revision(std::string_view target) {
-    impl_->check_owner();
-    Statement s(impl_->db,
-                "SELECT count(*) FROM corrections WHERE observation_id=?1 OR episode_id=?1");
-    s.bind(1, target);
-    s.step();
-    return s.integer(0);
-}
-std::string Store::correct(std::string_view run, std::string_view target, bool episode,
-                           std::int64_t base, std::string_view correction_id,
-                           std::string_view payload) {
-    impl_->check_owner();
-    id(correction_id);
-    bounded(payload);
-    auto *db = impl_->db;
-    Transaction tx(db);
-    if (revision(target) != base)
-        throw Error("stale_base_revision");
-    Statement belongs(db, episode
-                              ? "SELECT 1 FROM episodes e JOIN segments s USING(segment_id) WHERE "
-                                "e.episode_id=?1 AND s.run_id=?2"
-                              : "SELECT 1 FROM observations WHERE observation_id=?1 AND run_id=?2");
-    belongs.bind(1, target);
-    belongs.bind(2, run);
-    if (!belongs.step())
-        throw Error("correction_target_not_in_run");
-    Statement budget(db, "SELECT count(*) FROM corrections WHERE run_id=?1");
-    budget.bind(1, run);
-    budget.step();
-    if (budget.integer(0) >= static_cast<std::int64_t>(max_records))
-        throw Error("retention_limit");
-    Statement bytes(
-        db,
-        "SELECT coalesce(sum(length(CAST(payload AS BLOB))),0) FROM corrections WHERE run_id=?1");
-    bytes.bind(1, run);
-    bytes.step();
-    if (bytes.integer(0) + static_cast<std::int64_t>(payload.size()) > 32 * 1024 * 1024)
-        throw Error("retention_limit; explicit local retention management required");
-    Statement s(db, "INSERT INTO corrections VALUES(?1,?2,?3,?4,?5,(SELECT "
-                    "coalesce(max(sequence),0)+1 FROM corrections),?6)");
-    s.bind(1, correction_id);
-    s.bind(2, run);
-    optional(s, 3, episode ? std::nullopt : std::optional(std::string(target)));
-    optional(s, 4, episode ? std::optional(std::string(target)) : std::nullopt);
-    s.bind(5, base);
-    s.bind(6, payload);
-    s.step();
-    tx.commit();
-    return std::string(correction_id);
-}
-void Store::stage(std::string_view run, std::string_view gen, std::string_view coverage) {
-    impl_->check_owner();
-    id(gen);
-    bounded(coverage);
-    auto *db = impl_->db;
-    Transaction tx(db);
-    Statement budget(db, "SELECT count(*) FROM generations WHERE asset_id=(SELECT asset_id FROM "
-                         "runs WHERE run_id=?1)");
-    budget.bind(1, run);
-    budget.step();
-    if (budget.integer(0) >= 256)
-        throw Error("retention_limit; explicit local retention management required");
-    Statement s(db, "INSERT INTO "
-                    "generations(generation_id,asset_id,run_id,watermark,key_policy,state,coverage)"
-                    " SELECT ?1,asset_id,run_id,(SELECT coalesce(max(sequence),0) FROM corrections "
-                    "WHERE run_id=?2),?3,'staging',?4 FROM runs WHERE run_id=?2");
-    s.bind(1, gen);
-    s.bind(2, run);
-    s.bind(3, key_policy);
-    s.bind(4, coverage);
-    s.step();
-    if (sqlite3_changes(db) != 1)
-        throw Error("unknown_run");
-    Statement u(db, "UPDATE runs SET state='staging',terminal_error='' WHERE run_id=?1");
-    u.bind(1, run);
-    u.step();
-    tx.commit();
-}
-void Store::publish(std::string_view run, std::string_view gen, const std::vector<Projected> &rows,
-                    std::string_view lineage, std::stop_token stop) {
-    impl_->check_owner();
-    cancelled(stop);
-    if (rows.size() > max_records)
-        throw Error("occurrence_limit");
-    bounded(lineage);
-    std::uintmax_t estimated = 512 * 1024;
-    for (const auto &row : rows)
-        estimated += impl_->encode(row.payload).size() * 3 + row.observations.size() * 256 + 1024;
-    if (storage_bytes() + estimated > impl_->storage_limit)
-        throw Error("budget_exceeded:sidecar");
-    auto *db = impl_->db;
-    CancellableLock lock(db, stop);
-    Cancellation cancellation(db, stop);
-    Transaction tx(db);
-    Statement g(db, "SELECT asset_id,watermark FROM generations WHERE generation_id=?1 AND "
-                    "run_id=?2 AND state='staging'");
-    g.bind(1, gen);
-    g.bind(2, run);
-    if (!g.step())
-        throw Error("unknown_staging_generation");
-    auto asset = g.text(0);
-    auto watermark = g.integer(1);
-    Statement retained(db, "SELECT count(*) FROM occurrences o JOIN generations g "
-                           "USING(generation_id) WHERE g.asset_id=?1");
-    retained.bind(1, asset);
-    retained.step();
-    if (retained.integer(0) + static_cast<std::int64_t>(rows.size()) >
-        static_cast<std::int64_t>(max_records))
-        throw Error("retention_limit; explicit local retention management required");
-    Statement current(db, "SELECT coalesce(max(sequence),0) FROM corrections WHERE run_id=?1");
-    current.bind(1, run);
-    current.step();
-    if (current.integer(0) != watermark)
-        throw Error("stale_correction_watermark");
-    for (const auto &r : rows) {
-        cancelled(stop);
-        id(r.id);
-        bounded(r.payload);
-        Statement s(db, "INSERT INTO occurrences VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)");
-        s.bind(1, gen);
-        s.bind(2, r.id);
-        s.bind(3, r.episode);
-        s.bind(4, r.track);
-        s.bind(5, r.representative);
-        s.bind(6, r.anchor);
-        optional(s, 7, r.exact);
-        optional(s, 8, r.identity);
-        optional(s, 9, r.placement);
-        s.bind(10, impl_->encode(r.payload));
-        s.step();
-        for (const auto &observation : r.observations) {
-            Statement member(db, "INSERT INTO occurrence_evidence VALUES(?1,?2,?3)");
-            member.bind(1, gen);
-            member.bind(2, r.id);
-            member.bind(3, observation);
-            member.step();
-        }
-        for (const auto &tag : r.tags) {
-            bounded(tag, 128);
-            Statement t(db, "INSERT INTO occurrence_tags VALUES(?1,?2,?3)");
-            t.bind(1, gen);
-            t.bind(2, r.id);
-            t.bind(3, tag);
-            t.step();
-        }
-    }
-    Statement old(
-        db, "UPDATE generations SET state='superseded' WHERE asset_id=?1 AND state='published'");
-    old.bind(1, asset);
-    old.step();
-    Statement p(db, "UPDATE generations SET state='published',lineage=?2 WHERE generation_id=?1");
-    p.bind(1, gen);
-    p.bind(2, lineage);
-    p.step();
-    Statement active(db, "INSERT INTO active_generations VALUES(?1,?2) ON CONFLICT(asset_id) DO "
-                         "UPDATE SET generation_id=excluded.generation_id");
-    active.bind(1, asset);
-    active.bind(2, gen);
-    active.step();
-    Statement done(
-        db, "UPDATE runs SET state='published',checkpoint=?2,terminal_error='' WHERE run_id=?1");
-    done.bind(1, run);
-    done.bind(2, static_cast<std::int64_t>(rows.size()));
-    done.step();
-    cancelled(stop);
-    tx.commit();
-}
-void Store::fail(std::string_view run, std::string_view error) {
-    impl_->check_owner();
-    bounded(error, 4096);
-    Statement s(impl_->db, "UPDATE runs SET state='failed',terminal_error=?2 WHERE run_id=?1");
-    s.bind(1, run);
-    s.bind(2, error);
-    s.step();
-}
-void Store::invalidate_asset(std::string_view asset, std::string_view reason) {
-    impl_->check_owner();
-    id(asset);
-    bounded(reason, 4096);
-    Statement s(impl_->db, "UPDATE generations SET coverage=json_set(coverage,'$.source_stale',"
-                           "json('true'),'$.stale_reason',?2) WHERE generation_id IN "
-                           "(SELECT generation_id FROM active_generations WHERE asset_id=?1)");
-    s.bind(1, asset);
-    s.bind(2, reason);
-    s.step();
-}
-std::vector<Active> Store::active(std::string_view kind, std::string_view scope) {
-    impl_->check_owner();
-    std::vector<Active> out;
-    Statement s(
-        impl_->db,
-        "SELECT a.asset_id,a.generation_id,b.source_id,g.coverage,"
-        "(g.watermark<(SELECT coalesce(max(sequence),0) FROM corrections WHERE run_id=g.run_id) "
-        "OR coalesce(json_extract(g.coverage,'$.source_stale'),0)) "
-        "FROM active_generations "
-        "a JOIN assets b USING(asset_id) JOIN generations g USING(generation_id) WHERE "
-        "?1='' OR EXISTS(SELECT 1 FROM memberships m WHERE m.source_id=b.source_id AND "
-        "m.kind=?1 AND m.url=?2) ORDER BY a.asset_id");
-    s.bind(1, kind);
-    s.bind(2, scope);
-    while (s.step()) {
-        if (out.size() >= 50'000)
-            throw Error("generation_scope_limit");
-        out.push_back({s.text(0), s.text(1), s.text(2), s.text(3), s.integer(4) != 0});
-    }
-    return out;
-}
-CompactResult Store::compact(std::stop_token stop) {
-    impl_->check_owner();
-    cancelled(stop);
-    CompactResult res;
-    res.bytes_before = storage_bytes();
-    auto *db = impl_->db;
-    CancellableLock lock(db, stop);
-    Cancellation cancellation(db, stop);
-    {
-        Transaction tx(db);
-        // Ensure FK child indexes exist so deleting pruned observations is O(log N) instead of
-        // scanning occurrences/occurrence_evidence per deleted row.
-        execute(db, "CREATE INDEX IF NOT EXISTS occ_rep_lookup ON occurrences(representative_id);"
-                    "CREATE INDEX IF NOT EXISTS occ_ev_obs_lookup ON "
-                    "occurrence_evidence(observation_id);"
-                    "CREATE INDEX IF NOT EXISTS corr_obs_lookup ON corrections(observation_id);");
-        // Temporarily lift retention triggers strictly inside this explicit compaction
-        // transaction, prune only completed job checkpoints and non-representative
-        // redundant frame observations, then restore both triggers atomically.
-        execute(db, "DROP TRIGGER IF EXISTS retained_extraction_samples;"
-                    "DROP TRIGGER IF EXISTS retained_observations;");
-        {
-            Statement del_samples(db, "DELETE FROM extraction_samples WHERE job_id IN ("
-                                      "SELECT job_id FROM extraction_jobs WHERE "
-                                      "json_extract(payload,'$.state')='complete')");
-            del_samples.step();
-            res.pruned_samples = sqlite3_changes(db);
-        }
-        execute(db,
-                "CREATE TEMP TABLE IF NOT EXISTS _fim_keep_obs(observation_id TEXT PRIMARY KEY);"
-                "DELETE FROM _fim_keep_obs;"
-                "INSERT OR IGNORE INTO _fim_keep_obs SELECT representative_id FROM occurrences;"
-                "INSERT OR IGNORE INTO _fim_keep_obs SELECT observation_id FROM corrections WHERE "
-                "observation_id IS NOT NULL;");
-        {
-            Statement del_ev(db, "DELETE FROM occurrence_evidence WHERE observation_id NOT IN "
-                                 "(SELECT observation_id FROM _fim_keep_obs)");
-            del_ev.step();
-        }
-        {
-            Statement del_obs(
-                db, "DELETE FROM observations WHERE run_id IN (SELECT run_id FROM runs WHERE "
-                    "state='published') AND observation_id NOT IN (SELECT observation_id FROM "
-                    "_fim_keep_obs)");
-            del_obs.step();
-            res.pruned_observations = sqlite3_changes(db);
-        }
-        execute(
-            db,
-            "DROP TABLE IF EXISTS _fim_keep_obs;"
-            "CREATE TRIGGER IF NOT EXISTS retained_extraction_samples BEFORE DELETE ON "
-            "extraction_samples BEGIN SELECT RAISE(ABORT,'Extraction samples are retained'); END;"
-            "CREATE TRIGGER IF NOT EXISTS retained_observations BEFORE DELETE ON observations "
-            "BEGIN SELECT RAISE(ABORT,'Raw observations are retained'); END;");
-        cancelled(stop);
-        tx.commit();
-    }
-    execute(db, "PRAGMA wal_checkpoint(TRUNCATE);");
-    execute(db, "VACUUM;");
-    execute(db, "PRAGMA wal_checkpoint(TRUNCATE);");
-    res.bytes_after = storage_bytes();
-    return res;
-}
-std::vector<StoredHit> Store::query(Mode mode, std::string_view key,
-                                    const std::vector<Active> &active, const PageKey &after,
-                                    std::size_t limit, std::stop_token stop) {
-    impl_->check_owner();
-    if (limit < 1 || limit > 201)
-        throw Error("query_limit");
-    auto *db = impl_->db;
-    Cancellation cancellation(db, stop);
-    std::vector<StoredHit> out;
-    std::string column = mode == Mode::exact      ? "exact_key"
-                         : mode == Mode::identity ? "identity_key"
-                                                  : "placement_key";
-    if (mode != Mode::related && active.size() > 25) {
-        std::map<std::string, std::string> source_by_gen;
-        for (const auto &a : active)
-            source_by_gen.emplace(a.generation, a.source);
-        std::string fast_sql = "SELECT o.generation_id, o.payload, o.anchor_ms, o.occurrence_id "
-                               "FROM occurrences o "
-                               "JOIN active_generations ag ON ag.generation_id = o.generation_id "
-                               "WHERE o." +
-                               column +
-                               " = ?1 AND o.anchor_ms >= ?2 "
-                               "ORDER BY o.anchor_ms, o.occurrence_id";
-        Statement s(db, fast_sql.c_str());
-        s.bind(1, key);
-        s.bind(2, after.anchor < 0 ? 0 : after.anchor);
-        while (s.step()) {
-            cancelled(stop);
-            const auto gen = s.text(0);
-            const auto it = source_by_gen.find(gen);
-            if (it == source_by_gen.end())
-                continue;
-            const auto anchor = s.integer(2);
-            const auto occ = s.text(3);
-            const auto &src = it->second;
-            if (anchor < after.anchor ||
-                (anchor == after.anchor &&
-                 (src < after.source || (src == after.source && occ <= after.occurrence))))
-                continue;
-            out.push_back({gen, src, impl_->decode(s.text(1)), {anchor, src, occ}});
-        }
-        std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
-            return std::tie(a.key.anchor, a.key.source, a.key.occurrence) <
-                   std::tie(b.key.anchor, b.key.source, b.key.occurrence);
-        });
-        if (out.size() > limit)
-            out.resize(limit);
-        return out;
-    }
-    std::string sql = mode == Mode::related
-                          ? "SELECT o.payload,o.anchor_ms,o.occurrence_id FROM occurrence_tags t "
-                            "JOIN occurrences o USING(generation_id,occurrence_id) WHERE "
-                            "t.generation_id=?1 AND t.tag=?2"
-                          : "SELECT o.payload,o.anchor_ms,o.occurrence_id FROM occurrences o WHERE "
-                            "o.generation_id=?1 AND o." +
-                                column + "=?2";
-    sql += " AND (o.anchor_ms>?3 OR (o.anchor_ms=?3 AND (?4>?5 OR (?4=?5 AND "
-           "o.occurrence_id>?6)))) ORDER BY o.anchor_ms,o.occurrence_id LIMIT ?7";
-    for (const auto &a : active) {
-        cancelled(stop);
-        Statement s(db, sql.c_str());
-        s.bind(1, a.generation);
-        s.bind(2, key);
-        s.bind(3, after.anchor);
-        s.bind(4, a.source);
-        s.bind(5, after.source);
-        s.bind(6, after.occurrence);
-        s.bind(7, static_cast<std::int64_t>(limit));
-        while (s.step())
-            out.push_back({a.generation,
-                           a.source,
-                           impl_->decode(s.text(0)),
-                           {s.integer(1), a.source, s.text(2)}});
-    }
-    std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
-        return std::tie(a.key.anchor, a.key.source, a.key.occurrence) <
-               std::tie(b.key.anchor, b.key.source, b.key.occurrence);
-    });
-    if (out.size() > limit)
-        out.resize(limit);
-    return out;
-}
-std::vector<std::string> Store::published(std::string_view run) {
-    impl_->check_owner();
-    Statement s(
-        impl_->db,
-        "SELECT o.payload FROM occurrences o JOIN active_generations a USING(generation_id) JOIN "
-        "runs r ON r.asset_id=a.asset_id WHERE r.run_id=?1 ORDER BY o.anchor_ms,o.occurrence_id");
-    s.bind(1, run);
-    std::vector<std::string> out;
-    while (s.step()) {
-        if (out.size() >= max_records)
-            throw Error("occurrence_limit");
-        out.push_back(impl_->decode(s.text(0)));
-    }
-    return out;
-}
-std::string Store::lineage(std::string_view generation) {
-    impl_->check_owner();
-    Statement s(impl_->db, "SELECT lineage FROM generations WHERE generation_id=?1");
-    s.bind(1, generation);
-    if (!s.step())
-        throw Error("unknown_generation");
-    return s.text(0);
-}
-std::map<std::string, std::vector<std::string>> Store::published_members(std::string_view run) {
-    impl_->check_owner();
-    Statement s(impl_->db,
-                "SELECT e.occurrence_id,e.observation_id FROM occurrence_evidence e JOIN "
-                "active_generations a USING(generation_id) JOIN runs r ON r.asset_id=a.asset_id "
-                "WHERE r.run_id=?1 ORDER BY e.occurrence_id,e.observation_id");
-    s.bind(1, run);
-    std::map<std::string, std::vector<std::string>> rows;
-    std::size_t count{};
-    while (s.step()) {
-        if (++count > max_records)
-            throw Error("retention_limit");
-        rows[s.text(0)].push_back(s.text(1));
-    }
-    return rows;
-}
+		tx.commit();
+	}
+	store::~store() = default;
+	void store::limit_storage(std::uintmax_t aBytes)
+	{
+		Impl->check_owner();
+		if (aBytes < 4096 || aBytes > 4ULL * 1024 * 1024 * 1024 || storage_bytes() > aBytes) {
+			throw error("budget_exceeded:sidecar");
+		}
+		Impl->StorageLimit = aBytes;
+		statement size(Impl->Db, "PRAGMA page_size");
+		size.step();
+		const auto pages = aBytes / static_cast<std::uintmax_t>(size.integer(0));
+		execute(Impl->Db, fmt::format("PRAGMA max_page_count={}", pages).c_str());
+	}
+	std::uintmax_t store::storage_bytes() const
+	{
+		Impl->check_owner();
+		std::uintmax_t total{ };
+		for (const auto& suffix : { "", "-wal", "-shm" }) {
+			std::error_code failure;
+			const auto      path = Impl->File.string() + suffix;
+			if (std::filesystem::exists(path, failure)) {
+				total += std::filesystem::file_size(path);
+			} else if (failure) {
+				throw error("disk_full");
+			}
+		}
+		return total;
+	}
+	std::string store::extraction_job(std::string_view aJob)
+	{
+		Impl->check_owner();
+		id(aJob);
+		statement s(Impl->Db, "SELECT payload FROM extraction_jobs WHERE job_id=?1");
+		s.bind(1, aJob);
+		return s.step() ? s.text(0) : std::string{ };
+	}
+	void store::extraction_checkpoint(std::string_view aJob, std::string_view aFingerprint,
+									  std::string_view                      aPayload,
+									  const std::vector<extraction_record>& aRecords,
+									  std::uintmax_t aStorageLimit, std::stop_token aStop)
+	{
+		Impl->check_owner();
+		cancelled(aStop);
+		id(aJob);
+		bounded(aFingerprint, 64);
+		bounded(aPayload, 256 * 1024);
+		std::uintmax_t estimate = aPayload.size() * 2 + 16 * 1024;
+		if (aRecords.size() > 50 || aStorageLimit > 4ULL * 1024 * 1024 * 1024) {
+			throw error("budget_exceeded");
+		}
+		for (const auto& record : aRecords) {
+			id(record.Source);
+			bounded(record.Track, 128);
+			bounded(record.Payload);
+			if (record.Pts < 0 || record.Time < 0) {
+				throw error("invalid_clock");
+			}
+			estimate += record.Payload.size() * 3 + 4096;
+		}
+		if (storage_bytes() + estimate > aStorageLimit) {
+			throw error("budget_exceeded:sidecar");
+		}
+		auto*            db = Impl->Db;
+		cancellable_lock lock(db, aStop);
+		cancellation     cancellation(db, aStop);
+		{
+			transaction tx(db);
+			statement   existing(db, "SELECT fingerprint FROM extraction_jobs WHERE job_id=?1");
+			existing.bind(1, aJob);
+			if (existing.step() && existing.text(0) != aFingerprint) {
+				throw error("config_changed");
+			}
+			statement save(db, "INSERT INTO extraction_jobs VALUES(?1,?2,?3) ON CONFLICT(job_id) DO "
+							   "UPDATE SET payload=excluded.payload");
+			save.bind(1, aJob);
+			save.bind(2, aFingerprint);
+			save.bind(3, aPayload);
+			save.step();
+			for (const auto& record : aRecords) {
+				cancelled(aStop);
+				statement old(db, "SELECT payload FROM extraction_samples WHERE job_id=?1 AND "
+								  "source_id=?2 AND track=?3 AND pts=?4");
+				old.bind(1, aJob);
+				old.bind(2, record.Source);
+				old.bind(3, record.Track);
+				old.bind(4, record.Pts);
+				if (old.step() && old.text(0) != record.Payload) {
+					throw error("conflicting_duplicate_pts");
+				}
+				statement add(db, "INSERT OR IGNORE INTO extraction_samples VALUES(?1,?2,?3,?4,?5,?6)");
+				add.bind(1, aJob);
+				add.bind(2, record.Source);
+				add.bind(3, record.Track);
+				add.bind(4, record.Pts);
+				add.bind(5, record.Time);
+				add.bind(6, record.Payload);
+				add.step();
+			}
+			statement count(db, "SELECT count(*) FROM extraction_samples WHERE job_id=?1");
+			count.bind(1, aJob);
+			count.step();
+			if (count.integer(0) > 20'000) {
+				throw error("sample_limit");
+			}
+			cancelled(aStop);
+			tx.commit();
+		}
+		// WAL contains regenerable transaction pages; checkpointing preserves all retained evidence.
+		execute(db, "PRAGMA wal_checkpoint(TRUNCATE)");
+		if (storage_bytes() > aStorageLimit) {
+			throw error("budget_exceeded:sidecar");
+		}
+	}
+	extraction_record store::find_extraction_record(std::string_view aJob, std::string_view aSource,
+													std::string_view aTrack, std::int64_t aPts,
+													std::string_view aFingerprint)
+	{
+		Impl->check_owner();
+		id(aJob);
+		id(aSource);
+		bounded(aTrack, 128);
+		bounded(aFingerprint, 64);
+		statement s(Impl->Db,
+					"SELECT s.payload,s.time_ms FROM extraction_samples s JOIN extraction_jobs j "
+					"USING(job_id) WHERE s.job_id=?1 AND s.source_id=?2 AND s.track=?3 AND s.pts=?4 "
+					"AND j.fingerprint=?5");
+		s.bind(1, aJob);
+		s.bind(2, aSource);
+		s.bind(3, aTrack);
+		s.bind(4, aPts);
+		s.bind(5, aFingerprint);
+		if (!s.step()) {
+			throw error("candidate_reference_conflict");
+		}
+		return { std::string(aSource), std::string(aTrack), s.text(0), aPts, s.integer(1) };
+	}
+	std::string store::observation_payload(std::string_view aObservation)
+	{
+		Impl->check_owner();
+		id(aObservation);
+		statement s(Impl->Db, "SELECT payload FROM observations WHERE observation_id=?1");
+		s.bind(1, aObservation);
+		if (!s.step()) {
+			throw error("candidate_reference_conflict");
+		}
+		return Impl->decode(s.text(0));
+	}
+	std::vector<extraction_record> store::extraction_records(std::string_view aJob,
+															 std::string_view aSource)
+	{
+		Impl->check_owner();
+		id(aJob);
+		id(aSource);
+		statement s(Impl->Db, "SELECT source_id,track,pts,time_ms,payload FROM extraction_samples "
+							  "WHERE job_id=?1 AND source_id=?2 ORDER BY time_ms,track,pts");
+		s.bind(1, aJob);
+		s.bind(2, aSource);
+		std::vector<extraction_record> out;
+		while (s.step()) {
+			if (out.size() >= 20'000) {
+				throw error("sample_limit");
+			}
+			out.push_back({ s.text(0), s.text(1), s.text(4), s.integer(2), s.integer(3) });
+		}
+		return out;
+	}
+	void store::retain(const import& aIn, std::stop_token aStop)
+	{
+		Impl->check_owner();
+		cancelled(aStop);
+		auto* db = Impl->Db;
+		id(aIn.Source);
+		id(aIn.Asset);
+		id(aIn.Run);
+		bounded(aIn.Header);
+		bounded(aIn.SourceJson);
+		bounded(aIn.AssetJson);
+		bounded(aIn.RunJson);
+		bounded(aIn.Fingerprints);
+		statement format(db, "SELECT json_extract(?1,'$.retained_payload_capability')");
+		format.bind(1, aIn.Header);
+		format.step();
+		if (!format.text(0).empty() && (format.text(0) != Impl->Codec.Capability || !Impl->Codec.Encode || !Impl->Codec.Decode)) {
+			throw error("unsupported_retained_capability");
+		}
+		std::uintmax_t estimated = 512 * 1024;
+		for (const auto& row : aIn.Observations) {
+			estimated += Impl->encode(row.Payload).size() * 3 + 1024;
+		}
+		for (const auto& row : aIn.Episodes) {
+			estimated += row.Payload.size() * 3 + 1024;
+		}
+		if (storage_bytes() + estimated > Impl->StorageLimit) {
+			throw error("budget_exceeded:sidecar");
+		}
+		if (aIn.Observations.size() > max_records || aIn.Segments.empty() || aIn.Segments.size() > 3) {
+			throw error("chess_job_limit");
+		}
+		cancellable_lock lock(db, aStop);
+		cancellation     cancellation(db, aStop);
+		transaction      tx(db);
+		statement        existing(db, "SELECT fingerprints,header FROM runs WHERE run_id=?1");
+		existing.bind(1, aIn.Run);
+		if (existing.step()) {
+			if (existing.text(0) != aIn.Fingerprints || existing.text(1) != aIn.Header) {
+				throw error("run_fingerprint_changed");
+			}
+		}
+		auto immutable = [&](const char* aSql, std::string_view aRowid, std::string_view aJson) {
+			statement s(db, aSql);
+			s.bind(1, aRowid);
+			if (s.step() && s.text(0) != aJson) {
+				throw error("immutable_identity_changed");
+			}
+		};
+		immutable("SELECT payload FROM sources WHERE source_id=?1", aIn.Source, aIn.SourceJson);
+		immutable("SELECT payload FROM assets WHERE asset_id=?1", aIn.Asset, aIn.AssetJson);
+		statement source(db, "INSERT OR IGNORE INTO sources VALUES(?1,?2)");
+		source.bind(1, aIn.Source);
+		source.bind(2, aIn.SourceJson);
+		source.step();
+		statement asset(db, "INSERT OR IGNORE INTO assets VALUES(?1,?2,?3,?4,?5,?6)");
+		asset.bind(1, aIn.Asset);
+		asset.bind(2, aIn.Source);
+		asset.bind(3, aIn.ByteHash);
+		asset.bind(4, aIn.MapDigest);
+		asset.bind(5, aIn.Duration);
+		asset.bind(6, aIn.AssetJson);
+		asset.step();
+		statement run(db,
+					  "INSERT OR IGNORE INTO runs(run_id,asset_id,fingerprints,header,payload,state) "
+					  "VALUES(?1,?2,?3,?4,?5,'retained')");
+		run.bind(1, aIn.Run);
+		run.bind(2, aIn.Asset);
+		run.bind(3, aIn.Fingerprints);
+		run.bind(4, aIn.Header);
+		run.bind(5, aIn.RunJson);
+		run.step();
+		milliseconds total{ };
+		for (const auto& r : aIn.Segments) {
+			cancelled(aStop);
+			id(r.Id);
+			bounded(r.Payload);
+			if (r.Time < 0 || r.End <= r.Time || r.End > aIn.Duration || r.End - r.Time > 1'200'000) {
+				throw error("segment_limit");
+			}
+			total += r.End - r.Time;
+			immutable("SELECT payload FROM segments WHERE segment_id=?1", r.Id, r.Payload);
+			statement s(db, "INSERT OR IGNORE INTO segments VALUES(?1,?2,?3,?4,?5)");
+			s.bind(1, r.Id);
+			s.bind(2, aIn.Run);
+			s.bind(3, r.Time);
+			s.bind(4, r.End);
+			s.bind(5, r.Payload);
+			s.step();
+		}
+		if (total > 1'800'000) {
+			throw error("segment_limit");
+		}
+		for (const auto& r : aIn.Episodes) {
+			id(r.Id);
+			bounded(r.Payload);
+			immutable("SELECT payload FROM episodes WHERE episode_id=?1", r.Id, r.Payload);
+			statement s(db, "INSERT OR IGNORE INTO episodes VALUES(?1,?2,?3,?4,?5,?6)");
+			s.bind(1, r.Id);
+			s.bind(2, r.Segment);
+			s.bind(3, r.Time);
+			s.bind(4, r.End);
+			optional(s, 5, r.Parent.empty() ? std::nullopt : std::optional(r.Parent));
+			s.bind(6, r.Payload);
+			s.step();
+		}
+		for (const auto& r : aIn.Observations) {
+			cancelled(aStop);
+			id(r.Id);
+			bounded(r.Payload);
+			const auto payload = Impl->encode(r.Payload);
+			immutable("SELECT payload FROM observations WHERE observation_id=?1", r.Id, payload);
+			statement s(db, "INSERT OR IGNORE INTO observations VALUES(?1,?2,?3,?4,?5,?6,?7,?8)");
+			s.bind(1, r.Id);
+			s.bind(2, aIn.Run);
+			s.bind(3, r.Segment);
+			s.bind(4, r.Episode);
+			s.bind(5, r.Track);
+			s.bind(6, r.Decoder);
+			s.bind(7, r.Time);
+			s.bind(8, payload);
+			s.step();
+		}
+		statement count(db, "SELECT count(*) FROM observations WHERE run_id=?1");
+		count.bind(1, aIn.Run);
+		count.step();
+		if (count.integer(0) > static_cast<std::int64_t>(max_records)) {
+			throw error("observation_limit");
+		}
+		statement retainedCount(
+			db, "SELECT count(*) FROM observations o JOIN runs r USING(run_id) WHERE r.asset_id=?1");
+		retainedCount.bind(1, aIn.Asset);
+		retainedCount.step();
+		if (retainedCount.integer(0) > static_cast<std::int64_t>(max_records)) {
+			throw error("retention_limit; explicit local retention management required");
+		}
+		statement retainedBytes(db, "SELECT coalesce(sum(length(CAST(o.payload AS BLOB))),0) FROM "
+									"observations o JOIN runs r USING(run_id) WHERE r.asset_id=?1");
+		retainedBytes.bind(1, aIn.Asset);
+		retainedBytes.step();
+		if (retainedBytes.integer(0) > 32 * 1024 * 1024) {
+			throw error("retention_limit; explicit local retention management required");
+		}
+		for (const auto& m : aIn.Memberships) {
+			bounded(m.Url, 4096);
+			bounded(m.Snapshot, 128);
+			statement s(db, "INSERT OR IGNORE INTO memberships VALUES(?1,?2,?3,?4)");
+			s.bind(1, aIn.Source);
+			s.bind(2, m.Kind);
+			s.bind(3, m.Url);
+			s.bind(4, m.Snapshot);
+			s.step();
+		}
+		cancelled(aStop);
+		tx.commit();
+	}
+	retained store::load(std::string_view aRun)
+	{
+		Impl->check_owner();
+		auto*     db = Impl->Db;
+		retained  r;
+		statement s(db, "SELECT header,state,coalesce((SELECT generation_id FROM active_generations "
+						"WHERE asset_id=runs.asset_id),'') FROM runs WHERE run_id=?1");
+		s.bind(1, aRun);
+		if (!s.step()) {
+			throw error("unknown_run");
+		}
+		r.Header     = s.text(0);
+		r.State      = s.text(1);
+		r.Generation = s.text(2);
+		auto rows    = [&](const char* aSql, std::vector<std::string>& aOut) {
+			statement q(db, aSql);
+			q.bind(1, aRun);
+			while (q.step()) {
+				if (aOut.size() >= max_records) {
+					throw error("retention_limit");
+				}
+				aOut.push_back(Impl->decode(q.text(0)));
+			}
+		};
+		rows("SELECT payload FROM observations WHERE run_id=?1 ORDER BY source_ms,track,observation_id",
+			 r.Observations);
+		rows("SELECT e.payload FROM episodes e JOIN segments s USING(segment_id) WHERE s.run_id=?1 "
+			 "ORDER BY e.start_ms,e.episode_id",
+			 r.Episodes);
+		rows("SELECT payload FROM corrections WHERE run_id=?1 ORDER BY sequence", r.Corrections);
+		return r;
+	}
+	std::string store::run_header(std::string_view aRun)
+	{
+		Impl->check_owner();
+		id(aRun);
+		statement s(Impl->Db, "SELECT header FROM runs WHERE run_id=?1");
+		s.bind(1, aRun);
+		if (!s.step()) {
+			throw error("unknown_run");
+		}
+		return s.text(0);
+	}
+	std::int64_t store::revision(std::string_view aTarget)
+	{
+		Impl->check_owner();
+		statement s(Impl->Db,
+					"SELECT count(*) FROM corrections WHERE observation_id=?1 OR episode_id=?1");
+		s.bind(1, aTarget);
+		s.step();
+		return s.integer(0);
+	}
+	std::string store::correct(std::string_view aRun, std::string_view aTarget, bool aEpisode,
+							   std::int64_t aBase, std::string_view aCorrectionId,
+							   std::string_view aPayload)
+	{
+		Impl->check_owner();
+		id(aCorrectionId);
+		bounded(aPayload);
+		auto*       db = Impl->Db;
+		transaction tx(db);
+		if (revision(aTarget) != aBase) {
+			throw error("stale_base_revision");
+		}
+		statement belongs(db, aEpisode ? "SELECT 1 FROM episodes e JOIN segments s USING(segment_id) WHERE "
+										 "e.episode_id=?1 AND s.run_id=?2"
+									   : "SELECT 1 FROM observations WHERE observation_id=?1 AND run_id=?2");
+		belongs.bind(1, aTarget);
+		belongs.bind(2, aRun);
+		if (!belongs.step()) {
+			throw error("correction_target_not_in_run");
+		}
+		statement budget(db, "SELECT count(*) FROM corrections WHERE run_id=?1");
+		budget.bind(1, aRun);
+		budget.step();
+		if (budget.integer(0) >= static_cast<std::int64_t>(max_records)) {
+			throw error("retention_limit");
+		}
+		statement bytes(
+			db,
+			"SELECT coalesce(sum(length(CAST(payload AS BLOB))),0) FROM corrections WHERE run_id=?1");
+		bytes.bind(1, aRun);
+		bytes.step();
+		if (bytes.integer(0) + static_cast<std::int64_t>(aPayload.size()) > 32 * 1024 * 1024) {
+			throw error("retention_limit; explicit local retention management required");
+		}
+		statement s(db, "INSERT INTO corrections VALUES(?1,?2,?3,?4,?5,(SELECT "
+						"coalesce(max(sequence),0)+1 FROM corrections),?6)");
+		s.bind(1, aCorrectionId);
+		s.bind(2, aRun);
+		optional(s, 3, aEpisode ? std::nullopt : std::optional(std::string(aTarget)));
+		optional(s, 4, aEpisode ? std::optional(std::string(aTarget)) : std::nullopt);
+		s.bind(5, aBase);
+		s.bind(6, aPayload);
+		s.step();
+		tx.commit();
+		return std::string(aCorrectionId);
+	}
+	void store::stage(std::string_view aRun, std::string_view aGen, std::string_view aCoverage)
+	{
+		Impl->check_owner();
+		id(aGen);
+		bounded(aCoverage);
+		auto*       db = Impl->Db;
+		transaction tx(db);
+		statement   budget(db, "SELECT count(*) FROM generations WHERE asset_id=(SELECT asset_id FROM "
+							   "runs WHERE run_id=?1)");
+		budget.bind(1, aRun);
+		budget.step();
+		if (budget.integer(0) >= 256) {
+			throw error("retention_limit; explicit local retention management required");
+		}
+		statement s(db, "INSERT INTO "
+						"generations(generation_id,asset_id,run_id,watermark,key_policy,state,coverage)"
+						" SELECT ?1,asset_id,run_id,(SELECT coalesce(max(sequence),0) FROM corrections "
+						"WHERE run_id=?2),?3,'staging',?4 FROM runs WHERE run_id=?2");
+		s.bind(1, aGen);
+		s.bind(2, aRun);
+		s.bind(3, key_policy);
+		s.bind(4, aCoverage);
+		s.step();
+		if (sqlite3_changes(db) != 1) {
+			throw error("unknown_run");
+		}
+		statement u(db, "UPDATE runs SET state='staging',terminal_error='' WHERE run_id=?1");
+		u.bind(1, aRun);
+		u.step();
+		tx.commit();
+	}
+	void store::publish(std::string_view aRun, std::string_view aGen, const std::vector<projected>& aRows,
+						std::string_view aLineage, std::stop_token aStop)
+	{
+		Impl->check_owner();
+		cancelled(aStop);
+		if (aRows.size() > max_records) {
+			throw error("occurrence_limit");
+		}
+		bounded(aLineage);
+		std::uintmax_t estimated = 512 * 1024;
+		for (const auto& row : aRows) {
+			estimated += Impl->encode(row.Payload).size() * 3 + row.Observations.size() * 256 + 1024;
+		}
+		if (storage_bytes() + estimated > Impl->StorageLimit) {
+			throw error("budget_exceeded:sidecar");
+		}
+		auto*            db = Impl->Db;
+		cancellable_lock lock(db, aStop);
+		cancellation     cancellation(db, aStop);
+		transaction      tx(db);
+		statement        g(db, "SELECT asset_id,watermark FROM generations WHERE generation_id=?1 AND "
+							   "run_id=?2 AND state='staging'");
+		g.bind(1, aGen);
+		g.bind(2, aRun);
+		if (!g.step()) {
+			throw error("unknown_staging_generation");
+		}
+		auto      asset     = g.text(0);
+		auto      watermark = g.integer(1);
+		statement retained(db, "SELECT count(*) FROM occurrences o JOIN generations g "
+							   "USING(generation_id) WHERE g.asset_id=?1");
+		retained.bind(1, asset);
+		retained.step();
+		if (retained.integer(0) + static_cast<std::int64_t>(aRows.size()) > static_cast<std::int64_t>(max_records)) {
+			throw error("retention_limit; explicit local retention management required");
+		}
+		statement current(db, "SELECT coalesce(max(sequence),0) FROM corrections WHERE run_id=?1");
+		current.bind(1, aRun);
+		current.step();
+		if (current.integer(0) != watermark) {
+			throw error("stale_correction_watermark");
+		}
+		for (const auto& r : aRows) {
+			cancelled(aStop);
+			id(r.Id);
+			bounded(r.Payload);
+			statement s(db, "INSERT INTO occurrences VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)");
+			s.bind(1, aGen);
+			s.bind(2, r.Id);
+			s.bind(3, r.Episode);
+			s.bind(4, r.Track);
+			s.bind(5, r.Representative);
+			s.bind(6, r.Anchor);
+			optional(s, 7, r.Exact);
+			optional(s, 8, r.Identity);
+			optional(s, 9, r.Placement);
+			s.bind(10, Impl->encode(r.Payload));
+			s.step();
+			for (const auto& observation : r.Observations) {
+				statement member(db, "INSERT INTO occurrence_evidence VALUES(?1,?2,?3)");
+				member.bind(1, aGen);
+				member.bind(2, r.Id);
+				member.bind(3, observation);
+				member.step();
+			}
+			for (const auto& tag : r.Tags) {
+				bounded(tag, 128);
+				statement t(db, "INSERT INTO occurrence_tags VALUES(?1,?2,?3)");
+				t.bind(1, aGen);
+				t.bind(2, r.Id);
+				t.bind(3, tag);
+				t.step();
+			}
+		}
+		statement old(
+			db, "UPDATE generations SET state='superseded' WHERE asset_id=?1 AND state='published'");
+		old.bind(1, asset);
+		old.step();
+		statement p(db, "UPDATE generations SET state='published',lineage=?2 WHERE generation_id=?1");
+		p.bind(1, aGen);
+		p.bind(2, aLineage);
+		p.step();
+		statement active(db, "INSERT INTO active_generations VALUES(?1,?2) ON CONFLICT(asset_id) DO "
+							 "UPDATE SET generation_id=excluded.generation_id");
+		active.bind(1, asset);
+		active.bind(2, aGen);
+		active.step();
+		statement done(
+			db, "UPDATE runs SET state='published',checkpoint=?2,terminal_error='' WHERE run_id=?1");
+		done.bind(1, aRun);
+		done.bind(2, static_cast<std::int64_t>(aRows.size()));
+		done.step();
+		cancelled(aStop);
+		tx.commit();
+	}
+	void store::fail(std::string_view aRun, std::string_view aError)
+	{
+		Impl->check_owner();
+		bounded(aError, 4096);
+		statement s(Impl->Db, "UPDATE runs SET state='failed',terminal_error=?2 WHERE run_id=?1");
+		s.bind(1, aRun);
+		s.bind(2, aError);
+		s.step();
+	}
+	void store::invalidate_asset(std::string_view aAsset, std::string_view aReason)
+	{
+		Impl->check_owner();
+		id(aAsset);
+		bounded(aReason, 4096);
+		statement s(Impl->Db, "UPDATE generations SET coverage=json_set(coverage,'$.source_stale',"
+							  "json('true'),'$.stale_reason',?2) WHERE generation_id IN "
+							  "(SELECT generation_id FROM active_generations WHERE asset_id=?1)");
+		s.bind(1, aAsset);
+		s.bind(2, aReason);
+		s.step();
+	}
+	std::vector<active_generation> store::active(std::string_view aScopeKind, std::string_view aScope)
+	{
+		Impl->check_owner();
+		std::vector<active_generation> out;
+		statement                      s(
+			Impl->Db,
+			"SELECT a.asset_id,a.generation_id,b.source_id,g.coverage,"
+			"(g.watermark<(SELECT coalesce(max(sequence),0) FROM corrections WHERE run_id=g.run_id) "
+			"OR coalesce(json_extract(g.coverage,'$.source_stale'),0)) "
+			"FROM active_generations "
+			"a JOIN assets b USING(asset_id) JOIN generations g USING(generation_id) WHERE "
+			"?1='' OR EXISTS(SELECT 1 FROM memberships m WHERE m.source_id=b.source_id AND "
+			"m.kind=?1 AND m.url=?2) ORDER BY a.asset_id");
+		s.bind(1, aScopeKind);
+		s.bind(2, aScope);
+		while (s.step()) {
+			if (out.size() >= 50'000) {
+				throw error("generation_scope_limit");
+			}
+			out.push_back({ s.text(0), s.text(1), s.text(2), s.text(3), s.integer(4) != 0 });
+		}
+		return out;
+	}
+	compact_result store::compact(std::stop_token aStop)
+	{
+		Impl->check_owner();
+		cancelled(aStop);
+		compact_result res;
+		res.BytesBefore     = storage_bytes();
+		auto*            db = Impl->Db;
+		cancellable_lock lock(db, aStop);
+		cancellation     cancellation(db, aStop);
+		{
+			transaction tx(db);
+			// Ensure FK child indexes exist so deleting pruned observations is O(log N) instead of
+			// scanning occurrences/occurrence_evidence per deleted row.
+			execute(db, "CREATE INDEX IF NOT EXISTS occ_rep_lookup ON occurrences(representative_id);"
+						"CREATE INDEX IF NOT EXISTS occ_ev_obs_lookup ON "
+						"occurrence_evidence(observation_id);"
+						"CREATE INDEX IF NOT EXISTS corr_obs_lookup ON corrections(observation_id);");
+			// Temporarily lift retention triggers strictly inside this explicit compaction
+			// transaction, prune only completed job checkpoints and non-representative
+			// redundant frame observations, then restore both triggers atomically.
+			execute(db, "DROP TRIGGER IF EXISTS retained_extraction_samples;"
+						"DROP TRIGGER IF EXISTS retained_observations;");
+			{
+				statement delSamples(db, "DELETE FROM extraction_samples WHERE job_id IN ("
+										 "SELECT job_id FROM extraction_jobs WHERE "
+										 "json_extract(payload,'$.state')='complete')");
+				delSamples.step();
+				res.PrunedSamples = sqlite3_changes(db);
+			}
+			execute(db,
+					"CREATE TEMP TABLE IF NOT EXISTS _fim_keep_obs(observation_id TEXT PRIMARY KEY);"
+					"DELETE FROM _fim_keep_obs;"
+					"INSERT OR IGNORE INTO _fim_keep_obs SELECT representative_id FROM occurrences;"
+					"INSERT OR IGNORE INTO _fim_keep_obs SELECT observation_id FROM corrections WHERE "
+					"observation_id IS NOT NULL;");
+			{
+				statement delEv(db, "DELETE FROM occurrence_evidence WHERE observation_id NOT IN "
+									"(SELECT observation_id FROM _fim_keep_obs)");
+				delEv.step();
+			}
+			{
+				statement delObs(
+					db, "DELETE FROM observations WHERE run_id IN (SELECT run_id FROM runs WHERE "
+						"state='published') AND observation_id NOT IN (SELECT observation_id FROM "
+						"_fim_keep_obs)");
+				delObs.step();
+				res.PrunedObservations = sqlite3_changes(db);
+			}
+			execute(
+				db,
+				"DROP TABLE IF EXISTS _fim_keep_obs;"
+				"CREATE TRIGGER IF NOT EXISTS retained_extraction_samples BEFORE DELETE ON "
+				"extraction_samples BEGIN SELECT RAISE(ABORT,'Extraction samples are retained'); END;"
+				"CREATE TRIGGER IF NOT EXISTS retained_observations BEFORE DELETE ON observations "
+				"BEGIN SELECT RAISE(ABORT,'Raw observations are retained'); END;");
+			cancelled(aStop);
+			tx.commit();
+		}
+		execute(db, "PRAGMA wal_checkpoint(TRUNCATE);");
+		execute(db, "VACUUM;");
+		execute(db, "PRAGMA wal_checkpoint(TRUNCATE);");
+		res.BytesAfter = storage_bytes();
+		return res;
+	}
+	std::vector<stored_hit> store::query(mode aMode, std::string_view aKey,
+										 const std::vector<active_generation>& aActive, const page_key& aAfter,
+										 std::size_t aLimit, std::stop_token aStop)
+	{
+		Impl->check_owner();
+		if (aLimit < 1 || aLimit > 201) {
+			throw error("query_limit");
+		}
+		auto*                   db = Impl->Db;
+		cancellation            cancellation(db, aStop);
+		std::vector<stored_hit> out;
+		std::string             column = aMode == mode::exact ? "exact_key"
+			: aMode == mode::identity                         ? "identity_key"
+															  : "placement_key";
+		if (aMode != mode::related && aActive.size() > 25) {
+			std::map<std::string, std::string> sourceByGen;
+			for (const auto& a : aActive) {
+				sourceByGen.emplace(a.Generation, a.Source);
+			}
+			std::string fastSql = "SELECT o.generation_id, o.payload, o.anchor_ms, o.occurrence_id "
+								  "FROM occurrences o "
+								  "JOIN active_generations ag ON ag.generation_id = o.generation_id "
+								  "WHERE o."
+				+ column + " = ?1 AND o.anchor_ms >= ?2 "
+						   "ORDER BY o.anchor_ms, o.occurrence_id";
+			statement s(db, fastSql.c_str());
+			s.bind(1, aKey);
+			s.bind(2, aAfter.Anchor < 0 ? 0 : aAfter.Anchor);
+			while (s.step()) {
+				cancelled(aStop);
+				const auto gen = s.text(0);
+				const auto it  = sourceByGen.find(gen);
+				if (it == sourceByGen.end()) {
+					continue;
+				}
+				const auto  anchor = s.integer(2);
+				const auto  occ    = s.text(3);
+				const auto& src    = it->second;
+				if (anchor < aAfter.Anchor || (anchor == aAfter.Anchor && (src < aAfter.Source || (src == aAfter.Source && occ <= aAfter.Occurrence)))) {
+					continue;
+				}
+				out.push_back({ gen, src, Impl->decode(s.text(1)), { anchor, src, occ } });
+			}
+			std::sort(out.begin(), out.end(), [](const auto& aA, const auto& aB) {
+				return std::tie(aA.Key.Anchor, aA.Key.Source, aA.Key.Occurrence) < std::tie(aB.Key.Anchor, aB.Key.Source, aB.Key.Occurrence);
+			});
+			if (out.size() > aLimit) {
+				out.resize(aLimit);
+			}
+			return out;
+		}
+		std::string sql = aMode == mode::related
+			? "SELECT o.payload,o.anchor_ms,o.occurrence_id FROM occurrence_tags t "
+			  "JOIN occurrences o USING(generation_id,occurrence_id) WHERE "
+			  "t.generation_id=?1 AND t.tag=?2"
+			: "SELECT o.payload,o.anchor_ms,o.occurrence_id FROM occurrences o WHERE "
+			  "o.generation_id=?1 AND o."
+				+ column + "=?2";
+		sql += " AND (o.anchor_ms>?3 OR (o.anchor_ms=?3 AND (?4>?5 OR (?4=?5 AND "
+			   "o.occurrence_id>?6)))) ORDER BY o.anchor_ms,o.occurrence_id LIMIT ?7";
+		for (const auto& a : aActive) {
+			cancelled(aStop);
+			statement s(db, sql.c_str());
+			s.bind(1, a.Generation);
+			s.bind(2, aKey);
+			s.bind(3, aAfter.Anchor);
+			s.bind(4, a.Source);
+			s.bind(5, aAfter.Source);
+			s.bind(6, aAfter.Occurrence);
+			s.bind(7, static_cast<std::int64_t>(aLimit));
+			while (s.step()) {
+				out.push_back({ a.Generation,
+								a.Source,
+								Impl->decode(s.text(0)),
+								{ s.integer(1), a.Source, s.text(2) } });
+			}
+		}
+		std::sort(out.begin(), out.end(), [](const auto& aA, const auto& aB) {
+			return std::tie(aA.Key.Anchor, aA.Key.Source, aA.Key.Occurrence) < std::tie(aB.Key.Anchor, aB.Key.Source, aB.Key.Occurrence);
+		});
+		if (out.size() > aLimit) {
+			out.resize(aLimit);
+		}
+		return out;
+	}
+	std::vector<std::string> store::published(std::string_view aRun)
+	{
+		Impl->check_owner();
+		statement s(
+			Impl->Db,
+			"SELECT o.payload FROM occurrences o JOIN active_generations a USING(generation_id) JOIN "
+			"runs r ON r.asset_id=a.asset_id WHERE r.run_id=?1 ORDER BY o.anchor_ms,o.occurrence_id");
+		s.bind(1, aRun);
+		std::vector<std::string> out;
+		while (s.step()) {
+			if (out.size() >= max_records) {
+				throw error("occurrence_limit");
+			}
+			out.push_back(Impl->decode(s.text(0)));
+		}
+		return out;
+	}
+	std::string store::lineage(std::string_view aGeneration)
+	{
+		Impl->check_owner();
+		statement s(Impl->Db, "SELECT lineage FROM generations WHERE generation_id=?1");
+		s.bind(1, aGeneration);
+		if (!s.step()) {
+			throw error("unknown_generation");
+		}
+		return s.text(0);
+	}
+	std::map<std::string, std::vector<std::string>> store::published_members(std::string_view aRun)
+	{
+		Impl->check_owner();
+		statement s(Impl->Db,
+					"SELECT e.occurrence_id,e.observation_id FROM occurrence_evidence e JOIN "
+					"active_generations a USING(generation_id) JOIN runs r ON r.asset_id=a.asset_id "
+					"WHERE r.run_id=?1 ORDER BY e.occurrence_id,e.observation_id");
+		s.bind(1, aRun);
+		std::map<std::string, std::vector<std::string>> rows;
+		std::size_t                                     count{ };
+		while (s.step()) {
+			if (++count > max_records) {
+				throw error("retention_limit");
+			}
+			rows[s.text(0)].push_back(s.text(1));
+		}
+		return rows;
+	}
 } // namespace fim::chess

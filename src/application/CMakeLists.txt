@@ -7,5 +7,5 @@ add_library(fim_host src/host.cpp src/media_tools.cpp src/process_control.cpp sr
 target_compile_definitions(fim_host PRIVATE FIM_CHESS_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
 set_target_properties(fim_host PROPERTIES AUTOMOC ON)
 target_include_directories(fim_host PUBLIC include)
-target_link_libraries(fim_host PUBLIC fim_core Qt6::Core PRIVATE fim_library fim_worker Qt6::Gui ZLIB::ZLIB)
+target_link_libraries(fim_host PUBLIC fim_core Qt6::Core PRIVATE fim_library fim_worker Qt6::Gui ZLIB::ZLIB fmt::fmt)
 fim_warnings(fim_host)

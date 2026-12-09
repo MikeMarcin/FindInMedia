@@ -12,236 +12,242 @@
 #include <QTreeWidget>
 #include <algorithm>
 namespace fim::qt {
-namespace {
-QString q(std::string_view s) {
-    return QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size()));
-}
-QLabel *label(QString text, QWidget *parent) {
-    auto *result = new QLabel(std::move(text), parent);
-    result->setTextFormat(Qt::PlainText);
-    return result;
-}
-} // namespace
-struct YouTubeDialog::Impl {
-    YouTubeDialog &dialog;
-    Host &host;
-    SourcePage page;
-    std::string batch_id;
-    bool importing{};
-    std::function<void(std::size_t)> discover_page;
-    QFormLayout *form;
-    QLineEdit *url, *language;
-    QCheckBox *playlist, *refresh;
-    QSpinBox *limit;
-    QHBoxLayout *navigation;
-    QPushButton *discover, *previous, *next, *browse, *import, *stop, *resume;
-    QTreeWidget *entries;
-    QLabel *explanation;
-    QDialogButtonBox *buttons;
-    Impl(YouTubeDialog &d, Host &h, std::string language_value) : dialog(d), host(h) {
-        dialog.setObjectName("youtubeImport");
-        dialog.setWindowTitle("Import YouTube captions");
-        dialog.resize(850, 580);
-        form = new QFormLayout(&dialog);
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        url = new QLineEdit(&dialog);
-        url->setObjectName("youtubeUrl");
-        url->setPlaceholderText("YouTube video, playlist or channel URL");
-        url->setMaxLength(4096);
-        url->setAccessibleName("YouTube video, playlist or channel URL");
-        language = new QLineEdit(q(language_value), &dialog);
-        language->setObjectName("captionLanguage");
-        language->setMaxLength(16);
-        language->setAccessibleName("Caption language");
-        playlist = new QCheckBox("Use playlist from a video URL", &dialog);
-        refresh = new QCheckBox("Refresh existing captions", &dialog);
-        limit = new QSpinBox(&dialog);
-        limit->setObjectName("youtubeImportLimit");
-        limit->setRange(1, 50);
-        limit->setValue(5);
-        limit->setAccessibleName("Maximum videos for this import");
-        form->addRow("Source URL", url);
-        form->addRow("Language", language);
-        form->addRow(playlist);
-        form->addRow(refresh);
-        form->addRow("Import limit", limit);
-        navigation = new QHBoxLayout;
-        discover = new QPushButton("Discover", &dialog);
-        discover->setObjectName("youtubeDiscover");
-        previous = new QPushButton("Previous", &dialog);
-        next = new QPushButton("Next", &dialog);
-        previous->setEnabled(false);
-        next->setEnabled(false);
-        navigation->addWidget(discover);
-        navigation->addWidget(previous);
-        navigation->addWidget(next);
-        browse = new QPushButton("Browse selected playlist", &dialog);
-        browse->setObjectName("youtubeBrowsePlaylist");
-        navigation->addWidget(browse);
-        form->addRow(navigation);
-        entries = new QTreeWidget(&dialog);
-        entries->setObjectName("youtubeEntries");
-        entries->setAccessibleName("Discovered videos and playlists");
-        entries->setHeaderLabels({"Select / title", "Type", "Availability / import outcome"});
-        enable_row_accessibility(entries);
-        entries->setRootIsDecorated(false);
-        entries->setSelectionMode(QAbstractItemView::SingleSelection);
-        entries->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-        form->addRow(entries);
-        explanation = label("Discover a source, select videos, then import. Double-click a "
-                            "playlist to browse it. Only selected captions are retained.",
-                            &dialog);
-        explanation->setWordWrap(true);
-        form->addRow(explanation);
-        buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        import = buttons->button(QDialogButtonBox::Ok);
-        import->setText("Import selected");
-        import->setEnabled(false);
-        buttons->button(QDialogButtonBox::Cancel)->setText("Close");
-        stop = new QPushButton("Cancel current job", &dialog);
-        resume = new QPushButton("Resume unfinished", &dialog);
-        resume->setEnabled(false);
-        buttons->addButton(stop, QDialogButtonBox::ActionRole);
-        buttons->addButton(resume, QDialogButtonBox::ActionRole);
-        form->addRow(buttons);
+	namespace {
+		QString q(std::string_view aS)
+		{
+			return QString::fromUtf8(aS.data(), static_cast<qsizetype>(aS.size()));
+		}
+		QLabel* label(QString aText, QWidget* aParent)
+		{
+			auto* result = new QLabel(std::move(aText), aParent);
+			result->setTextFormat(Qt::PlainText);
+			return result;
+		}
+	} // namespace
+	struct you_tube_dialog::impl
+	{
+		you_tube_dialog&                 Dialog;
+		host&                            Host;
+		source_page                      Page;
+		std::string                      BatchId;
+		bool                             Importing{ };
+		std::function<void(std::size_t)> DiscoverPage;
+		QFormLayout*                     Form;
+		QLineEdit *                      Url, *Language;
+		QCheckBox *                      Playlist, *Refresh;
+		QSpinBox*                        Limit;
+		QHBoxLayout*                     Navigation;
+		QPushButton *                    Discover, *Previous, *Next, *Browse, *Import, *Stop, *Resume;
+		QTreeWidget*                     Entries;
+		QLabel*                          Explanation;
+		QDialogButtonBox*                Buttons;
+		impl(you_tube_dialog& aD, host& aH, std::string aLanguageValue)
+			: Dialog(aD)
+			, Host(aH)
+		{
+			Dialog.setObjectName("youtubeImport");
+			Dialog.setWindowTitle("Import YouTube captions");
+			Dialog.resize(850, 580);
+			Form = new QFormLayout(&Dialog);
+			Form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+			Url = new QLineEdit(&Dialog);
+			Url->setObjectName("youtubeUrl");
+			Url->setPlaceholderText("YouTube video, playlist or channel URL");
+			Url->setMaxLength(4096);
+			Url->setAccessibleName("YouTube video, playlist or channel URL");
+			Language = new QLineEdit(q(aLanguageValue), &Dialog);
+			Language->setObjectName("captionLanguage");
+			Language->setMaxLength(16);
+			Language->setAccessibleName("Caption language");
+			Playlist = new QCheckBox("Use playlist from a video URL", &Dialog);
+			Refresh  = new QCheckBox("Refresh existing captions", &Dialog);
+			Limit    = new QSpinBox(&Dialog);
+			Limit->setObjectName("youtubeImportLimit");
+			Limit->setRange(1, 50);
+			Limit->setValue(5);
+			Limit->setAccessibleName("Maximum videos for this import");
+			Form->addRow("Source URL", Url);
+			Form->addRow("Language", Language);
+			Form->addRow(Playlist);
+			Form->addRow(Refresh);
+			Form->addRow("Import limit", Limit);
+			Navigation = new QHBoxLayout;
+			Discover   = new QPushButton("Discover", &Dialog);
+			Discover->setObjectName("youtubeDiscover");
+			Previous = new QPushButton("Previous", &Dialog);
+			Next     = new QPushButton("Next", &Dialog);
+			Previous->setEnabled(false);
+			Next->setEnabled(false);
+			Navigation->addWidget(Discover);
+			Navigation->addWidget(Previous);
+			Navigation->addWidget(Next);
+			Browse = new QPushButton("Browse selected playlist", &Dialog);
+			Browse->setObjectName("youtubeBrowsePlaylist");
+			Navigation->addWidget(Browse);
+			Form->addRow(Navigation);
+			Entries = new QTreeWidget(&Dialog);
+			Entries->setObjectName("youtubeEntries");
+			Entries->setAccessibleName("Discovered videos and playlists");
+			Entries->setHeaderLabels({ "Select / title", "Type", "Availability / import outcome" });
+			enable_row_accessibility(Entries);
+			Entries->setRootIsDecorated(false);
+			Entries->setSelectionMode(QAbstractItemView::SingleSelection);
+			Entries->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+			Form->addRow(Entries);
+			Explanation = label("Discover a source, select videos, then import. Double-click a "
+								"playlist to browse it. Only selected captions are retained.",
+								&Dialog);
+			Explanation->setWordWrap(true);
+			Form->addRow(Explanation);
+			Buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &Dialog);
+			Import  = Buttons->button(QDialogButtonBox::Ok);
+			Import->setText("Import selected");
+			Import->setEnabled(false);
+			Buttons->button(QDialogButtonBox::Cancel)->setText("Close");
+			Stop   = new QPushButton("Cancel current job", &Dialog);
+			Resume = new QPushButton("Resume unfinished", &Dialog);
+			Resume->setEnabled(false);
+			Buttons->addButton(Stop, QDialogButtonBox::ActionRole);
+			Buttons->addButton(Resume, QDialogButtonBox::ActionRole);
+			Form->addRow(Buttons);
 
-        discover_page = [this](std::size_t offset) {
-            import->setEnabled(false);
-            host.resolve_youtube(url->text().toStdString(), offset, playlist->isChecked());
-        };
-        QObject::connect(discover, &QPushButton::clicked, &dialog, [this] { discover_page(0); });
-        QObject::connect(previous, &QPushButton::clicked, &dialog,
-                         [this] { discover_page(page.offset >= 50 ? page.offset - 50 : 0); });
-        QObject::connect(next, &QPushButton::clicked, &dialog,
-                         [this] { discover_page(page.offset + 50); });
-        QObject::connect(url, &QLineEdit::textChanged, &dialog, [this] {
-            page = {};
-            entries->clear();
-            import->setEnabled(false);
-            host.cancel_source_discovery();
-        });
-        QObject::connect(playlist, &QCheckBox::toggled, &dialog, [this] {
-            page = {};
-            entries->clear();
-            import->setEnabled(false);
-            host.cancel_source_discovery();
-        });
-        QObject::connect(&host, &Host::source_changed, &dialog, [this](const SourceProjection &p) {
-            discover->setEnabled(!p.busy && !importing);
-            if (p.busy) {
-                explanation->setText("Discovering YouTube source…");
-                return;
-            }
-            if (!p.error.empty()) {
-                explanation->setText(q(p.error));
-                return;
-            }
-            page = p.page;
-            entries->clear();
-            previous->setEnabled(page.offset > 0);
-            next->setEnabled(page.has_more);
-            import->setEnabled(
-                std::any_of(page.entries.begin(), page.entries.end(),
-                            [](const auto &e) { return e.source.kind == SourceKind::video; }));
-            for (std::size_t n = 0; n < page.entries.size(); ++n) {
-                const auto &e = page.entries[n];
-                auto *row = new QTreeWidgetItem(
-                    entries, {q(e.title), q(source_kind_name(e.source.kind)), q(e.availability)});
-                row->setData(0, Qt::UserRole, q(e.source.url));
-                if (e.source.kind == SourceKind::video)
-                    row->setCheckState(0, n < static_cast<std::size_t>(limit->value())
-                                              ? Qt::Checked
-                                              : Qt::Unchecked);
-            }
-            explanation->setText(page.has_more ? "More entries are available. Select videos on "
-                                                 "this page, or browse a playlist."
-                                               : "Select videos to import captions. Missing "
-                                                 "captions and per-video failures will be shown.");
-        });
-        QObject::connect(
-            entries, &QTreeWidget::itemActivated, &dialog, [this](QTreeWidgetItem *row, int) {
-                auto target = row->data(0, Qt::UserRole).toString();
-                try {
-                    if (plan_youtube_source(target.toStdString()).kind != SourceKind::video) {
-                        url->setText(target);
-                        discover_page(0);
-                    }
-                } catch (const Error &e) {
-                    explanation->setText(q(e.what()));
-                }
-            });
-        QObject::connect(browse, &QPushButton::clicked, &dialog, [this] {
-            if (auto *row = entries->currentItem())
-                emit entries->itemActivated(row, 0);
-        });
-        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [this] {
-            std::vector<std::string> selected;
-            for (int n = 0; n < entries->topLevelItemCount(); ++n) {
-                auto *row = entries->topLevelItem(n);
-                if (row->checkState(0) == Qt::Checked)
-                    selected.push_back(row->data(0, Qt::UserRole).toString().toStdString());
-            }
-            if (selected.empty() || selected.size() > static_cast<std::size_t>(limit->value())) {
-                explanation->setText("Select at least one video, up to the import limit.");
-                return;
-            }
-            importing = true;
-            import->setEnabled(false);
-            discover->setEnabled(false);
-            resume->setEnabled(false);
-            host.import_collection(page, std::move(selected), language->text().toStdString(),
-                                   refresh->isChecked());
-        });
-        QObject::connect(
-            &host, &Host::caption_batch_changed, &dialog, [this](const CaptionBatch &b) {
-                if (b.id.empty())
-                    return;
-                batch_id = b.id;
-                bool unfinished{};
-                for (const auto &i : b.items) {
-                    unfinished |=
-                        i.state == "pending" || i.state == "failed" || i.state == "cancelled";
-                    for (int n = 0; n < entries->topLevelItemCount(); ++n) {
-                        auto *row = entries->topLevelItem(n);
-                        if (row->data(0, Qt::UserRole).toString() == q(i.entry.source.url)) {
-                            row->setText(2,
-                                         q(i.state) + (i.error.empty() ? "" : " · " + q(i.error)));
-                            row->setToolTip(2, q(i.error));
-                        }
-                    }
-                }
-                resume->setProperty("unfinished", unfinished);
-                explanation->setText(
-                    "Batch " + q(b.id) +
-                    " · completed captions remain usable. Video stays on YouTube.");
-            });
-        QObject::connect(
-            &host, &Host::operation_changed, &dialog, [this](const OperationProjection &p) {
-                importing = p.busy;
-                import->setEnabled(
-                    !p.busy &&
-                    std::any_of(page.entries.begin(), page.entries.end(),
-                                [](const auto &e) { return e.source.kind == SourceKind::video; }));
-                discover->setEnabled(!p.busy);
-                resume->setEnabled(!p.busy && !batch_id.empty() &&
-                                   resume->property("unfinished").toBool());
-                if (p.error)
-                    explanation->setText(q(p.message));
-            });
-        QObject::connect(stop, &QPushButton::clicked, &dialog, [this] {
-            host.cancel_source_discovery();
-            host.cancel_operation();
-        });
-        QObject::connect(resume, &QPushButton::clicked, &dialog, [this] {
-            resume->setEnabled(false);
-            host.resume_youtube(batch_id);
-        });
-        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        QObject::connect(&dialog, &QDialog::finished, &dialog,
-                         [this] { host.cancel_source_discovery(); });
-    }
-};
-YouTubeDialog::YouTubeDialog(Host &host, std::string language, QWidget *parent)
-    : QDialog(parent), impl_(std::make_unique<Impl>(*this, host, std::move(language))) {}
-YouTubeDialog::~YouTubeDialog() = default;
+			DiscoverPage = [this](std::size_t aOffset) {
+				Import->setEnabled(false);
+				Host.resolve_youtube(Url->text().toStdString(), aOffset, Playlist->isChecked());
+			};
+			QObject::connect(Discover, &QPushButton::clicked, &Dialog, [this] { DiscoverPage(0); });
+			QObject::connect(Previous, &QPushButton::clicked, &Dialog,
+							 [this] { DiscoverPage(Page.Offset >= 50 ? Page.Offset - 50 : 0); });
+			QObject::connect(Next, &QPushButton::clicked, &Dialog,
+							 [this] { DiscoverPage(Page.Offset + 50); });
+			QObject::connect(Url, &QLineEdit::textChanged, &Dialog, [this] {
+				Page = { };
+				Entries->clear();
+				Import->setEnabled(false);
+				Host.cancel_source_discovery();
+			});
+			QObject::connect(Playlist, &QCheckBox::toggled, &Dialog, [this] {
+				Page = { };
+				Entries->clear();
+				Import->setEnabled(false);
+				Host.cancel_source_discovery();
+			});
+			QObject::connect(&Host, &host::source_changed, &Dialog, [this](const source_projection& aP) {
+				Discover->setEnabled(!aP.Busy && !Importing);
+				if (aP.Busy) {
+					Explanation->setText("Discovering YouTube source…");
+					return;
+				}
+				if (!aP.Error.empty()) {
+					Explanation->setText(q(aP.Error));
+					return;
+				}
+				Page = aP.Page;
+				Entries->clear();
+				Previous->setEnabled(Page.Offset > 0);
+				Next->setEnabled(Page.HasMore);
+				Import->setEnabled(
+					std::any_of(Page.Entries.begin(), Page.Entries.end(),
+								[](const auto& aE) { return aE.Source.Kind == source_kind::video; }));
+				for (std::size_t n = 0; n < Page.Entries.size(); ++n) {
+					const auto& e   = Page.Entries[n];
+					auto*       row = new QTreeWidgetItem(
+						Entries, { q(e.Title), q(source_kind_name(e.Source.Kind)), q(e.Availability) });
+					row->setData(0, Qt::UserRole, q(e.Source.Url));
+					if (e.Source.Kind == source_kind::video) {
+						row->setCheckState(0, n < static_cast<std::size_t>(Limit->value()) ? Qt::Checked : Qt::Unchecked);
+					}
+				}
+				Explanation->setText(Page.HasMore ? "More entries are available. Select videos on "
+													"this page, or browse a playlist."
+												  : "Select videos to import captions. Missing "
+													"captions and per-video failures will be shown.");
+			});
+			QObject::connect(
+				Entries, &QTreeWidget::itemActivated, &Dialog, [this](QTreeWidgetItem* aRow, int) {
+					auto target = aRow->data(0, Qt::UserRole).toString();
+					try {
+						if (plan_youtube_source(target.toStdString()).Kind != source_kind::video) {
+							Url->setText(target);
+							DiscoverPage(0);
+						}
+					} catch (const error& e) {
+						Explanation->setText(q(e.what()));
+					}
+				});
+			QObject::connect(Browse, &QPushButton::clicked, &Dialog, [this] {
+				if (auto* row = Entries->currentItem()) {
+					emit Entries->itemActivated(row, 0);
+				}
+			});
+			QObject::connect(Buttons, &QDialogButtonBox::accepted, &Dialog, [this] {
+				std::vector<std::string> selected;
+				for (int n = 0; n < Entries->topLevelItemCount(); ++n) {
+					auto* row = Entries->topLevelItem(n);
+					if (row->checkState(0) == Qt::Checked) {
+						selected.push_back(row->data(0, Qt::UserRole).toString().toStdString());
+					}
+				}
+				if (selected.empty() || selected.size() > static_cast<std::size_t>(Limit->value())) {
+					Explanation->setText("Select at least one video, up to the import limit.");
+					return;
+				}
+				Importing = true;
+				Import->setEnabled(false);
+				Discover->setEnabled(false);
+				Resume->setEnabled(false);
+				Host.import_collection(Page, std::move(selected), Language->text().toStdString(),
+									   Refresh->isChecked());
+			});
+			QObject::connect(
+				&Host, &host::caption_batch_changed, &Dialog, [this](const caption_batch& aB) {
+					if (aB.Id.empty()) {
+						return;
+					}
+					BatchId = aB.Id;
+					bool unfinished{ };
+					for (const auto& i : aB.Items) {
+						unfinished |= i.State == "pending" || i.State == "failed" || i.State == "cancelled";
+						for (int n = 0; n < Entries->topLevelItemCount(); ++n) {
+							auto* row = Entries->topLevelItem(n);
+							if (row->data(0, Qt::UserRole).toString() == q(i.Entry.Source.Url)) {
+								row->setText(2,
+											 q(i.State) + (i.Error.empty() ? "" : " · " + q(i.Error)));
+								row->setToolTip(2, q(i.Error));
+							}
+						}
+					}
+					Resume->setProperty("unfinished", unfinished);
+					Explanation->setText(
+						"Batch " + q(aB.Id) + " · completed captions remain usable. Video stays on YouTube.");
+				});
+			QObject::connect(
+				&Host, &host::operation_changed, &Dialog, [this](const operation_projection& aP) {
+					Importing = aP.Busy;
+					Import->setEnabled(
+						!aP.Busy && std::any_of(Page.Entries.begin(), Page.Entries.end(), [](const auto& aE) { return aE.Source.Kind == source_kind::video; }));
+					Discover->setEnabled(!aP.Busy);
+					Resume->setEnabled(!aP.Busy && !BatchId.empty() && Resume->property("unfinished").toBool());
+					if (aP.Error) {
+						Explanation->setText(q(aP.Message));
+					}
+				});
+			QObject::connect(Stop, &QPushButton::clicked, &Dialog, [this] {
+				Host.cancel_source_discovery();
+				Host.cancel_operation();
+			});
+			QObject::connect(Resume, &QPushButton::clicked, &Dialog, [this] {
+				Resume->setEnabled(false);
+				Host.resume_youtube(BatchId);
+			});
+			QObject::connect(Buttons, &QDialogButtonBox::rejected, &Dialog, &QDialog::reject);
+			QObject::connect(&Dialog, &QDialog::finished, &Dialog,
+							 [this] { Host.cancel_source_discovery(); });
+		}
+	};
+	you_tube_dialog::you_tube_dialog(host& aHost, std::string aLanguage, QWidget* aParent)
+		: QDialog(aParent)
+		, Impl(std::make_unique<impl>(*this, aHost, std::move(aLanguage)))
+	{ }
+	you_tube_dialog::~you_tube_dialog() = default;
 } // namespace fim::qt

@@ -1,17 +1,22 @@
-#pragma once
+#ifndef FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_CHESS_STUDY_HPP
+#define FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_CHESS_STUDY_HPP
 
 #include "fim/host.hpp"
 #include <QDialog>
 #include <memory>
 
 namespace fim::qt {
-class ChessStudy final : public QDialog {
-  public:
-    explicit ChessStudy(Host &host, QWidget *parent = nullptr);
-    ~ChessStudy() override;
+	/// \brief Dialog for chess position search and review.
+	class chess_study final : public QDialog
+	{
+	public:
+		explicit chess_study(host& aHost, QWidget* aParent = nullptr);
+		~chess_study() override;
 
-  private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
+	private:
+		struct impl;
+		std::unique_ptr<impl> Impl;
+	};
 } // namespace fim::qt
+
+#endif // FIM_SRC_ADAPTERS_QT_INCLUDE_FIM_CHESS_STUDY_HPP

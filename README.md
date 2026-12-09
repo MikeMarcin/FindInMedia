@@ -258,7 +258,14 @@ and configure `CMAKE_PREFIX_PATH` to select another Qt toolchain. Native
 qualification exposed Cocoa accessibility lifetime failures in Qt's generated
 table children. The qualified configuration uses Qt 6.8.3 and bounded accessible
 rows through public Qt APIs, retaining text, selection and actions.
-Format C++ with the checked-in `.clang-format`.
+The [coding standard](_coding-standard/STANDARD.md) applies to all first-party
+C++. Format with clang-format 22 (`cmake --build --preset dev --target
+coding-format`; CTest runs `coding_format_check`), analyse with clang-tidy 22
+(`python3 _coding-standard/scripts/tidy.py --root . --build-dir build/dev
+--warnings-as-errors`) and format strings with fmt, never string streams.
+Public headers carry `/// \brief` contracts. Architecture boundaries are
+checked by `scripts/verify_architecture_boundaries.py --root . --gate
+core|architecture` (Python 3.13+).
 
 See the [rewrite RFC](docs/rfcs/RFC-FIM-0001-qt-rewrite.md),
 [delivery evidence](docs/rfcs/qt-rewrite-closeout.md), and
