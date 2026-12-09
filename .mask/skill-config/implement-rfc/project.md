@@ -6,7 +6,7 @@ The core decides. The host performs. Qt presents. Use the architecture documente
 
 The current session has main/tracker authority for workflow bootstrap and import. Reserve IDs with the shared issue_board allocator and preserve the immutable baseline. After import, use a codex/ branch for rewrite work. Local commits are authorized by the invoked RFC workflow. No pushes, releases, unrelated checkout edits or global settings changes are authorized.
 
-Preserve the existing uncommitted edits to apps/desktop/src/main.rs and apps/desktop/ui/app-window.slint, and preserve the old Rust library. The new app must use a separate data location/schema; legacy migration may be deferred and must never silently reinterpret or overwrite the old database. Tests and screenshots use synthetic fixtures and disposable roots.
+The legacy Rust workspace is retired (git history keeps it); preserve any old Rust library on disk. The new app must use a separate data location/schema; legacy migration may be deferred and must never silently reinterpret or overwrite the old database. Tests and screenshots use synthetic fixtures and disposable roots.
 
 Author a bounded RFC pack, import it through the implement-rfc pack lifecycle and canonical plan helpers, then implement its milestones. The absent standalone import-rfc skill is covered by the current implement-rfc Pack Lifecycle import procedure. Plan acceptance should be automated wherever practical. The user explicitly requested unattended work; do not invent a human UX review prerequisite. Required actual native/independent evidence must still be described truthfully.
 

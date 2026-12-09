@@ -1,5 +1,6 @@
 #include "fim/library.hpp"
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <sqlite3.h>
 #include <thread>
@@ -20,6 +21,10 @@ template <class F> bool rejects(F f) {
         return true;
     }
     return false;
+}
+std::string read_bytes(const std::filesystem::path &path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 void sql(const std::filesystem::path &path, const char *text) {
     sqlite3 *db{};
@@ -186,7 +191,12 @@ int main() {
             CHECK(page.warning.find("incomplete") != std::string::npos);
         }
         sql(legacy, "CREATE TABLE rust_data(value TEXT); INSERT INTO rust_data VALUES('retained')");
+        const auto legacyBytes = read_bytes(legacy);
         CHECK(rejects([&] { fim::Library library(legacy); }));
+        // A refused legacy Rust library keeps every byte and gains no sidecars.
+        CHECK(read_bytes(legacy) == legacyBytes);
+        CHECK(!std::filesystem::exists(legacy.string() + "-wal"));
+        CHECK(!std::filesystem::exists(legacy.string() + "-journal"));
     } catch (const std::exception &e) {
         std::cerr << e.what() << "\n";
         ++failures;

@@ -51,7 +51,6 @@ TEXT_FILE_NAMES = {
     ".clang-format",
     ".editorconfig",
     ".gitignore",
-    "Cargo.lock",
     "CMakeLists.txt",
     "LICENSE",
     "Makefile",
@@ -171,10 +170,8 @@ def classify(path: Path, root: Path) -> str:
         return "source"
 
     top = parts[0]
-    if top == "apps":
-        return "desktop-app"
-    if top == "crates":
-        return "crate"
+    if top == "src":
+        return "source"
     if top == "docs":
         return "docs"
     if top == "scripts":
@@ -185,11 +182,9 @@ def classify(path: Path, root: Path) -> str:
         return "tool"
     if top == ".vscode":
         return "editor-config"
-    if path.name == "Cargo.lock":
-        return "lockfile"
     if path.name == "README.md":
         return "docs"
-    if path.name in {".gitignore", "Cargo.toml"}:
+    if path.name in {".gitignore", "CMakeLists.txt", "CMakePresets.json"}:
         return "workspace-config"
     return "project"
 
@@ -226,17 +221,11 @@ def discover_findinmedia_files(
 
     preferred_front = [
         "README.md",
-        "Cargo.toml",
-        "Cargo.lock",
+        "AGENTS.md",
+        "CMakeLists.txt",
+        "CMakePresets.json",
         ".gitignore",
-        ".vscode/extensions.json",
-        ".vscode/settings.json",
-        ".vscode/tasks.json",
-        ".vscode/launch.json",
-        "apps/desktop/Cargo.toml",
-        "apps/desktop/build.rs",
-        "crates/fim-core/Cargo.toml",
-        "crates/fim-core/src/lib.rs",
+        "src/core/CMakeLists.txt",
     ]
     file_set = set(files)
     ordered: list[Path] = []

@@ -266,11 +266,12 @@ See the [rewrite RFC](docs/rfcs/RFC-FIM-0001-qt-rewrite.md),
 The [settings follow-up](docs/rfcs/RFC-FIM-0005-qt-settings.md) adds native,
 persistent preferences to this product.
 
-## Legacy Rust product
+## Legacy Rust libraries
 
-The Rust workspace is retained for reference and existing users. Its source and
-library are separate. The Qt app refuses an unrecognized or newer database;
-it never silently opens or migrates a Rust library.
+The retired Rust workspace was removed from this repository; git history keeps
+it. Libraries it created may still exist on disk. The Qt app and `fim` refuse
+an unrecognized, foreign or newer database without modifying it; they never
+silently open or migrate a Rust library.
 
 Semantic/AI search, ASR, model training, speakers/diarization,
 and embedded playback are outside this rewrite's current scope. The active

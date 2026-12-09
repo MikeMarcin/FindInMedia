@@ -14,11 +14,12 @@ The core decides. The host performs. Qt presents.
 Use the system font, palette and style. Keep result and transcript pages bounded,
 preserve selection by semantic identity, and keep SQLite connections on their
 owning worker. Use fixtures and disposable data directories for verification.
-Never silently open or migrate a Rust library as a Qt library.
+Never silently open or migrate an unrecognized, foreign or legacy Rust SQLite
+library; refuse it without modifying its bytes.
 
 The owner prefers direct implementation without model delegation. Use the
 MASK-managed implement-rfc workflow and its direct strategy. Do not push or
-publish without authorization. Preserve unrelated Rust UI edits.
+publish without authorization.
 
 Run cmake --preset dev, cmake --build --preset dev and ctest --preset dev.
 Core-only must continue to build without Qt or SQLite. Format touched C++ with

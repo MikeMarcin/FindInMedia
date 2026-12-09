@@ -1,5 +1,7 @@
 #include "fim/chess_store.hpp"
 #include <chrono>
+#include <fstream>
+#include <sqlite3.h>
 #include <iostream>
 #include <thread>
 
@@ -98,5 +100,25 @@ int main() {
     future.header = R"({"retained_payload_capability":"future-v99"})";
     CHECK(rejects([&] { store.retain(future); }));
     CHECK(store.load(run).observations.size() == 1);
+    {
+        // A foreign (legacy Rust) chess database is refused without changing a byte.
+        const auto foreign = std::filesystem::path(file).replace_extension(".foreign.sqlite");
+        sqlite3 *db{};
+        CHECK(sqlite3_open(foreign.string().c_str(), &db) == SQLITE_OK);
+        CHECK(sqlite3_exec(db,
+                           "PRAGMA application_id=1381323604; PRAGMA user_version=1; CREATE TABLE "
+                           "rust_private(evidence TEXT); INSERT INTO rust_private VALUES('keep')",
+                           nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(db);
+        const auto read = [&] {
+            std::ifstream in(foreign, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        const auto before = read();
+        CHECK(rejects([&] { Store refused(foreign); }));
+        CHECK(read() == before);
+        CHECK(!std::filesystem::exists(foreign.string() + "-wal"));
+        std::filesystem::remove(foreign);
+    }
     return failures ? 1 : 0;
 }
