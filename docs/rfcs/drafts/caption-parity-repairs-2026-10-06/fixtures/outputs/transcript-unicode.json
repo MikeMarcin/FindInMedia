@@ -1,0 +1,58 @@
+{
+  "schema": "findinmedia.caption-transcript.v1",
+  "media": {
+    "media_id": "7",
+    "caption_revision": "2",
+    "title": "Synthetic caption example",
+    "creator": "Synthetic fixture author",
+    "cue_count": 1,
+    "caption_end_ms": 20000,
+    "reported_source_duration_ms": 120000,
+    "duration_basis": "source_reported",
+    "canonical_source_uri": "https://www.youtube.com/watch?v=abcdefghijk",
+    "source_kind": "youtube",
+    "provenance": {
+      "evidence_state": "captured",
+      "requested_language": "en",
+      "observed_language": "en",
+      "track_kind": "manual",
+      "metadata_capture": "valid",
+      "caption_format": "vtt",
+      "original_caption_sha256": "bbb3d37c0fd00a223912e965cb8456c6e752eb520fdcd9784963ca07c6a0f6ce"
+    }
+  },
+  "chapters": [
+    {
+      "title": "Synthetic introduction",
+      "start_ms": 0,
+      "end_ms": 12000
+    },
+    {
+      "title": "Synthetic second chapter",
+      "start_ms": 12000,
+      "end_ms": 120000
+    }
+  ],
+  "cues": [
+    {
+      "ordinal": 0,
+      "start_ms": 10000,
+      "end_ms": 20000,
+      "text": "café & 日本語 networking",
+      "token_clocks": [
+        {
+          "begin_utf8": 18,
+          "end_utf8": 28,
+          "start_ms": 15500,
+          "basis": "inline_marker"
+        }
+      ]
+    }
+  ],
+  "derivation": {
+    "profile": "literal_v1",
+    "removed_prefix_tokens": 0
+  },
+  "complete": true,
+  "warnings": []
+}

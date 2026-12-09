@@ -1,0 +1,52 @@
+{
+  "schema": "findinmedia.caption-output-examples.v1",
+  "origin": "synthetic-author",
+  "runtime_proof": false,
+  "examples": [
+    {
+      "path": "fixtures/outputs/search-expanded.json",
+      "schema": "schemas/caption-search.schema.json",
+      "artifact_opt_in": false
+    },
+    {
+      "path": "fixtures/outputs/search-empty.json",
+      "schema": "schemas/caption-search.schema.json",
+      "artifact_opt_in": false
+    },
+    {
+      "path": "fixtures/outputs/search-truncated.json",
+      "schema": "schemas/caption-search.schema.json",
+      "artifact_opt_in": false
+    },
+    {
+      "path": "fixtures/outputs/media-page.json",
+      "schema": "schemas/caption-media.schema.json",
+      "artifact_opt_in": false
+    },
+    {
+      "path": "fixtures/outputs/media-legacy.json",
+      "schema": "schemas/caption-media.schema.json",
+      "artifact_opt_in": false
+    },
+    {
+      "path": "fixtures/outputs/transcript-default.json",
+      "schema": "schemas/caption-transcript.schema.json",
+      "artifact_opt_in": false
+    },
+    {
+      "path": "fixtures/outputs/transcript-artifacts.json",
+      "schema": "schemas/caption-transcript.schema.json",
+      "artifact_opt_in": true
+    },
+    {
+      "path": "fixtures/outputs/transcript-legacy.json",
+      "schema": "schemas/caption-transcript.schema.json",
+      "artifact_opt_in": true
+    },
+    {
+      "path": "fixtures/outputs/transcript-unicode.json",
+      "schema": "schemas/caption-transcript.schema.json",
+      "artifact_opt_in": false
+    }
+  ]
+}

@@ -30,7 +30,7 @@ Non-goals:
 
 ### Optional local transcription (ASR) for spoken media and chess
 
-- Add an optional C++ ASR adapter (`src/adapters/asr`, e.g., MIT `whisper.cpp` with CPU and optional Metal/CoreML acceleration, subject to the open decision in `DECISIONS.md`) behind a narrow host port in `src/application`. `src/core` remains strictly ASR-free, verified by `cpp-architecture-rules`.
+- Add an optional C++ ASR adapter (`src/adapters/asr`, e.g., MIT `whisper.cpp` with CPU and optional Metal/CoreML acceleration, owner-confirmed in [decisions](findinmedia-v1-release.DECISIONS.md); weights are never bundled) behind a narrow host port in `src/application`. `src/core` remains strictly ASR-free, verified by `cpp-architecture-rules`.
 - When importing local media without a matching VTT/SRT sidecar, or when a YouTube video's caption fetch fails (missing captions or HTTP 429) and the user has enabled local ASR with a configured local model file, the host extracts mono 16 kHz PCM audio via external `ffmpeg`, runs local transcription with cancellation support, and imports timestamped cues into `library.sqlite3`.
 - Transcript provenance is preserved cleanly without breaking existing `library.sqlite3` schema 1 FTS5 search behavior: generated cues record explicit local-ASR provenance (engine, model digest, language) and surface a visible indicator in CLI JSON and Qt transcript views so unverified ASR text is never mistaken for authored subtitles.
 - When no ASR model is configured (or ASR is disabled), caption import degrades honestly with the existing typed status (`captions_unavailable` / `rate_limited`) and never blocks chess visual extraction or existing VTT/SRT workflows.

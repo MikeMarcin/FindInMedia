@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "findinmedia.caption-media.v1"
+    },
+    "media": {
+      "type": "array",
+      "items": {
+        "$ref": "caption-common.schema.json#/$defs/media"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "page": {
+      "$ref": "caption-common.schema.json#/$defs/page"
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "caption-common.schema.json#/$defs/warning"
+      },
+      "minItems": 0,
+      "maxItems": 32
+    }
+  },
+  "required": [
+    "schema",
+    "media",
+    "offset",
+    "page",
+    "complete",
+    "truncated",
+    "warnings"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FindInMedia Qt caption media page v1"
+}

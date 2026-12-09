@@ -48,7 +48,7 @@ flowchart LR
 ### Inference runtime and native board pipeline
 
 - The C++ vision adapter loads the pinned ONNX model once per extraction job and executes 64-square batch inference (`[N, 3, 32, 32]` normalized RGB tensor -> 14 logits matching `. P N B R Q K p n b r q k ?`, with softmax confidence and margin thresholds matching the calibrated pilot profile).
-- The exact permissive inference backend (`ONNX Runtime C++` [MIT] vs `OpenCV DNN C++` [Apache-2.0]) is an explicit open decision in `DECISIONS.md` and must be confirmed before dependency pinning. Whichever backend is selected must be pinned via SHA-256 in `cmake/Dependencies.cmake` (supporting `FIM_OFFLINE=ON`) and documented in `third_party/notices/DEPENDENCIES.md`.
+- The owner selected MIT `ONNX Runtime C++` ([decisions](findinmedia-v1-release.DECISIONS.md)). It must be pinned via SHA-256 in `cmake/Dependencies.cmake` (supporting `FIM_OFFLINE=ON`) and documented in `third_party/notices/DEPENDENCIES.md`.
 - Board localization runs on periodic key/probe frames (plus rapid recovery after board loss), detecting axis-aligned `8×8` digital chessboards via grid edge periodicity and alternating light/dark ring parity, then caching the locked ROI across subsequent frames while checking board presence and per-square pixel-diff changes.
 - Frames whose 64 square crops all remain below the configured motion threshold reuse the previous square classifications without invoking ONNX inference, preserving exact dwell start/end timestamps.
 

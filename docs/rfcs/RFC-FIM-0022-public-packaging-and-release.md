@@ -17,7 +17,7 @@ To ship FindInMedia v1.0 publicly — serving both local spoken-media search and
 
 Goals:
 - Enforce the **tool-only, zero-GPL distribution invariant**: every release archive contains exclusively permissively licensed FindInMedia binaries (`findinmedia` desktop app + `fim` CLI), dynamically linked Qt 6.8.3 runtime frameworks (LGPLv3 with full notices), verified open-licensed `square-cnn` ONNX model + provenance, and complete license/notice files — **never** indexed video databases, YouTube downloads, captions, user libraries, or GPL code dependencies.
-- Finalize permissive repository licensing (`LICENSE`: MIT recommended to match `BetterPullReview/LICENSE`, or Apache-2.0 per owner confirmation in `DECISIONS.md`) and expand `third_party/notices/DEPENDENCIES.md` / `THIRD_PARTY_NOTICES.md` to cover all v1.0 shipped components (SQLite public domain, CPM MIT, `fmt` MIT, dynamically linked Qt 6.8.3 LGPLv3, permissive C++ ONNX inference library, optional MIT ASR library if compiled in, and `square-cnn` SVG training-set provenance).
+- Finalize permissive repository licensing (`LICENSE`: MIT, owner-confirmed in [decisions](findinmedia-v1-release.DECISIONS.md)) and expand `third_party/notices/DEPENDENCIES.md` / `THIRD_PARTY_NOTICES.md` to cover all v1.0 shipped components (SQLite public domain, CPM MIT, `fmt` MIT, dynamically linked Qt 6.8.3 LGPLv3, permissive C++ ONNX inference library, optional MIT ASR library if compiled in, and `square-cnn` SVG training-set provenance).
 - Upgrade `fim doctor` and Qt Settings -> Tools into a clear **Dependency Doctor** reporting detected versions/paths for `yt-dlp`, `ffmpeg`, `ffplay`, chess ONNX model hash status, optional local ASR model status, and library storage usage, with actionable user instructions and zero silent downloads.
 - Provide reproducible v1.0 release packaging scripts (macOS `.dmg` + optional Homebrew cask spec + optional Developer ID signing/notarization hook, plus cross-platform scope per owner decision in `DECISIONS.md`) and a clean-profile smoke verification suite covering both spoken-media caption search and chess indexing.
 
@@ -70,7 +70,7 @@ Non-goals:
 
 ### AC02
 
-A root permissive `LICENSE` file (MIT or Apache-2.0 as confirmed in `DECISIONS.md`) and complete `THIRD_PARTY_NOTICES.md` / `third_party/notices/` accurately document every bundled dependency (with zero GPL code dependencies), upstream source URL, SHA-256 pin, dynamically linked Qt 6.8.3 LGPLv3 notices, and `square-cnn` synthetic-SVG provenance.
+A root permissive `LICENSE` file (MIT, owner-confirmed) and complete `THIRD_PARTY_NOTICES.md` / `third_party/notices/` accurately document every bundled dependency (with zero GPL code dependencies), upstream source URL, SHA-256 pin, dynamically linked Qt 6.8.3 LGPLv3 notices, and `square-cnn` synthetic-SVG provenance.
 
 ### AC03
 

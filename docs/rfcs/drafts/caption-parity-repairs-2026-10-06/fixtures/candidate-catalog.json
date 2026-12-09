@@ -1,0 +1,41 @@
+{
+  "requested_language": "en",
+  "candidates": [
+    {
+      "filename": "captions.en-GB.vtt",
+      "observed_language": "en-GB",
+      "kind": "manual",
+      "format": "vtt",
+      "readable": true
+    },
+    {
+      "filename": "captions.en.srt",
+      "observed_language": "en",
+      "kind": "manual",
+      "format": "srt",
+      "readable": true
+    },
+    {
+      "filename": "captions.en.auto.vtt",
+      "observed_language": "en",
+      "kind": "automatic",
+      "format": "vtt",
+      "readable": true
+    },
+    {
+      "filename": "captions.fr.vtt",
+      "observed_language": "fr",
+      "kind": "manual",
+      "format": "vtt",
+      "readable": true
+    }
+  ],
+  "expected_filename": "captions.en.srt",
+  "ambiguity_control": {
+    "candidate": "captions.en.vtt",
+    "tag_in_manual_and_auto": true,
+    "candidate_specific_kind_evidence": false,
+    "expected_kind": "unknown"
+  },
+  "regional_order_is_not_parity_requirement": true
+}

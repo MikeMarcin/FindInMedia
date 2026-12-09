@@ -1,0 +1,1 @@
+{"duration": nope, "title": "bounded invalid synthetic metadata"}

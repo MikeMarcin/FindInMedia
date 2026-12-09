@@ -1,0 +1,35 @@
+{
+  "schema": "findinmedia.caption-media.v1",
+  "media": [
+    {
+      "media_id": "9007199254740993",
+      "caption_revision": "1",
+      "title": "Synthetic legacy caption",
+      "creator": null,
+      "cue_count": 2,
+      "caption_end_ms": 6000,
+      "reported_source_duration_ms": null,
+      "duration_basis": "unknown",
+      "canonical_source_uri": null,
+      "source_kind": "legacy_unknown",
+      "provenance": {
+        "evidence_state": "legacy_cleaned",
+        "requested_language": null,
+        "observed_language": null,
+        "track_kind": "unknown",
+        "metadata_capture": "unavailable",
+        "caption_format": "unknown",
+        "original_caption_sha256": null
+      }
+    }
+  ],
+  "offset": 0,
+  "page": {
+    "limit": 50,
+    "returned": 1,
+    "has_more": false
+  },
+  "complete": true,
+  "truncated": false,
+  "warnings": []
+}

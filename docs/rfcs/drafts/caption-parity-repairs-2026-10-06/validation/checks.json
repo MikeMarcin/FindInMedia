@@ -1,0 +1,170 @@
+{
+  "schema": "findinmedia.caption-parity-draft-checks.v1",
+  "checked_at_utc": "2026-10-06T23:50:28.398547+00:00",
+  "kind": "local_authoring_validation",
+  "python": "3.14.7",
+  "status": "pass",
+  "checks": [
+    {
+      "check": "installed_offline_plan_command",
+      "status": "pass",
+      "detail": {
+        "command": [
+          "/opt/homebrew/opt/python@3.14/bin/python3.14",
+          "-B",
+          "/Users/jaeger/Documents/GitHub/FindInMedia/.agents/skills/implement-rfc/examples/milestone-plans/validate.py",
+          "/Users/jaeger/Documents/GitHub/FindInMedia/docs/rfcs/drafts/caption-parity-repairs-2026-10-06/milestone-plan.json"
+        ],
+        "exit_code": 0,
+        "stdout": "Structurally valid; references and semantic coverage unchecked.",
+        "stderr": "",
+        "unchecked_by_offline_helper": [
+          "actual live selectors",
+          "semantic acceptance truth",
+          "owner choices",
+          "execution eligibility"
+        ]
+      }
+    },
+    {
+      "check": "canonical_plan_cards_and_draft_criterion_coverage",
+      "status": "pass",
+      "detail": {
+        "kit": "installed implement-rfc engines",
+        "rfcs": 4,
+        "cards": 8,
+        "criterion_selectors": 18,
+        "milestone_ids": [
+          "caption-variants",
+          "caption-evidence",
+          "caption-moments",
+          "result-contracts"
+        ],
+        "repeated_criterion_labels": 0,
+        "live_binding": false,
+        "runtime_acceptance": false
+      }
+    },
+    {
+      "check": "portable_schemas_and_synthetic_output_semantics",
+      "status": "pass",
+      "detail": {
+        "local_schema_files": 6,
+        "synthetic_examples": 9,
+        "distinguishing_negative_examples": 9,
+        "supported_keywords": [
+          "$defs",
+          "$id",
+          "$ref",
+          "$schema",
+          "additionalProperties",
+          "anyOf",
+          "const",
+          "description",
+          "enum",
+          "items",
+          "maxItems",
+          "maxLength",
+          "maxProperties",
+          "maximum",
+          "minItems",
+          "minLength",
+          "minProperties",
+          "minimum",
+          "pattern",
+          "properties",
+          "required",
+          "title",
+          "type",
+          "uniqueItems"
+        ],
+        "full_json_schema_conformance": false,
+        "implementation_serializer_exercised": false
+      }
+    },
+    {
+      "check": "original_fixtures_historical_receipts_and_criterion_mapping",
+      "status": "pass",
+      "detail": {
+        "original_synthetic_inputs": 16,
+        "regression_cases": 21,
+        "criterion_coverage": 18,
+        "historical_receipt_references": 6,
+        "product_feature_tests_executed": 0
+      }
+    },
+    {
+      "check": "synthetic_legacy_SQL_fixture_consistency",
+      "status": "pass",
+      "detail": {
+        "sqlite_version": "3.53.4",
+        "storage": "in_memory",
+        "identity": "FIMQ",
+        "version": 1,
+        "fts5": true,
+        "product_upgrade_executed": false
+      }
+    },
+    {
+      "check": "authored_links_and_manifest_pointers",
+      "status": "pass",
+      "detail": {
+        "authored_local_links": 268,
+        "manifest_pointers": 18,
+        "preserved_originals_excluded_from_contextual_relative_link_check": [
+          "sources/originals/authoring-mandate.md",
+          "sources/originals/offline-entrypoint-example.md"
+        ],
+        "external_links_fetched": 0
+      }
+    },
+    {
+      "check": "captured_baseline_and_tracked_scope_unchanged",
+      "status": "pass",
+      "detail": {
+        "captured_inputs_unchanged": 24,
+        "installed_sources_unchanged": 9,
+        "observed_head": "26399786eb6384a48f45876ab82b0f79709930ca",
+        "tracked_initial_changes_preserved": [
+          ".codex/agents/rfc-integrator.toml",
+          ".codex/agents/rfc-reviewer.toml",
+          ".codex/agents/rfc-scout.toml",
+          ".codex/agents/rfc-test-runner.toml",
+          ".codex/agents/rfc-utility.toml",
+          ".codex/agents/rfc-worker-deep.toml",
+          ".codex/agents/rfc-worker.toml",
+          ".mask.json",
+          ".mask.lock.json",
+          ".mask/generated/implement-rfc/native-roles.lock.json"
+        ],
+        "implementation_baseline_captured": false
+      }
+    },
+    {
+      "check": "pack_checksums",
+      "status": "pass",
+      "detail": {
+        "files": 70,
+        "self_and_mutable_check_report_excluded": true,
+        "regenerated": false
+      }
+    }
+  ],
+  "design_decisions": {
+    "D01": "open",
+    "D02": "open"
+  },
+  "confirmation": "not_recorded",
+  "execution_eligibility": "not_assessed",
+  "product_implementation_executed": false,
+  "product_feature_runtime_acceptance": false,
+  "product_build_tests_repeated": false,
+  "remaining_qualification": [
+    "Owner storage/timing profile answers and affected contract reconciliation",
+    "Actual authorized candidate dev/core-only/library-only routes",
+    "Current native accessibility/keyboard/delivery observation",
+    "Public CLI, stop/child/restart/fault/upgrade/projection/privacy courses",
+    "Real service/acoustic/model/other-platform/chess behavior outside authored proof"
+  ],
+  "uploads_executed": false
+}

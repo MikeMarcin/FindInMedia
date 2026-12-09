@@ -1,0 +1,45 @@
+# Objective regression and delivery protocol
+
+This is a future candidate verification specification, not a test result. [Fixture cases](../fixtures/caption-parity-cases.json) map each expected behavior to RFC criteria and selected audit evidence. The manifest distinguishes historical runtime observations, source-only assessments and new synthetic expectations. Conditional profiles remain unready under [D01/D02](../DECISIONS.md). Original fixtures are tiny synthetic inputs with hashes; generated adversarial/fault cases use disposable roots and bounded in-memory/process doubles rather than personal media or databases.
+
+## Evidence boundary
+
+The completed audit's public CLI observations are baseline proof only: mips/meeps, networ/networking, cue-versus-following-tag clocks, rolling passages, metadata retention/duration and JSON rejections. Its dev/core-only/Rust tests do not prove future features, native usability, model behavior or real service availability. No current pack fixture was run through a newly implemented feature, since this task changes documents only. Do not copy historical receipts into an acceptance field.
+
+Record actual implementation revision/worktree differences, build configuration, platform/tool versions, exact public command/intent, synthetic fixture digest, exit/status/output and distinguishing negative controls for every future course. State source-reviewed versus runtime-observed facts. If a service, native platform, fault harness or dependency is unavailable, report that check blocked; continue independent checks and keep affected closeout unqualified.
+
+## M1: public lexical recovery
+
+Import spelling/prefix/exact fixtures into one fresh Qt root; query all three literal modes with expansion off, then eligible on. Assert actual token/class/order, exact controls, no accidental phrase/multiword/Unicode widening and appropriate explicit invalid-flag error. Repeat media/collection/channel scope and stale binding tests. Feed a bounded synthetic vocabulary with >4,096 observations and >8 qualifying spellings; exercise all three probes against >2,001 candidate passages **in aggregate**, including duplicates and stable-tie order. Assert budgets, visible incompleteness and no out-of-scope term exposure. Test injection-looking query escaping, max bytes/terms and output limits.
+
+Exercise native transient checkbox eligibility/unchecking, match-class indication, keyboard focus/accessibility and selection repair; actual host generation/stop tests must connect the option to SQLite and completion, not only test a lexical helper. Preserve existing settings bytes/default formats. Run required dev and core-only tests at the candidate.
+
+## M2: original intake and protected publication
+
+Use the captured-BOM/CRLF/entity fixture to compare exact retained bytes/hash against input and verify raw-to-clean cue mapping. Controlled downloader catalog includes exact-requested and compatible regional candidates, manual/auto ambiguity, VTT/SRT fallback, short fractional clocks, mismatched language, malformed bounded metadata and simulated oversize files/output. Verify actual observed facts independent of request/source_key. Assert source-reported 120,000 ms versus caption end 6,000 ms and valid/null chapter fields.
+
+Under selected D01, materialize `legacy-schema.sql` into a disposable database. Verify recognized Qt identity/version, exact MediaId/source_key/ordinals/FTS before and after protected upgrade, faithful unknown legacy facts, safe backup/integrity, restart, older-binary refusal and separately controlled backup recovery. Foreign/identity-zero-nonempty/newer/negative versions remain byte-for-byte unchanged on refusal. Simulated disk failure/cancel at backup, every schema step, hash/cue/facts/passages/FTS write and before commit keeps the prior complete data. A different raw file with identical clean cues must advance evidence/maps without mixed revisions.
+
+Interrupt between successful caption commit and catalog attachment, reopen/resume and assert one verified media/membership via idempotent repair. Use controlled downloader child executables/process doubles for CLI source resolve and import-youtube SIGINT: terminal cancellation plus child exit <=3 seconds, no orphaned process, durable unfinished states and completed siblings, <=2 children, deadlines/output/batch/cumulative budgets. Do not use network discovery as the cancellation harness. Inspect synthetic logs/default projections for raw/blob/path leakage. These checks qualify previously unconnected CLI stop-token routes rather than borrowing source-acquire evidence.
+
+## M3: clocks, rolling maps and retained-only rebuilding
+
+The selected D02 course covers marker before/after match, phrases crossing cues, prefix/spelling actual-token clocks, entities/non-Latin offsets, nonmonotonic/out-of-window/malformed markers and clean legacy fallback. Record exact expected anchor/basis and cue identity; assert lead-in affects playback only. Explicitly distinguish `networking<15.500>` under the chosen contract from Rust's observed next-tag behavior. This is caption-convention proof, not acoustic calibration.
+
+Known-auto touching/overlapping rolling cues remove only the <=64-token shared prefix in the derived passage when new content follows. Controls preserve manual/unknown/gap-separated/full-identical repeats and distinct later token-clock occurrences. Original bytes and cleaned transcript exports are byte/text unchanged. Remaining spans must resolve to original ordinal/token clocks; phrase matches and current 24-cue/4,096-byte/45-second/15-second-gap/two-cue-overlap passage limits still hold.
+
+Rebuild only explicit media/page selection from retained data under the bounded offline effect. Use a fake network capability that fails on any invocation. Stop/fault/restart at staged publication points preserves the prior complete index/raw facts and selected-root/catalog identity; exact same-cleaned changed-raw fixtures advance revision. Deliver old search/context/open/export completions after refresh/rebuild and assert stale rejection, then semantic selection repaired only where validated cue/token lineage survives. Exercise actual native open/context feedback and public search/transcript projection, not just parser outputs.
+
+## M4: useful native actions and portable structured output
+
+Public search/media-list/transcript JSON must validate against the shipped proposed-version schemas and semantic output obligations, including empty pages, IDs beyond JavaScript's safe integer, unknown legacy facts, actual matched ranges, scope/order/deduplication, chapter interval and truncation statuses. Generate >100 retained cues and export all of them; do not export only the visible transcript page. Compare desktop-enabled and library-only command shapes, including existing `collections --json` behavior. Preserve ordinary command outputs and settings defaults.
+
+Round-trip explicit source-artifact base64/hash/count; assert default/native export lacks blobs/paths/arbitrary provider URLs. Simulate 128 MiB encoded-output overflow without allocating a giant private document; assert explicit failure and no false complete result. Cancellation/write/stale-revision faults preserve an existing native target and require nonzero CLI exit/consumer discard. Validate invalid flag combinations.
+
+Native chapter labels/open/copy intents cover valid/invalid/gap/null-end chapters, canonical target floor-to-seconds, anchor versus lead-in, disabled local/unsupported link state and precise time feedback. Use fake opener/clipboard assertions in automated tests. Observe actual system font/palette/style, keyboard/actions, accessible names, plain-literal metadata and matched-token highlights with Unicode/entity/long-excerpt controls. Selection remains semantic across updates. No real browser launch is needed.
+
+## Closeout and bounded operational qualification
+
+After implementation, run `cmake --preset dev`, `cmake --build --preset dev`, `ctest --preset dev`, and the repository's core-only configuration/build/tests with Qt and SQLite disabled. Format touched C++ using the checked-in configuration. Add the pertinent small disposable library-only CLI course using installed/cached dependencies; do not install or download silently. Tests should verify behavior across the real route, not mirror implementation internals. Repeat broad checks only for actual changes/failures/unresolved concerns.
+
+Each RFC has one closeout card to record its exact candidate proof, remaining platform/service/model exclusions and criterion disposition. Integration closeout checks all four slices together and preserves collection/chess regressions without accepting visual recognition/corpus/gold work. Public service discovery, audio alignment, different desktop platforms and private corpus behavior remain separate unqualified areas unless explicitly authorized and actually observed. No prototype, synthetic example, schema pass or accepted old milestone establishes new runtime acceptance.
