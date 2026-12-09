@@ -27,6 +27,19 @@
       "source": "agentskills"
     },
     {
+      "commit": "7dbb6c97f06de06be3cfdda8f347fafa2c22e3d4",
+      "git_object_format": "sha1",
+      "id": "cpp-architecture-rules",
+      "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "path": "skills/cpp-architecture-rules",
+      "payload_digest": "sha256:97f880ca224122fc117db1994847cb1f4ebbffbc203ca43419762673d159d76f",
+      "repository": "https://github.com/MikeMarcin/AgentSkills.git",
+      "selector": {
+        "ref": "refs/heads/main"
+      },
+      "source": "agentskills"
+    },
+    {
       "commit": "cc19b194f134e4c42fc07ecb470d0bbac242ccf7",
       "git_object_format": "sha1",
       "id": "grill-me",
@@ -53,12 +66,12 @@
       "source": "agentskills"
     },
     {
-      "commit": "68e77b8ffc6440236f745334c73ff25eedf02c13",
+      "commit": "7dbb6c97f06de06be3cfdda8f347fafa2c22e3d4",
       "git_object_format": "sha1",
       "id": "implement-rfc",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/implement-rfc",
-      "payload_digest": "sha256:bb763afa469a4066df10998343355188a20a06afce0830e24b92f9ce4b8a8095",
+      "payload_digest": "sha256:4c59df7cb9c882922539d3e36064ba8c0def8f8b05a29407be8341bb9d3d59df",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
@@ -81,5 +94,5 @@
   ],
   "resolver": "mask-lock-v1",
   "schema_version": 1,
-  "selection_digest": "sha256:fb8dbe615ee2b2be3768ad199a1b4b90efdbb321efa28886e9a993d0262bf7fa"
+  "selection_digest": "sha256:525e10abf86b9c331e19fd0591db6d379a02b0332f9c3e4095e069270d02fd09"
 }

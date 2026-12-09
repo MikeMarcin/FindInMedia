@@ -41,7 +41,7 @@ preferences. No Rust settings are imported.
 
 ## Build and run
 
-Requirements: CMake 4.3+, Ninja, a C++20 compiler, and Python 3.10+ for tests.
+Requirements: CMake 4.3+, Ninja, a C++20 compiler, and Python 3.13+ for tests.
 On macOS, CPM downloads a pinned, hash-verified official Qt 6.8.3 SDK.
 Other platforms need Qt 6.8+ Core/Gui/Widgets (Qt Test for development tests).
 CPM and SQLite FTS5 are also pinned and hash verified. A release build does not

@@ -76,7 +76,7 @@ if(FIM_BUILD_DESKTOP)
     add_subdirectory(src/app)
 endif()
 if(BUILD_TESTING)
-    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
     add_executable(fim_core_tests tests/cpp/core_tests.cpp)
     target_link_libraries(fim_core_tests PRIVATE fim_core)
     fim_warnings(fim_core_tests)
@@ -89,7 +89,22 @@ if(BUILD_TESTING)
     target_link_libraries(fim_chess_sampling_tests PRIVATE fim_core)
     fim_warnings(fim_chess_sampling_tests)
     add_test(NAME chess_sampling COMMAND fim_chess_sampling_tests)
-    add_test(NAME architecture COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_architecture.py)
+    # cpp-architecture-rules gates (RFC-FIM-0018) and their hostile-fixture contracts.
+    set(fim_boundary_gate ${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_architecture_boundaries.py)
+    add_test(NAME architecture_boundaries COMMAND Python3::Interpreter -B ${fim_boundary_gate}
+        --root ${CMAKE_CURRENT_SOURCE_DIR} --gate architecture)
+    add_test(NAME core_dependency_boundary COMMAND Python3::Interpreter -B ${fim_boundary_gate}
+        --root ${CMAKE_CURRENT_SOURCE_DIR} --gate core)
+    add_test(NAME architecture_boundary_contract COMMAND Python3::Interpreter -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/architecture_boundary_tests.py)
+    add_test(NAME core_boundary_contract COMMAND Python3::Interpreter -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/core_boundary_tests.py)
+    set_tests_properties(architecture_boundaries core_dependency_boundary architecture_boundary_contract
+        core_boundary_contract PROPERTIES TIMEOUT 60)
+    add_custom_target(check_boundaries
+        COMMAND Python3::Interpreter -B ${fim_boundary_gate} --root ${CMAKE_CURRENT_SOURCE_DIR} --gate core
+        COMMAND Python3::Interpreter -B ${fim_boundary_gate} --root ${CMAKE_CURRENT_SOURCE_DIR} --gate architecture
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} VERBATIM USES_TERMINAL)
     add_test(NAME chess_rules_prototype COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/chess_rules_test.py)
     set_tests_properties(chess_rules_prototype PROPERTIES TIMEOUT 15)
     add_test(NAME chess_refinement_prototype COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/chess_refinement_test.py)

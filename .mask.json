@@ -1,4 +1,44 @@
 {
+  "bundle_state": {
+    "bundles": {
+      "agentskills/rfc": {
+        "bindings": [
+          {
+            "id": "author-rfc",
+            "source": "agentskills"
+          },
+          {
+            "id": "grill-rfc",
+            "source": "agentskills"
+          },
+          {
+            "id": "grill-me",
+            "source": "agentskills"
+          },
+          {
+            "id": "implement-rfc",
+            "source": "agentskills"
+          },
+          {
+            "id": "remote-station",
+            "source": "agentskills"
+          }
+        ],
+        "commit": "7dbb6c97f06de06be3cfdda8f347fafa2c22e3d4",
+        "definition_digest": "sha256:c7d8bd2001499727fa475026632901ffbf192cfefa70eaf171b026cb6e4fc0f1",
+        "repository": "https://github.com/MikeMarcin/AgentSkills.git"
+      }
+    },
+    "manual": [
+      "agentskills/author-rfc",
+      "agentskills/code-simplifier",
+      "agentskills/cpp-architecture-rules",
+      "agentskills/grill-me",
+      "agentskills/grill-rfc",
+      "agentskills/implement-rfc",
+      "agentskills/remote-station"
+    ]
+  },
   "default_agents": [
     "claude",
     "codex"
@@ -10,6 +50,9 @@
         "codex"
       ],
       "id": "author-rfc",
+      "introduced_by": [
+        "bundle:agentskills/rfc"
+      ],
       "source": "agentskills"
     },
     {
@@ -23,7 +66,17 @@
       "agents": [
         "codex"
       ],
+      "id": "cpp-architecture-rules",
+      "source": "agentskills"
+    },
+    {
+      "agents": [
+        "codex"
+      ],
       "id": "grill-me",
+      "introduced_by": [
+        "bundle:agentskills/rfc"
+      ],
       "source": "agentskills"
     },
     {
@@ -31,6 +84,9 @@
         "codex"
       ],
       "id": "grill-rfc",
+      "introduced_by": [
+        "bundle:agentskills/rfc"
+      ],
       "source": "agentskills"
     },
     {
@@ -38,10 +94,16 @@
         "codex"
       ],
       "id": "implement-rfc",
+      "introduced_by": [
+        "bundle:agentskills/rfc"
+      ],
       "source": "agentskills"
     },
     {
       "id": "remote-station",
+      "introduced_by": [
+        "bundle:agentskills/rfc"
+      ],
       "source": "agentskills"
     }
   ],

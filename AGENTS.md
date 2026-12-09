@@ -22,6 +22,10 @@ MASK-managed implement-rfc workflow and its direct strategy. Do not push or
 publish without authorization.
 
 Run cmake --preset dev, cmake --build --preset dev and ctest --preset dev.
+Architecture boundaries are enforced by the pinned cpp-architecture-rules
+engine: scripts/verify_architecture_boundaries.py --root . --gate core|architecture
+(Python 3.13+). A rule change needs firing and hostile cases in
+tests/scripts/*_boundary_tests.py; see .mask/skill-config/cpp-architecture-rules/project.md.
 Core-only must continue to build without Qt or SQLite. Format touched C++ with
 the checked-in clang-format configuration.
 
