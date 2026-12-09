@@ -275,7 +275,17 @@ def main():
             cmd = [fim, '--data-dir', str(args.corpus), 'source', 'resolve', '--url', src_url, '--json']
             if offset > 0:
                 cmd.extend(['--offset', str(offset)])
-            resolved = run_json(cmd)
+            try:
+                resolved = run_json(cmd)
+            except Exception as exc:
+                msg = str(exc)
+                if 'does not have a shorts tab' in msg.lower() or (args.continue_on_error and src_url.rstrip('/').endswith('/shorts')):
+                    print(f'  (no /shorts tab available for {src_url}, skipping)', flush=True)
+                    break
+                if args.continue_on_error:
+                    print(f'  (resolve failed for {src_url}, skipping: {msg[:180]})', flush=True)
+                    break
+                raise
             snap = resolved['snapshot']
             entries = resolved.get('entries', [])
             total_seen_src += len(entries)
@@ -289,15 +299,30 @@ def main():
                     continue
                 if title_re and not title_re.search(title):
                     continue
-                dur_ms = int(e.get('duration_ms') or args.clip_ms)
+                raw_dur = e.get('duration_ms')
+                item_source_url = src_url
+                item_snap = snap
+                if raw_dur is None:
+                    # Flat /shorts tabs omit exact duration_ms; resolve single-video metadata so
+                    # start_ms..end_ms never exceeds a Short's actual length.
+                    try:
+                        v_res = run_json([fim, '--data-dir', str(args.corpus), 'source', 'resolve', '--url', url, '--json'])
+                        v_entries = v_res.get('entries') or []
+                        if v_entries and v_entries[0].get('duration_ms'):
+                            raw_dur = v_entries[0]['duration_ms']
+                            item_source_url = url
+                            item_snap = v_res['snapshot']
+                    except Exception:
+                        raw_dur = 58_000 if '/shorts' in src_url else args.clip_ms
+                dur_ms = int(raw_dur or (58_000 if '/shorts' in src_url else args.clip_ms))
                 if dur_ms < min_duration_ms:
                     continue
                 base_item = {
                     'url': url,
                     'title': title,
                     'creator': e.get('creator') or resolved.get('creator', ''),
-                    'source_url': src_url,
-                    'snapshot': snap,
+                    'source_url': item_source_url,
+                    'snapshot': item_snap,
                     'duration_ms': dur_ms,
                 }
                 segs = build_segments(base_item, clip_ms=args.clip_ms, full_video=args.full_video, max_video_ms=args.max_video_ms)
