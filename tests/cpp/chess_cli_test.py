@@ -212,6 +212,9 @@ def main():
         assert {h['branch_purpose'] for h in initial['hits']} == {'unknown'}
         assert query(data, E4)['hits'][0]['continuity'] == 'rules_confirmed_single_ply'
         assert query(data, E5)['hits'][0]['position']['state']['fullmove_number'] == 2
+        compacted = invoke(data, 'chess', 'compact')
+        assert compacted['pruned_observations'] == 0, compacted
+        assert query(data)['hits'] == initial['hits']
         old_generation = initial['index_generations']
         stage = invoke(data, 'chess', 'resume', '--run', run, '--stage-only')
         assert not stage['published'] and query(data)['index_generations'] == old_generation
@@ -227,6 +230,9 @@ def main():
             assert db.execute('SELECT count(*) FROM occurrences WHERE generation_id=?', (stage['generation_id'],)).fetchone()[0] == 0
         repaired = invoke(data, 'chess', 'resume', '--run', run)
         assert repaired['published'] and {h['occurrence_id'] for h in query(data)['hits']} == {h['occurrence_id'] for h in initial['hits']}
+        assert [(h['last_stable_ms'], h['observation_count']) for h in query(data)['hits']] == [
+            (h['last_stable_ms'], h['observation_count']) for h in initial['hits']
+        ]
         # Anchor correction cannot preserve keys derived from the old turn.
         corrected = declared(START.replace(' w ', ' b '))
         c = correction(m, 'dwell0', {'position': corrected})

@@ -933,36 +933,9 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 		cancellation     cancellation(db, aStop);
 		{
 			transaction tx(db);
-			// Ensure FK child indexes exist so deleting pruned observations is O(log N) instead of
-			// scanning occurrences/occurrence_evidence per deleted row.
-			execute(db, "CREATE INDEX IF NOT EXISTS occ_rep_lookup ON occurrences(representative_id);"
-						"CREATE INDEX IF NOT EXISTS occ_ev_obs_lookup ON "
-						"occurrence_evidence(observation_id);"
-						"CREATE INDEX IF NOT EXISTS corr_obs_lookup ON corrections(observation_id);");
-			// Temporarily lift retention triggers strictly inside this explicit compaction
-			// transaction, prune only completed job checkpoints and non-representative
-			// redundant frame observations, then restore both triggers atomically.
-			execute(db, "DROP TRIGGER IF EXISTS retained_extraction_samples;"
-						"DROP TRIGGER IF EXISTS retained_observations;");
-			execute(db,
-					"CREATE TEMP TABLE IF NOT EXISTS _fim_keep_obs(observation_id TEXT PRIMARY KEY);"
-					"DELETE FROM _fim_keep_obs;"
-					"INSERT OR IGNORE INTO _fim_keep_obs SELECT representative_id FROM occurrences;"
-					"INSERT OR IGNORE INTO _fim_keep_obs SELECT observation_id FROM corrections WHERE "
-					"observation_id IS NOT NULL;");
-			{
-				statement delEv(db, "DELETE FROM occurrence_evidence WHERE observation_id NOT IN "
-									"(SELECT observation_id FROM _fim_keep_obs)");
-				delEv.step();
-			}
-			{
-				statement delObs(
-					db, "DELETE FROM observations WHERE run_id IN (SELECT run_id FROM runs WHERE "
-						"state='published') AND observation_id NOT IN (SELECT observation_id FROM "
-						"_fim_keep_obs)");
-				delObs.step();
-				res.PrunedObservations = sqlite3_changes(db);
-			}
+			// Publication, republishing and correction all depend on the full observation
+			// sequence. Reclaim only completed extraction samples unreferenced by it.
+			execute(db, "DROP TRIGGER IF EXISTS retained_extraction_samples;");
 			// A retained observation still needs its raw decoder sample for public queries and review.
 			execute(db,
 					"CREATE TEMP TABLE _fim_keep_samples(job_id TEXT,source_id TEXT,track TEXT,time_ms INTEGER,"
@@ -983,11 +956,8 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 
 			execute(
 				db,
-				"DROP TABLE IF EXISTS _fim_keep_obs;"
 				"CREATE TRIGGER IF NOT EXISTS retained_extraction_samples BEFORE DELETE ON "
-				"extraction_samples BEGIN SELECT RAISE(ABORT,'Extraction samples are retained'); END;"
-				"CREATE TRIGGER IF NOT EXISTS retained_observations BEFORE DELETE ON observations "
-				"BEGIN SELECT RAISE(ABORT,'Raw observations are retained'); END;");
+				"extraction_samples BEGIN SELECT RAISE(ABORT,'Extraction samples are retained'); END;");
 			cancelled(aStop);
 			tx.commit();
 		}
