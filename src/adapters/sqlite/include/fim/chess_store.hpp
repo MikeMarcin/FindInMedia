@@ -87,6 +87,15 @@ namespace fim::chess {
 		};
 		/// \brief Opens or creates a store; refuses an unrecognised or legacy database without modifying it.
 		explicit store(const std::filesystem::path& aDatabase, payload_codec aCodec = { });
+		/// \brief Public contract metadata as a JSON object.
+		std::string public_index_info();
+		/// \brief Read a deterministic page of public source JSON objects.
+		std::vector<std::string> public_catalog(std::string_view aCreator, std::string_view aAfter, std::size_t aLimit);
+		/// \brief Resolve a published source creator for filtering active generations.
+		std::string public_creator(std::string_view aSource);
+		/// \brief Return the next published position in the same generation and episode.
+		std::string public_next_position(std::string_view aGeneration, std::string_view aOccurrence);
+
 		~store();
 		store(const store&)            = delete;
 		store& operator=(const store&) = delete;

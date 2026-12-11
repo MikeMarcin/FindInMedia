@@ -124,6 +124,26 @@ def main():
         result = invoke(data, 'chess', 'import-observations', ROOT / 'tests/fixtures/chess/retained-observations.json')
         assert result['published'] and result['observations'] == 25 and result['occurrences'] == 25
         assert not (data / 'library.sqlite3').exists(), 'Caption-free import manufactured a caption library'
+        info = invoke(data, 'chess', 'info', '--json')
+        assert info['schema'] == 'findinmedia.chess-index.v1' and info['contract_major'] == 1
+        assert info['published_occurrence_count'] == 25 and info['binary_version']
+        catalog = invoke(data, 'chess', 'catalog', '--limit', '1', '--json')
+        assert catalog['schema'] == info['schema'] and len(catalog['sources']) == 1
+        public = invoke(data, 'chess', 'query', '--fen', START, '--mode', 'placement',
+                        '--source-id', catalog['sources'][0]['source_id'], '--include-next-position', '--json')
+        assert public['schema'] == info['schema'] and public['hits']
+        assert all('next_position' in match and isinstance(match['has_unknown_state'], bool) for match in public['hits'])
+        assert invoke(data, 'chess', 'info', '--json')['library_id'] == info['library_id']
+        with sqlite3.connect(data / 'chess-pilot.sqlite') as old_schema:
+            before = old_schema.execute('SELECT count(*) FROM observations').fetchone()
+            old_schema.executescript("""
+                DROP VIEW fim_v1_meta; DROP VIEW fim_v1_sources; DROP VIEW fim_v1_occurrences;
+                DROP VIEW fim_v1_episode_steps; DROP VIEW fim_v1_memberships;
+            """)
+        assert invoke(data, 'chess', 'info', '--json')['library_id'] == info['library_id']
+        with sqlite3.connect(data / 'chess-pilot.sqlite') as upgraded:
+            assert upgraded.execute('SELECT count(*) FROM observations').fetchone() == before
+            assert upgraded.execute('PRAGMA user_version').fetchone() == (1,)
         trace = []
         for case in CASES['query_cases']:
             candidate = uid(case['id'])

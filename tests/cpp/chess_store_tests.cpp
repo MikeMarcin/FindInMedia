@@ -61,6 +61,29 @@ int main()
 	chessStore.stage(run, gen1, "{}");
 	chessStore.publish(run, gen1, { r }, "{}");
 	CHECK(chessStore.active().front().Generation == gen1);
+	{
+		sqlite3* reader{ };
+		CHECK(sqlite3_open_v2(file.string().c_str(), &reader, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr) == SQLITE_OK);
+		sqlite3_stmt* statement{ };
+		const auto    started = std::chrono::steady_clock::now();
+		const char*   query   = "SELECT s.title,o.placement_fen,o.full_fen,o.has_unknown_state,st.step_index "
+								"FROM fim_v1_occurrences o JOIN fim_v1_sources s USING(source_id) "
+								"JOIN fim_v1_episode_steps st ON st.episode_id=o.episode_id AND st.anchor_ms=o.anchor_ms";
+		CHECK(sqlite3_prepare_v2(reader, query, -1, &statement, nullptr) == SQLITE_OK);
+		if (statement != nullptr && sqlite3_step(statement) == SQLITE_ROW) {
+			CHECK(std::string_view(reinterpret_cast<const char*>(sqlite3_column_text(statement, 1))) == *p.Placement.Value);
+			CHECK(std::string_view(reinterpret_cast<const char*>(sqlite3_column_text(statement, 2))) == "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+			CHECK(sqlite3_column_int(statement, 3) == 0);
+			CHECK(sqlite3_column_int(statement, 4) == 0);
+			CHECK(sqlite3_step(statement) == SQLITE_DONE);
+		} else {
+			CHECK(false);
+		}
+		CHECK(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(100));
+		sqlite3_finalize(statement);
+		sqlite3_close(reader);
+	}
+
 	bool        rejected{ };
 	std::thread wrongOwner([&] { rejected = rejects([&] { chessStore.load(run); }); });
 	wrongOwner.join();

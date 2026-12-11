@@ -208,10 +208,122 @@ CREATE TRIGGER IF NOT EXISTS immutable_observations BEFORE UPDATE ON observation
 CREATE TRIGGER IF NOT EXISTS retained_observations BEFORE DELETE ON observations BEGIN SELECT RAISE(ABORT,'Raw observations are retained'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_corrections BEFORE UPDATE ON corrections BEGIN SELECT RAISE(ABORT,'Corrections are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS retained_corrections BEFORE DELETE ON corrections BEGIN SELECT RAISE(ABORT,'Corrections are append-only'); END;
+CREATE TABLE IF NOT EXISTS chess_index_publication(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    library_id TEXT NOT NULL,
+    caption_db_present INTEGER NOT NULL DEFAULT 0,
+    updated_at_utc TEXT
+);
+INSERT OR IGNORE INTO chess_index_publication(singleton,library_id)
+VALUES(1,lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-a'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))));
+CREATE TRIGGER IF NOT EXISTS chess_index_published_insert AFTER INSERT ON active_generations BEGIN
+    UPDATE chess_index_publication SET updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE singleton=1;
+END;
+CREATE TRIGGER IF NOT EXISTS chess_index_published_update AFTER UPDATE ON active_generations BEGIN
+    UPDATE chess_index_publication SET updated_at_utc=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE singleton=1;
+END;
+CREATE INDEX IF NOT EXISTS public_episode_lookup ON occurrences(generation_id,episode_id,anchor_ms,occurrence_id);
+CREATE INDEX IF NOT EXISTS public_placement_lookup ON occurrences(substr(placement_key,14),anchor_ms,generation_id,occurrence_id);
+CREATE VIEW IF NOT EXISTS fim_v1_sources AS
+SELECT s.source_id,json_extract(s.payload,'$.canonical_url') AS source_url,
+       json_extract(s.payload,'$.playback_uri') AS playback_uri,
+       json_extract(s.payload,'$.title') AS title,json_extract(s.payload,'$.creator') AS creator,
+       json_extract(s.payload,'$.channel_handle') AS channel_handle,
+       max(a.duration_ms) AS duration_ms,json_extract(s.payload,'$.is_short') AS is_short,
+       max(json_extract(g.coverage,'$.indexed_at_utc')) AS indexed_at_utc,
+       json_type(s.payload,'$.caption_binding') IS 'object' AS has_captions,
+       CASE WHEN json_type(s.payload,'$.caption_binding') IS 'object'
+            THEN coalesce(json_extract(s.payload,'$.caption_binding.source_kind'),'retained_captions')
+       END AS caption_source_kind
+FROM active_generations active JOIN assets a USING(asset_id)
+JOIN generations g USING(generation_id) JOIN sources s USING(source_id)
+GROUP BY s.source_id;
+CREATE VIEW IF NOT EXISTS fim_v1_occurrences AS
+SELECT o.occurrence_id,a.source_id,o.episode_id,substr(o.placement_key,14) AS placement_fen,
+       CASE WHEN o.identity_key IS NOT NULL THEN
+           replace(replace(substr(o.identity_key,instr(o.identity_key,'|')+1),'||','|-|'),'|',' ')
+       END AS full_fen,o.exact_key AS exact_legal_key,o.anchor_ms,
+       coalesce(json_extract(o.payload,'$.first_stable_ms'),o.anchor_ms) AS dwell_start_ms,
+       coalesce(json_extract(o.payload,'$.last_stable_ms'),o.anchor_ms) AS dwell_end_ms,
+       json_extract(e.payload,'$.purpose') AS branch_purpose,o.exact_key IS NULL AS has_unknown_state,
+       json_extract(s.payload,'$.playback_uri') AS playback_uri,
+       json_extract(s.payload,'$.title') AS title,json_extract(s.payload,'$.creator') AS creator
+FROM occurrences o JOIN active_generations active USING(generation_id) JOIN assets a USING(asset_id)
+JOIN sources s USING(source_id) JOIN episodes e USING(episode_id);
+CREATE VIEW IF NOT EXISTS fim_v1_episode_steps AS
+SELECT episode_id,source_id,row_number() OVER(PARTITION BY episode_id ORDER BY anchor_ms,occurrence_id)-1 AS step_index,
+       anchor_ms,placement_fen,full_fen
+FROM fim_v1_occurrences WHERE placement_fen IS NOT NULL;
+CREATE VIEW IF NOT EXISTS fim_v1_memberships AS
+SELECT DISTINCT m.source_id,m.kind AS collection_kind,m.url AS collection_url,m.url AS collection_title
+FROM memberships m JOIN fim_v1_sources s USING(source_id);
+CREATE VIEW IF NOT EXISTS fim_v1_meta AS
+SELECT 'findinmedia.chess-index.v1' AS contract_id,1 AS contract_major,0 AS contract_minor,
+       library_id,caption_db_present,(SELECT count(*) FROM fim_v1_sources) AS published_source_count,
+       (SELECT count(*) FROM fim_v1_occurrences) AS published_occurrence_count,updated_at_utc
+FROM chess_index_publication WHERE singleton=1;
 PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 )sql");
+		statement captions(db, "UPDATE chess_index_publication SET caption_db_present=?1 WHERE singleton=1 AND caption_db_present<>?1");
+		captions.bind(1, static_cast<std::int64_t>(std::filesystem::exists(captionFile)));
+		captions.step();
 		tx.commit();
 	}
+	std::string store::public_index_info()
+	{
+		Impl->check_owner();
+		statement s(Impl->Db, "SELECT json_object('schema',contract_id,'contract_major',contract_major,"
+							  "'contract_minor',contract_minor,'library_id',library_id,'caption_db_present',caption_db_present,"
+							  "'published_source_count',published_source_count,'published_occurrence_count',published_occurrence_count,"
+							  "'updated_at_utc',updated_at_utc) FROM fim_v1_meta");
+		if (!s.step()) {
+			throw error("missing_public_index_metadata");
+		}
+		return s.text(0);
+	}
+
+	std::vector<std::string> store::public_catalog(std::string_view aCreator, std::string_view aAfter, std::size_t aLimit)
+	{
+		Impl->check_owner();
+		if (aLimit == 0 || aLimit > 201) {
+			throw error("query_limit");
+		}
+		statement s(Impl->Db, "SELECT json_object('source_id',source_id,'source_url',source_url,'playback_uri',playback_uri,"
+							  "'title',title,'creator',creator,'channel_handle',channel_handle,'duration_ms',duration_ms,'is_short',is_short,"
+							  "'indexed_at_utc',indexed_at_utc,'has_captions',has_captions,'caption_source_kind',caption_source_kind) "
+							  "FROM fim_v1_sources WHERE source_id>?1 AND (?2='' OR creator=?2) ORDER BY source_id LIMIT ?3");
+		s.bind(1, aAfter);
+		s.bind(2, aCreator);
+		s.bind(3, static_cast<std::int64_t>(aLimit));
+		std::vector<std::string> rows;
+		while (s.step()) {
+			rows.push_back(s.text(0));
+		}
+		return rows;
+	}
+
+	std::string store::public_creator(std::string_view aSource)
+	{
+		Impl->check_owner();
+		statement s(Impl->Db, "SELECT creator FROM fim_v1_sources WHERE source_id=?1");
+		s.bind(1, aSource);
+		return s.step() ? s.text(0) : std::string{ };
+	}
+
+	std::string store::public_next_position(std::string_view aGeneration, std::string_view aOccurrence)
+	{
+		Impl->check_owner();
+		statement s(Impl->Db, "SELECT json_object('anchor_ms',next.anchor_ms,'placement_fen',substr(next.placement_key,14),"
+							  "'full_fen',replace(replace(substr(next.identity_key,instr(next.identity_key,'|')+1),'||','|-|'),'|',' ')) "
+							  "FROM occurrences current JOIN occurrences next USING(generation_id,episode_id) "
+							  "WHERE current.generation_id=?1 AND current.occurrence_id=?2 AND next.placement_key IS NOT NULL "
+							  "AND (next.anchor_ms,next.occurrence_id)>(current.anchor_ms,current.occurrence_id) "
+							  "ORDER BY next.anchor_ms,next.occurrence_id LIMIT 1");
+		s.bind(1, aGeneration);
+		s.bind(2, aOccurrence);
+		return s.step() ? s.text(0) : std::string{ };
+	}
+
 	store::~store() = default;
 	void store::limit_storage(std::uintmax_t aBytes)
 	{

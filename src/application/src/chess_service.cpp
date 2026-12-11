@@ -84,7 +84,9 @@ namespace fim {
 			return json({ { "schema", "findinmedia.chess-retained-json.v1" },
 						  { "encoding", "qt-zlib-json" },
 						  { "sha256", QString::fromLatin1(QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex()) },
-						  { "data", QString::fromLatin1(qCompress(raw, 6).toBase64()) } });
+						  { "data", QString::fromLatin1(qCompress(raw, 6).toBase64()) },
+						  { "first_stable_ms", aO.value("first_stable_ms") },
+						  { "last_stable_ms", aO.value("last_stable_ms") } });
 		}
 		QJsonObject preserve_measurement(const QJsonObject& aOriginal, QJsonObject aCorrected)
 		{
@@ -969,6 +971,7 @@ namespace fim {
 												{ "end_ms", static_cast<qint64>(c.EndMs) },
 												{ "text", qs(c.Text) } });
 				}
+				aH.insert("caption_source_kind", b.value("source_kind").isString() ? b.value("source_kind") : QJsonValue("retained_captions"));
 				aH.insert("context", cues);
 				aH.insert("context_status", cues.isEmpty() ? "missing" : "available");
 			} catch (const std::exception&) {
@@ -978,10 +981,10 @@ namespace fim {
 		struct options
 		{
 			std::string Command, Input, Fen, PositionFile, Tag, Mode{ "exact" }, Run, ScopeKind, Scope,
-				Cursor, Config, InlineValue, Observation, PositionValue, ModelOverride;
+				Cursor, Config, InlineValue, Observation, PositionValue, ModelOverride, Creator, Source;
 			std::size_t  Limit{ 50 };
 			milliseconds AfterMs{ -1 };
-			bool         StageOnly{ };
+			bool         StageOnly{ }, IncludeNext{ };
 		};
 		options parse_options(const std::vector<std::string>& aArgs)
 		{
@@ -1023,6 +1026,15 @@ namespace fim {
 					o.InlineValue = value();
 				} else if (a == "--observation" && o.Command == "review") {
 					o.Observation = value();
+				} else if (a == "--creator" && (o.Command == "query" || o.Command == "catalog")) {
+					o.Creator = value();
+				} else if (a == "--source-id" && o.Command == "query") {
+					o.Source = value();
+					if (!valid_uuid(o.Source)) {
+						throw error("invalid_uuid");
+					}
+				} else if (a == "--include-next-position" && o.Command == "query") {
+					o.IncludeNext = true;
 				} else if (a == "--cursor") {
 					o.Cursor = value();
 				} else if (a == "--limit") {
@@ -1091,6 +1103,38 @@ namespace fim {
 								  : std::string(aBytes);
 						  },
 						  "bounded-zlib-json-and-candidate-ref-v1" });
+			if (o.Command == "info") {
+				auto info = object(store.public_index_info());
+				info.insert("data_dir", qs(std::filesystem::absolute(aDirectory).lexically_normal().string()));
+				info.insert("binary_version", QStringLiteral(FIM_BINARY_VERSION));
+				info.insert("model_id", "square-cnn-v1");
+				info.insert("asr_status", "optional");
+				return json(info);
+			}
+			if (o.Command == "catalog") {
+				const auto  fingerprint = digest(o.Creator);
+				std::string after;
+				if (!o.Cursor.empty()) {
+					const auto raw    = QByteArray::fromBase64(QByteArray::fromStdString(o.Cursor), QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
+					const auto cursor = object(raw.toStdString(), 2048);
+					if (cursor.value("creator_digest").toString() != qs(fingerprint)) {
+						throw error("cursor_query_mismatch");
+					}
+					after = uuid(cursor, "source_id");
+				}
+				const auto rows = store.public_catalog(o.Creator, after, o.Limit + 1);
+				QJsonArray sources;
+				for (std::size_t index = 0; index < std::min(rows.size(), o.Limit); ++index) {
+					sources.push_back(object(rows[index]));
+				}
+				QJsonObject result{ { "schema", "findinmedia.chess-index.v1" }, { "sources", sources } };
+				if (rows.size() > o.Limit) {
+					const auto cursor = json({ { "creator_digest", qs(fingerprint) }, { "source_id", sources.last().toObject().value("source_id") } });
+					result.insert("next_cursor", QString::fromLatin1(QByteArray::fromStdString(cursor).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals)));
+				}
+				return json(result);
+			}
+
 			if (o.Command == "extract") {
 				return extract_chess(
 					store, aDirectory, o.Input, o.StageOnly, aStop, [&](QJsonObject aInput, bool aStageOnly) {
@@ -1315,17 +1359,27 @@ namespace fim {
 					}
 					key = query_key(q, mode);
 				}
-				auto       active = store.active(o.ScopeKind, o.Scope);
+				auto active = store.active(o.ScopeKind, o.Scope);
+				if (!o.Source.empty() || !o.Creator.empty()) {
+					std::erase_if(active, [&](const auto& aGeneration) {
+						return (!o.Source.empty() && o.Source != aGeneration.Source)
+							|| (!o.Creator.empty() && store.public_creator(aGeneration.Source) != o.Creator);
+					});
+				}
 				QJsonArray generations;
 				for (const auto& a : active) {
 					generations.push_back(qs(a.Generation));
 				}
-				auto     policy      = mode == mode::placement ? "placement-v1"
-					: mode == mode::related                    ? "declared-related-v1"
-					: mode == mode::identity                   ? "fen-identity-v1"
-															   : "strict-legal-state-v1";
-				auto     queryDigest = digest(key + "|" + policy + "|" + o.ScopeKind + "|" + o.Scope);
-				page_key after;
+				auto policy     = mode == mode::placement ? "placement-v1"
+					: mode == mode::related               ? "declared-related-v1"
+					: mode == mode::identity              ? "fen-identity-v1"
+														  : "strict-legal-state-v1";
+				auto queryScope = key + "|" + policy + "|" + o.ScopeKind + "|" + o.Scope;
+				if (!o.Creator.empty() || !o.Source.empty()) {
+					queryScope += "|" + json({ { "creator", qs(o.Creator) }, { "source_id", qs(o.Source) } });
+				}
+				const auto queryDigest = digest(queryScope);
+				page_key   after;
 				if (!o.Cursor.empty()) {
 					if (o.Cursor.size() > 2048) {
 						throw error("cursor_limit");
@@ -1372,10 +1426,15 @@ namespace fim {
 					h.insert("match_class", qs(mode_name(mode)));
 					h.insert("generation_id", qs(r.Generation));
 					caption_context(h, aDirectory);
+					if (o.IncludeNext) {
+						const auto next = store.public_next_position(r.Generation, r.Key.Occurrence);
+						h.insert("next_position", next.empty() ? QJsonValue(QJsonValue::Null) : QJsonValue(object(next)));
+						h.insert("has_unknown_state", !h.value("unknown_fields").toArray().isEmpty() || !h.value("conflicting_fields").toArray().isEmpty());
+					}
 					hits.push_back(h);
 				}
 				QJsonObject result{
-					{ "schema", "findinmedia.chess-results.v1" },
+					{ "schema", o.IncludeNext || !o.Creator.empty() || !o.Source.empty() ? "findinmedia.chess-index.v1" : "findinmedia.chess-results.v1" },
 					{ "policy", policy },
 					{ "normalized_query",
 					  mode == mode::related ? QJsonObject{ { "tag", qs(key) } } : position_json(q) },
