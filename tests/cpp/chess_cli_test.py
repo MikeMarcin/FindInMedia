@@ -1,9 +1,11 @@
 """Public retained-query contracts from original authored values, never footage."""
 from pathlib import Path
+import base64
 import copy
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -200,6 +202,30 @@ def main():
         invoke(data, 'chess', 'resume', '--run', ORIGINAL['run']['run_id'], '--config-digest', 'f' * 64, error='run_fingerprint_changed')
         invoke(data, 'chess', 'query', '--fen', START, '--limit', '201', error='query_limit')
         invoke(data, 'chess', 'query', '--fen', START, '--tag', 'x', error='Select one FEN')
+
+        # A full batch-sized active scope must fit a cursor, while old small cursors still work.
+        large = scratch / 'large-scope'
+        template = json.dumps(ORIGINAL)
+        uuid_pattern = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+        for index in range(40):
+            fixture = re.sub(uuid_pattern, lambda match: uid(f'large-{index}-{match[0]}'), template)
+            manifest = scratch / 'large-source.json'
+            manifest.write_text(fixture)
+            invoke(large, 'chess', 'import-observations', manifest)
+            if index == 0:
+                legacy_page = query(large, limit=1)
+                legacy = json.loads(base64.urlsafe_b64decode(
+                    legacy_page['next_cursor'] + '=' * (-len(legacy_page['next_cursor']) % 4)))
+                legacy['schema'] = 'findinmedia.chess-cursor.v1'
+                del legacy['generation_digest']
+                legacy['generations'] = legacy_page['index_generations']
+                encoded = base64.urlsafe_b64encode(json.dumps(legacy).encode()).decode().rstrip('=')
+                assert query(large, limit=1, cursor=encoded)['hits'] == query(
+                    large, limit=1, cursor=legacy_page['next_cursor'])['hits']
+        page = query(large, mode='placement', limit=1)
+        assert len(page['index_generations']) == 40 and len(page['next_cursor']) <= 2048, page
+        following = query(large, mode='placement', limit=1, cursor=page['next_cursor'])
+        assert following['hits'][0]['occurrence_id'] != page['hits'][0]['occurrence_id']
 
         # Actual dwell/branch/anchor projection, plus crash-style DB publication failure.
         m = lifecycle_manifest()

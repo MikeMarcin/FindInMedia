@@ -1393,19 +1393,25 @@ namespace fim {
 				if (!o.Creator.empty() || !o.Source.empty()) {
 					queryScope += "|" + json({ { "creator", qs(o.Creator) }, { "source_id", qs(o.Source) } });
 				}
-				const auto queryDigest = digest(queryScope);
+				const auto queryDigest      = digest(queryScope);
+				const auto generationDigest = QString::fromLatin1(QCryptographicHash::hash(
+																	  QJsonDocument(generations).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256)
+																	  .toHex());
 				page_key   after;
 				if (!o.Cursor.empty()) {
 					if (o.Cursor.size() > 2048) {
 						throw error("cursor_limit");
 					}
-					auto decoded = QByteArray::fromBase64(QByteArray::fromStdString(o.Cursor),
-														  QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
-					auto c       = object(decoded.toStdString(), 2048);
-					if (c.value("schema").toString() != "findinmedia.chess-cursor.v1" || c.value("query").toString() != qs(queryDigest) || c.value("policy").toString() != policy) {
+					auto       decoded = QByteArray::fromBase64(QByteArray::fromStdString(o.Cursor),
+																QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
+					auto       c       = object(decoded.toStdString(), 2048);
+					const auto schema  = c.value("schema").toString();
+					const bool legacy  = schema == "findinmedia.chess-cursor.v1";
+					if ((!legacy && schema != "findinmedia.chess-cursor.v2") || c.value("query").toString() != qs(queryDigest) || c.value("policy").toString() != policy) {
 						throw error("cursor_query_mismatch");
 					}
-					if (c.value("generations").toArray() != generations) {
+					if (legacy ? c.value("generations") != QJsonValue(generations)
+							   : c.value("generation_digest").toString() != generationDigest) {
 						throw error("stale_cursor");
 					}
 					after.Anchor     = number(c, "anchor_ms");
@@ -1463,18 +1469,15 @@ namespace fim {
 				};
 				if (more) {
 					const auto& last    = rows.back().Key;
-					auto        cursor  = json({ { "schema", "findinmedia.chess-cursor.v1" },
+					auto        cursor  = json({ { "schema", "findinmedia.chess-cursor.v2" },
 												 { "query", qs(queryDigest) },
 												 { "policy", policy },
-												 { "generations", generations },
+												 { "generation_digest", generationDigest },
 												 { "anchor_ms", static_cast<qint64>(last.Anchor) },
 												 { "source_id", qs(last.Source) },
 												 { "occurrence_id", qs(last.Occurrence) } });
 					auto        encoded = QByteArray::fromStdString(cursor).toBase64(
 						QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
-					if (encoded.size() > 2048) {
-						throw error("cursor_generation_limit");
-					}
 					result.insert("next_cursor", QString::fromLatin1(encoded));
 				}
 				return json(result);
