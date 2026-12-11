@@ -14,4 +14,4 @@ Live RFCs describe bounded work. Immutable imported packs live in assets; adopte
 | [RFC-FIM-0020: Public chess index contract](RFC-FIM-0020-public-chess-index-contract.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json) |
 | [RFC-FIM-0021: Local transcription and channel indexing](RFC-FIM-0021-local-transcription-and-channel-indexing.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json) |
 | [RFC-FIM-0022: Public packaging and release](RFC-FIM-0022-public-packaging-and-release.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json) |
-| [RFC-FIM-0039 macOS installer](RFC-FIM-0039-macos-installer.md) | Adopted | [Plan](plans/macos-installer/milestone-plan.json), [import](macos-installer.LIVE_IMPORT.md) |
+| [RFC-FIM-0039 macOS installer](RFC-FIM-0039-macos-installer.md) | Auto-Verified | [Plan](plans/macos-installer/milestone-plan.json), [import](macos-installer.LIVE_IMPORT.md), [verification](plans/macos-installer/verification.md) |

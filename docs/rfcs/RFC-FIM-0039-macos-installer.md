@@ -1,7 +1,7 @@
 ---
 id: "RFC-FIM-0039"
 title: "FindInMedia drag-to-install disk image and release workflow"
-status: "Adopted"
+status: "Auto-Verified"
 metadata: {"milestone_plan":{"id":"macos-installer","path":"docs/rfcs/plans/macos-installer/milestone-plan.json"}}
 ---
 
@@ -26,3 +26,9 @@ Document the installed paths and ensure the workflow binds final bytes to one co
 ## Work
 
 [installer](../issues/60-done/FIM-0039-installer.md), [publish-release](../issues/60-done/FIM-0040-publish-release.md), [closeout](../issues/60-done/FIM-0041-closeout.md) and [plan](plans/macos-installer/milestone-plan.json).
+
+## Execution record
+
+The [verification record](plans/macos-installer/verification.md) covers the
+local macOS arm64 installer and release workflow. Publication remains a
+separate operation.
