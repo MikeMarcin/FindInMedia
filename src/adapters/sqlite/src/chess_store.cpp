@@ -944,13 +944,6 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 			// redundant frame observations, then restore both triggers atomically.
 			execute(db, "DROP TRIGGER IF EXISTS retained_extraction_samples;"
 						"DROP TRIGGER IF EXISTS retained_observations;");
-			{
-				statement delSamples(db, "DELETE FROM extraction_samples WHERE job_id IN ("
-										 "SELECT job_id FROM extraction_jobs WHERE "
-										 "json_extract(payload,'$.state')='complete')");
-				delSamples.step();
-				res.PrunedSamples = sqlite3_changes(db);
-			}
 			execute(db,
 					"CREATE TEMP TABLE IF NOT EXISTS _fim_keep_obs(observation_id TEXT PRIMARY KEY);"
 					"DELETE FROM _fim_keep_obs;"
@@ -970,6 +963,24 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 				delObs.step();
 				res.PrunedObservations = sqlite3_changes(db);
 			}
+			// A retained observation still needs its raw decoder sample for public queries and review.
+			execute(db,
+					"CREATE TEMP TABLE _fim_keep_samples(job_id TEXT,source_id TEXT,track TEXT,time_ms INTEGER,"
+					"PRIMARY KEY(job_id,source_id,track,time_ms)) WITHOUT ROWID;"
+					"INSERT OR IGNORE INTO _fim_keep_samples "
+					"SELECT json_extract(r.header,'$.extraction_job_id'),a.source_id,o.track,o.source_ms "
+					"FROM observations o JOIN runs r USING(run_id) JOIN assets a USING(asset_id) "
+					"WHERE json_extract(r.header,'$.extraction_job_id') IS NOT NULL;");
+			{
+				statement delSamples(db, "DELETE FROM extraction_samples AS s WHERE s.job_id IN ("
+										 "SELECT job_id FROM extraction_jobs WHERE json_extract(payload,'$.state')='complete') "
+										 "AND NOT EXISTS (SELECT 1 FROM _fim_keep_samples keep WHERE keep.job_id=s.job_id "
+										 "AND keep.source_id=s.source_id AND keep.track=s.track AND keep.time_ms=s.time_ms)");
+				delSamples.step();
+				res.PrunedSamples = sqlite3_changes(db);
+			}
+			execute(db, "DROP TABLE _fim_keep_samples;");
+
 			execute(
 				db,
 				"DROP TABLE IF EXISTS _fim_keep_obs;"

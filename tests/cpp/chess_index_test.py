@@ -37,6 +37,10 @@ def main():
                    for line in first.stderr.splitlines())
         result = json.loads(subprocess.check_output(args + ['catalog', '--json'], env=env))
         assert len(result['sources']) == 2, result
+        starting_fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+        hits = json.loads(subprocess.check_output(args + ['query', '--fen', starting_fen, '--mode', 'placement',
+                                                          '--include-next-position', '--json'], env=env))['hits']
+        assert len(hits) == 2 and all(hit['has_unknown_state'] for hit in hits), hits
         again = json.loads(subprocess.check_output(args + ['index', '--source', str(one), '--asr', 'off', '--json'], env=env))
         assert again['videos'][0]['error'] == 'already_published', again
         broken = root / 'broken.mkv'
