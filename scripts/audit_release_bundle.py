@@ -16,7 +16,6 @@ import tempfile
 
 APP = Path("findinmedia.app")
 CONTENTS = APP / "Contents"
-APP_ICON = CONTENTS / "Resources/ChessStudyBuddy.icns"
 GUI = CONTENTS / "MacOS/findinmedia"
 CLI = CONTENTS / "MacOS/fim"
 RESOURCES = CONTENTS / "Resources"
@@ -112,7 +111,7 @@ def native_files() -> dict[Path, str]:
 
 def expected_inventory(resources: dict[Path, str]) -> tuple[set[Path], dict[Path, str]]:
     files = {
-        *resources, *CONFIGS, *native_files(), CONTENTS / "Info.plist", APP_ICON,
+        *resources, *CONFIGS, *native_files(), CONTENTS / "Info.plist",
         CONTENTS / "_CodeSignature/CodeResources",
     }
     links = {}
@@ -204,7 +203,6 @@ def audit_payload(
     info = plistlib.loads((root / CONTENTS / "Info.plist").read_bytes())
     require(info.get("CFBundleIdentifier") == "com.findinmedia.qt", "wrong application identifier")
     require(info.get("CFBundleExecutable") == GUI.name, "invalid bundle executable")
-    require(info.get("CFBundleIconFile") == APP_ICON.name, "invalid bundle icon")
     version = re.search(r"(?i)project\(\s*FindInMedia\s+VERSION\s+(\d+\.\d+\.\d+)\s", (source / "CMakeLists.txt").read_text())
     require(version is not None and info.get("CFBundleShortVersionString") == info.get("CFBundleVersion")
             == version.group(1), "wrong release version")
