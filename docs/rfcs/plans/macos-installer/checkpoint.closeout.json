@@ -1,0 +1,107 @@
+{
+  "schema": "implement-rfc.milestone-checkpoint.v1",
+  "run_id": "FIM-0039-installer",
+  "segment_id": "direct",
+  "mandate_revision": "installer-v1",
+  "selection": {
+    "schema": "implement-rfc.strategy-selection.v1",
+    "strategy": "direct",
+    "topology_id": "direct",
+    "recipe_revision": "1",
+    "recipe_fingerprint": "sha256:89dfdfd7556fd1276d21c0120e5bba31c89aaaae1de58b8359665c04bf69e782",
+    "routing": {},
+    "requirement_profile": "direct",
+    "owners": {
+      "engineering": "primary",
+      "bookkeeping": "primary",
+      "product_edits": "primary"
+    },
+    "delegation": "none",
+    "instruction_paths": [
+      "references/engineering-contract.md",
+      "references/strategies/direct.md"
+    ],
+    "configuration_complete": true,
+    "missing_routes": [],
+    "host_load": "not_verified"
+  },
+  "target": "RFC-FIM-0039",
+  "binding": {
+    "plan_id": "macos-installer",
+    "plan_path": "docs/rfcs/plans/macos-installer/milestone-plan.json",
+    "milestone_id": "local-installer",
+    "definition_fingerprint": "sha256:eab6d1c1ab296ce2e4027fa5876c3fa598ec3e5977a57668ad8d05c60e8c344e",
+    "obligations": [
+      {
+        "id": "FIM-0039:*",
+        "source": "FIM-0039",
+        "selector": null,
+        "source_fingerprint": "sha256:6508368df3cc74c6c375f0b44909420d404be478fb4d3f46b44a10a15af38f0a"
+      },
+      {
+        "id": "FIM-0040:*",
+        "source": "FIM-0040",
+        "selector": null,
+        "source_fingerprint": "sha256:af119695ea28f6b5645cb6cf49cae7d2bd40197869d13546122cce4c18302a3f"
+      },
+      {
+        "id": "FIM-0041:*",
+        "source": "FIM-0041",
+        "selector": null,
+        "source_fingerprint": "sha256:999a8dc4f20c1f49552647c768666adcee21f161070c4e7eb6aa8759308c35e9"
+      },
+      {
+        "id": "RFC-FIM-0039:AC01",
+        "source": "RFC-FIM-0039",
+        "selector": "AC01",
+        "source_fingerprint": "sha256:c9fadad4bb1f9c61563cef77c9218c0642853579fa9c21fc745a9ec898c0e15d"
+      },
+      {
+        "id": "RFC-FIM-0039:AC02",
+        "source": "RFC-FIM-0039",
+        "selector": "AC02",
+        "source_fingerprint": "sha256:c9fadad4bb1f9c61563cef77c9218c0642853579fa9c21fc745a9ec898c0e15d"
+      },
+      {
+        "id": "RFC-FIM-0039:AC03",
+        "source": "RFC-FIM-0039",
+        "selector": "AC03",
+        "source_fingerprint": "sha256:c9fadad4bb1f9c61563cef77c9218c0642853579fa9c21fc745a9ec898c0e15d"
+      }
+    ],
+    "obligation_fingerprint": "sha256:72137846ba151c208ecb8b02b7e147ecde2954bcca23ce1ecefd2e4e1027d296",
+    "exit_criteria": [
+      {
+        "id": "local-installer:exit:1",
+        "text": "Copy the app out of a read-only image and exercise both entry points with disposable data."
+      },
+      {
+        "id": "local-installer:exit:2",
+        "text": "Verify the installer against its source, manifest and checksums and demonstrate rejection of tampering."
+      },
+      {
+        "id": "local-installer:exit:3",
+        "text": "Validate skill discovery metadata and rehearse release preparation without a remote mutation."
+      }
+    ],
+    "prerequisite_fingerprint": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "structural": "valid",
+    "references": "resolved",
+    "semantic_coverage": "unknown",
+    "diagnostics": [],
+    "diagnostics_truncated": false
+  },
+  "target_milestones": [
+    "local-installer"
+  ],
+  "repository_state": {
+    "source_root": "/Users/jaeger/Documents/GitHub/FindInMedia",
+    "workflow_root": "/Users/jaeger/Documents/GitHub/FindInMedia",
+    "source_common_dir": "/Users/jaeger/Documents/GitHub/FindInMedia/.git",
+    "workflow_common_dir": "/Users/jaeger/Documents/GitHub/FindInMedia/.git",
+    "source_branch": "ux-redesign",
+    "source_revision": "c77eaba734ffc04e8620b55937e8bc4135ac2a7f",
+    "workflow_branch": "ux-redesign",
+    "workflow_revision": "c77eaba734ffc04e8620b55937e8bc4135ac2a7f"
+  }
+}
