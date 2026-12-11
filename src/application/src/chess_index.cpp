@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <deque>
 #include <future>
 #include <mutex>
 #include <set>
@@ -327,18 +328,27 @@ namespace fim {
 			if (aRow.value("state").toString() != "failed") {
 				return false;
 			}
-			const auto code   = aRow.value("error_code").toString();
-			const auto source = aRow.value("source").toString();
-			// Pre-existing discovery checkpoints omitted the error code.
-			return code == "discovery-failed" || (code.isEmpty() && !aRow.value("remote").toBool() && (source.startsWith("https://") || source.startsWith('@')));
+			const auto code = aRow.value("error_code").toString();
+			if (code == "discovery-failed" || code.isEmpty()) {
+				return true;
+			}
+			if (code != "acquiring-failed" || aRow.value("remote").toBool()) {
+				return false;
+			}
+			// Old resume could already have attempted to acquire a listing as a file.
+			const auto      source = aRow.value("source").toString();
+			std::error_code ignored;
+			return source.startsWith("https://") || source.startsWith('@')
+				|| std::filesystem::is_directory(source.toStdString(), ignored);
 		}
 
 		QJsonArray retry_discovery(const QJsonArray& aRows, const QJsonObject& aBatch,
 								   const indexed_source& aPublished, std::stop_token aStop)
 		{
 			index_options options;
-			options.LimitPerSource = aBatch.value("limit_per_source").toInteger(options.LimitPerSource);
-			options.MaxVideos      = aBatch.value("max_videos").toInteger(std::max<qint64>(aRows.size(), options.MaxVideos));
+			// Legacy batches lack the original limits. Give each failed source at most its existing slot.
+			options.LimitPerSource = aBatch.value("limit_per_source").toInteger(1);
+			options.MaxVideos      = aBatch.value("max_videos").toInteger(aRows.size());
 			options.MinDuration    = aBatch.value("min_duration").toInteger();
 			options.MaxDuration    = aBatch.value("max_duration").toInteger(max_duration);
 			options.Shorts         = aBatch.value("include_shorts").toBool();
@@ -354,8 +364,19 @@ namespace fim {
 					seen.insert(value.toObject().value("source").toString());
 				}
 			}
-			QJsonArray rows;
-			auto       remaining = options.MaxVideos - aRows.size();
+			QJsonArray                           rows;
+			std::vector<std::deque<QJsonObject>> queues;
+			const auto                           append = [&](std::deque<QJsonObject>& aQueue) {
+				while (!aQueue.empty()) {
+					auto video = std::move(aQueue.front());
+					aQueue.pop_front();
+					if (seen.insert(video.value("source").toString()).second) {
+						rows.push_back(video);
+						return true;
+					}
+				}
+				return false;
+			};
 			for (const auto& value : aRows) {
 				const auto row = value.toObject();
 				if (!needs_discovery(row) || aStop.stop_requested()) {
@@ -364,16 +385,22 @@ namespace fim {
 				}
 				const auto source = row.value("source").toString().toStdString();
 				try {
-					++remaining; // The replacement also gets the failed row's slot.
-					for (const auto& video : discover(source, options, aPublished, aStop)) {
-						if (remaining > 0 && seen.insert(video.value("source").toString()).second) {
-							rows.push_back(video);
-							--remaining;
-						}
-					}
+					const auto discovered = discover(source, options, aPublished, aStop);
+					auto&      queue      = queues.emplace_back(discovered.begin(), discovered.end());
+					append(queue);
 				} catch (const error& failure) {
-					--remaining;
 					rows.push_back(aStop.stop_requested() ? row : discovery_failure(source, failure));
+				}
+			}
+			// Fill spare slots round-robin only after each source can use its original slot.
+			bool more = true;
+			while (more && rows.size() < options.MaxVideos && !aStop.stop_requested()) {
+				more = false;
+				for (auto& queue : queues) {
+					if (rows.size() == options.MaxVideos) {
+						break;
+					}
+					more |= append(queue);
 				}
 			}
 			return rows;

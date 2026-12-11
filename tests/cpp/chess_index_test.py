@@ -69,6 +69,23 @@ elif "list=PLfixture" in url:
         {"id": "page2000001", "title": "Already published", "duration": 4},
         {"id": "playlist001", "title": "New fixture", "duration": 4},
     ]}))
+elif "@retryfair-" in url:
+    if os.environ.get("FIM_TEST_UNAVAILABLE"):
+        print("Temporary discovery failure", file=sys.stderr)
+        raise SystemExit(1)
+    lane = url.split("@retryfair-")[1][0]
+    print(json.dumps({"entries": [
+        {"id": f"fair{lane}{index:06d}", "title": "Round robin fixture", "duration": 4}
+        for index in range(4)
+    ]}))
+elif "@retrylegacy" in url:
+    if os.environ.get("FIM_TEST_UNAVAILABLE"):
+        print("Temporary discovery failure", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps({"entries": [
+        {"id": "legacy00001", "title": "Recovered fixture", "duration": 4},
+        {"id": "legacy00002", "title": "Out of original budget", "duration": 4},
+    ]}))
 elif "@retryfixture" in url:
     if os.environ.get("FIM_TEST_UNAVAILABLE"):
         print("Temporary discovery failure", file=sys.stderr)
@@ -129,6 +146,46 @@ else:
                 args + ['index', '--resume', retry['batch_id'], '--json'], env=remote_env, timeout=150))
             assert recovered['state'] == 'complete' and len(recovered['videos']) == 1, recovered
             assert recovered['videos'][0]['state'] == 'done' and 'retry000001' in recovered['videos'][0]['source']
+            legacy_args = [argument.replace('@retryfixture', '@retrylegacy') for argument in retry_args]
+            legacy_failure = subprocess.run(legacy_args, env=dict(remote_env, FIM_TEST_UNAVAILABLE='1'),
+                                            capture_output=True, text=True, timeout=30)
+            legacy = json.loads(legacy_failure.stdout)
+            assert legacy['state'] == 'partial', legacy
+            for key in ('max_videos', 'limit_per_source', 'include_shorts'):
+                legacy.pop(key)
+            legacy['videos'][0]['error_code'] = 'acquiring-failed'
+            checkpoint = library / 'chess-index-jobs' / legacy['batch_id'] / 'batch.json'
+            checkpoint.write_text(json.dumps(legacy))
+            retried = json.loads(subprocess.check_output(
+                args + ['index', '--resume', legacy['batch_id'], '--json'], env=remote_env, timeout=150))
+            assert retried['state'] == 'complete' and len(retried['videos']) == 1, retried
+            assert 'legacy00001' in retried['videos'][0]['source'] and retried['videos'][0]['state'] == 'done'
+            fair_args = args + ['index', '--source', 'https://www.youtube.com/@retryfair-a/videos',
+                                '--source', 'https://www.youtube.com/@retryfair-b/videos',
+                                '--max-videos', '4', '--limit-per-source', '4',
+                                '--asr', 'off', '--continue-on-error', '--json']
+            fair_failure = subprocess.run(fair_args, env=dict(remote_env, FIM_TEST_UNAVAILABLE='1'),
+                                          capture_output=True, text=True, timeout=30)
+            fair = json.loads(fair_failure.stdout)
+            assert fair['state'] == 'partial' and len(fair['videos']) == 2, fair
+            fair_retry = json.loads(subprocess.check_output(
+                args + ['index', '--resume', fair['batch_id'], '--json'], env=remote_env, timeout=150))
+            assert fair_retry['state'] == 'complete', fair_retry
+            assert [row['source'].split('=')[-1] for row in fair_retry['videos']] == [
+                'faira000000', 'fairb000000', 'faira000001', 'fairb000001']
+        restored_folder = root / 'temporarily-missing'
+        folder_failure = subprocess.run(
+            args + ['index', '--source', str(restored_folder), '--continue-on-error', '--json'],
+            env=env, capture_output=True, text=True, timeout=30)
+        folder_batch = json.loads(folder_failure.stdout)
+        assert folder_batch['state'] == 'partial', folder_batch
+        del folder_batch['videos'][0]['error_code']
+        folder_checkpoint = library / 'chess-index-jobs' / folder_batch['batch_id'] / 'batch.json'
+        folder_checkpoint.write_text(json.dumps(folder_batch))
+        restored_folder.mkdir()
+        folder_retry = json.loads(subprocess.check_output(
+            args + ['index', '--resume', folder_batch['batch_id'], '--json'], env=env, timeout=30))
+        assert folder_retry['state'] == 'complete' and folder_retry['videos'] == [], folder_retry
         if os.name != 'nt':
             four = root / 'four.mkv'
             video(ffmpeg, four, [('start-light.png', 3), ('endgame-arrow.png', 3)])
