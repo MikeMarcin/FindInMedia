@@ -1,0 +1,12 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0039",
+    "FIM-0040",
+    "FIM-0041"
+  ],
+  "reserve_for": "macos-installer",
+  "purpose": "",
+  "created": "2026-12-11T22:49:08.949464+00:00",
+  "base": "4338d47eb080891aade15270f7f3823aee66215e"
+}

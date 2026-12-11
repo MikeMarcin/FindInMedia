@@ -1,0 +1,48 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "macos-installer",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0039"
+    ],
+    "issues": [
+      "FIM-0039",
+      "FIM-0040",
+      "FIM-0041"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "local-installer",
+      "outcome": "FindInMedia drag-to-install disk image and release workflow",
+      "work": [
+        {
+          "issue": "FIM-0039"
+        },
+        {
+          "issue": "FIM-0040"
+        },
+        {
+          "issue": "FIM-0041"
+        },
+        {
+          "rfc": "RFC-FIM-0039",
+          "criteria": [
+            "AC01",
+            "AC02",
+            "AC03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Copy the app out of a read-only image and exercise both entry points with disposable data.",
+        "Verify the installer against its source, manifest and checksums and demonstrate rejection of tampering.",
+        "Validate skill discovery metadata and rehearse release preparation without a remote mutation."
+      ],
+      "boundary": "Local macOS delivery and release tooling. No push, upload, notarization, version bump or installation into system locations."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}
