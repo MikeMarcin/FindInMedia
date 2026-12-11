@@ -96,6 +96,10 @@ namespace fim::chess {
 		/// \brief Detect an already-published source by its canonical URL or local playback path.
 		bool public_source_indexed(std::string_view aSource);
 
+		/// \brief Add a discovered collection membership for an already-published source.
+		void remember_indexed_membership(std::string_view aSource, const import::membership& aMembership,
+										 std::stop_token aStop);
+
 		/// \brief Return the next published position in the same generation and episode.
 		std::string public_next_position(std::string_view aGeneration, std::string_view aOccurrence);
 

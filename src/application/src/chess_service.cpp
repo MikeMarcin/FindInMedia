@@ -1114,7 +1114,17 @@ namespace fim {
 						const auto output = object(execute(aDirectory, { "extract", aManifest.string() }, aBatchStop, {}, true));
 						if (output.value("state").toString() != "complete") {
 							throw error("index_extraction_incomplete");
-						} }, [&](std::string_view aSource) { return store.public_source_indexed(aSource); }, [&]() { store.compact(aStop); });
+						} }, [&](std::string_view aSource, const index_membership& aMembership) {
+							const bool indexed = store.public_source_indexed(aSource);
+							if (indexed && (aMembership.Kind == "channel" || aMembership.Kind == "playlist")) {
+								const auto plan = plan_youtube_source(aMembership.Url, aMembership.Kind == "playlist");
+								if (plan.Url != aMembership.Url || source_kind_name(plan.Kind) != aMembership.Kind) {
+									throw error("membership_must_be_canonical");
+								}
+								store.remember_indexed_membership(aSource,
+									{ aMembership.Kind, aMembership.Url, aMembership.Snapshot }, aStop);
+							}
+							return indexed; }, [&]() { store.compact(aStop); });
 			}
 
 			if (o.Command == "info") {

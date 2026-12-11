@@ -318,6 +318,24 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 		return s.step();
 	}
 
+	void store::remember_indexed_membership(std::string_view aSource, const import::membership& aMembership,
+											std::stop_token aStop)
+	{
+		Impl->check_owner();
+		cancelled(aStop);
+		bounded(aMembership.Url, 4096);
+		bounded(aMembership.Snapshot, 128);
+		cancellable_lock lock(Impl->Db, aStop);
+		statement        add(Impl->Db,
+							 "INSERT OR IGNORE INTO memberships(source_id,kind,url,snapshot) "
+							 "SELECT source_id,?2,?3,?4 FROM fim_v1_sources WHERE source_url=?1");
+		add.bind(1, aSource);
+		add.bind(2, aMembership.Kind);
+		add.bind(3, aMembership.Url);
+		add.bind(4, aMembership.Snapshot);
+		add.step();
+	}
+
 	std::string store::public_next_position(std::string_view aGeneration, std::string_view aOccurrence)
 	{
 		Impl->check_owner();

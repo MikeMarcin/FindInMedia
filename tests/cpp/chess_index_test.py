@@ -64,6 +64,11 @@ with pathlib.Path(os.environ["FIM_TEST_DISCOVERY_LOG"]).open("a") as f:
     f.write(json.dumps([url, a]) + "\n")
 if "-o" in a:
     shutil.copyfile(os.environ["FIM_TEST_VIDEO"], a[a.index("-o") + 1])
+elif "list=PLfixture" in url:
+    print(json.dumps({"entries": [
+        {"id": "page2000001", "title": "Already published", "duration": 4},
+        {"id": "playlist001", "title": "New fixture", "duration": 4},
+    ]}))
 elif "@retryfixture" in url:
     if os.environ.get("FIM_TEST_UNAVAILABLE"):
         print("Temporary discovery failure", file=sys.stderr)
@@ -102,6 +107,17 @@ else:
             assert 'page2000001' in remote['videos'][0]['source']
             assert 'short000001' in remote['videos'][2]['source']
             assert any('watch?v=short000001' in json.loads(line)[0] for line in log.read_text().splitlines())
+            playlist = 'https://www.youtube.com/playlist?list=PLfixture'
+            playlist_index = json.loads(subprocess.check_output(
+                args + ['index', '--source', playlist, '--limit-per-source', '1', '--max-videos', '1',
+                        '--asr', 'off', '--json'], env=remote_env, timeout=150))
+            assert len(playlist_index['videos']) == 1, playlist_index
+            assert playlist_index['videos'][0]['state'] == 'done', playlist_index
+            assert 'playlist001' in playlist_index['videos'][0]['source'], playlist_index
+            scoped = json.loads(subprocess.check_output(
+                args + ['query', '--fen', starting_fen, '--mode', 'placement',
+                        '--scope-playlist', playlist, '--json'], env=remote_env))
+            assert len(scoped['index_generations']) == 2, scoped
             retry_args = args + ['index', '--source', 'https://www.youtube.com/@retryfixture/videos',
                                  '--limit-per-source', '1', '--max-videos', '1', '--asr', 'off',
                                  '--continue-on-error', '--json']

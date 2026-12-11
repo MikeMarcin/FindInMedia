@@ -195,7 +195,8 @@ namespace fim {
 			return { { "id", uid() }, { "source", aInput }, { "title", aTitle }, { "remote", aRemote }, { "state", "pending" }, { "error", QJsonValue::Null } };
 		}
 
-		std::vector<QJsonObject> discover(const std::string& aSource, const index_options& aOptions, std::stop_token aStop)
+		std::vector<QJsonObject> discover(const std::string& aSource, const index_options& aOptions,
+										  const indexed_source& aPublished, std::stop_token aStop)
 		{
 			std::vector<QJsonObject> result;
 			if (aSource.empty() || aSource.size() > 4096) {
@@ -229,7 +230,10 @@ namespace fim {
 					if (std::cmp_greater_equal(result.size(), aOptions.LimitPerSource)) {
 						break;
 					}
-					result.push_back(item(q(std::filesystem::canonical(file).string()), q(file.stem().string()), false));
+					const auto source = std::filesystem::canonical(file).string();
+					if (!aPublished(source, { })) {
+						result.push_back(item(q(source), q(file.stem().string()), false));
+					}
 				}
 				return result;
 			}
@@ -267,6 +271,10 @@ namespace fim {
 								}
 							}
 							if (video.Duration && (*video.Duration < aOptions.MinDuration || *video.Duration > aOptions.MaxDuration)) {
+								continue;
+							}
+							const index_membership membership{ source_kind_name(base.Kind), base.Url, page.Snapshot };
+							if (base.Kind != source_kind::video && aPublished(video.Source.Url, membership)) {
 								continue;
 							}
 							auto row = item(q(video.Source.Url), q(video.Title), true);
@@ -325,7 +333,8 @@ namespace fim {
 			return code == "discovery-failed" || (code.isEmpty() && !aRow.value("remote").toBool() && (source.startsWith("https://") || source.startsWith('@')));
 		}
 
-		QJsonArray retry_discovery(const QJsonArray& aRows, const QJsonObject& aBatch, std::stop_token aStop)
+		QJsonArray retry_discovery(const QJsonArray& aRows, const QJsonObject& aBatch,
+								   const indexed_source& aPublished, std::stop_token aStop)
 		{
 			index_options options;
 			options.LimitPerSource = aBatch.value("limit_per_source").toInteger(options.LimitPerSource);
@@ -356,7 +365,7 @@ namespace fim {
 				const auto source = row.value("source").toString().toStdString();
 				try {
 					++remaining; // The replacement also gets the failed row's slot.
-					for (const auto& video : discover(source, options, aStop)) {
+					for (const auto& video : discover(source, options, aPublished, aStop)) {
 						if (remaining > 0 && seen.insert(video.value("source").toString()).second) {
 							rows.push_back(video);
 							--remaining;
@@ -485,7 +494,7 @@ namespace fim {
 								const std::vector<std::string>& aArgs, std::stop_token aStop,
 								const std::function<void(const std::string&)>&                            aProgress,
 								const std::function<void(const std::filesystem::path&, std::stop_token)>& aExtract,
-								const std::function<bool(std::string_view)>& aPublished, const std::function<void()>& aCompact)
+								const indexed_source& aPublished, const std::function<void()>& aCompact)
 	{
 		const auto settings = options(aArgs);
 		auto       root     = std::filesystem::absolute(aDirectory).lexically_normal() / "chess-index-jobs";
@@ -508,7 +517,7 @@ namespace fim {
 				|| rows.size() > 200 || batch.value("workers").toInt() < 1 || batch.value("workers").toInt() > 2) {
 				throw error("invalid_index_checkpoint");
 			}
-			rows = retry_discovery(rows, batch, aStop);
+			rows = retry_discovery(rows, batch, aPublished, aStop);
 		} else {
 			std::filesystem::create_directories(folder);
 			batch = { { "schema", q(batch_schema) }, { "batch_id", batchId }, { "workers", settings.Workers }, { "clip_ms", settings.Clip }, { "min_duration", settings.MinDuration }, { "max_duration", settings.MaxDuration }, { "asr", q(settings.Asr) }, { "continue_on_error", settings.Continue }, { "compact", settings.Compact }, { "limit_per_source", settings.LimitPerSource }, { "max_videos", settings.MaxVideos }, { "include_shorts", settings.Shorts } };
@@ -516,7 +525,7 @@ namespace fim {
 			queues.reserve(settings.Sources.size());
 			for (const auto& source : settings.Sources) {
 				try {
-					queues.push_back(discover(source, settings, aStop));
+					queues.push_back(discover(source, settings, aPublished, aStop));
 				} catch (const error& failure) {
 					if (!settings.Continue || aStop.stop_requested()) {
 						throw;
@@ -604,7 +613,10 @@ namespace fim {
 					}
 					continue;
 				}
-				if (aPublished(row.value("source").toString().toStdString())) {
+				const auto membership = row.value("membership").toObject();
+				if (aPublished(row.value("source").toString().toStdString(),
+							   { membership.value("kind").toString().toStdString(), membership.value("url").toString().toStdString(),
+								 membership.value("snapshot").toString().toStdString() })) {
 					row.insert("state", "skipped");
 					row.insert("error", "already_published");
 					rows[i] = row;
