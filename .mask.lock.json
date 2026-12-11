@@ -27,12 +27,12 @@
       "source": "agentskills"
     },
     {
-      "commit": "7dbb6c97f06de06be3cfdda8f347fafa2c22e3d4",
+      "commit": "ce9b17ad1eaf9847148313c52466fc2b0e42da79",
       "git_object_format": "sha1",
       "id": "cpp-architecture-rules",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/cpp-architecture-rules",
-      "payload_digest": "sha256:97f880ca224122fc117db1994847cb1f4ebbffbc203ca43419762673d159d76f",
+      "payload_digest": "sha256:d9a4ec48fd0ebd62a2efb77b56fad89c24df09fd9783f0b01703b808d1ae96d1",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
@@ -66,12 +66,12 @@
       "source": "agentskills"
     },
     {
-      "commit": "7dbb6c97f06de06be3cfdda8f347fafa2c22e3d4",
+      "commit": "ce9b17ad1eaf9847148313c52466fc2b0e42da79",
       "git_object_format": "sha1",
       "id": "implement-rfc",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/implement-rfc",
-      "payload_digest": "sha256:4c59df7cb9c882922539d3e36064ba8c0def8f8b05a29407be8341bb9d3d59df",
+      "payload_digest": "sha256:72b571ce9dfed1a5c9e0e8f53d383ef37f1790252b0287da8d57cd16e92554cf",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
