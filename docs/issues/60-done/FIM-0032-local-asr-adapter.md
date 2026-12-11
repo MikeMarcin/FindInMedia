@@ -2,10 +2,11 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0032"
 title: "Optional local ASR transcription adapter with caption provenance"
-status: "In Progress"
+status: "Done"
 rfcs: ["RFC-FIM-0021"]
 depends_on: ["FIM-0028"]
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
+acceptance: [{"criterion":"AC01","outcome":"pass","revision":"8f734610bd9522337b473b70c612938e8ab92588","evidence":{"kind":"command","detail":"Local ASR CLI fixture passed real ffmpeg mono 16 kHz extraction, deterministic Whisper VTT output, FTS5 search, model SHA-256/source provenance, schema-1 preservation and unconfigured refusal. Library, host/presentation, architecture and focused clang-tidy passed. The model and whisper.cpp CLI are user-provided external tools; no model is downloaded."}}]
 ---
 
 # Optional local ASR transcription adapter with caption provenance

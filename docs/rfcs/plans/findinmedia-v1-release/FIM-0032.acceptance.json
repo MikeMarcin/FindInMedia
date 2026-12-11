@@ -1,0 +1,15 @@
+{
+  "approved": true,
+  "decision": "done",
+  "records": [
+    {
+      "criterion": "AC01",
+      "outcome": "pass",
+      "revision": "8f734610bd9522337b473b70c612938e8ab92588",
+      "evidence": {
+        "kind": "command",
+        "detail": "Local ASR CLI fixture passed real ffmpeg mono 16 kHz extraction, deterministic Whisper VTT output, FTS5 search, model SHA-256/source provenance, schema-1 preservation and unconfigured refusal. Library, host/presentation, architecture and focused clang-tidy passed. The model and whisper.cpp CLI are user-provided external tools; no model is downloaded."
+      }
+    }
+  ]
+}
