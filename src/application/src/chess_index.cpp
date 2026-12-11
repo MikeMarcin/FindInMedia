@@ -305,6 +305,71 @@ namespace fim {
 			return result;
 		}
 
+		QJsonObject discovery_failure(const std::string& aSource, const error& aFailure)
+		{
+			auto row = item(q(aSource), q(aSource), false);
+			row.insert("state", "failed");
+			row.insert("error_code", "discovery-failed");
+			row.insert("error", q(aFailure.what()).left(1024));
+			return row;
+		}
+
+		bool needs_discovery(const QJsonObject& aRow)
+		{
+			if (aRow.value("state").toString() != "failed") {
+				return false;
+			}
+			const auto code   = aRow.value("error_code").toString();
+			const auto source = aRow.value("source").toString();
+			// Pre-existing discovery checkpoints omitted the error code.
+			return code == "discovery-failed" || (code.isEmpty() && !aRow.value("remote").toBool() && (source.startsWith("https://") || source.startsWith('@')));
+		}
+
+		QJsonArray retry_discovery(const QJsonArray& aRows, const QJsonObject& aBatch, std::stop_token aStop)
+		{
+			index_options options;
+			options.LimitPerSource = aBatch.value("limit_per_source").toInteger(options.LimitPerSource);
+			options.MaxVideos      = aBatch.value("max_videos").toInteger(std::max<qint64>(aRows.size(), options.MaxVideos));
+			options.MinDuration    = aBatch.value("min_duration").toInteger();
+			options.MaxDuration    = aBatch.value("max_duration").toInteger(max_duration);
+			options.Shorts         = aBatch.value("include_shorts").toBool();
+			if (options.LimitPerSource < 1 || options.LimitPerSource > 200 || options.MaxVideos < aRows.size()
+				|| options.MaxVideos > 200 || options.MinDuration < 0 || options.MaxDuration > max_duration
+				|| options.MinDuration > options.MaxDuration) {
+				throw error("invalid_index_checkpoint");
+			}
+
+			std::set<QString> seen;
+			for (const auto& value : aRows) {
+				if (!needs_discovery(value.toObject())) {
+					seen.insert(value.toObject().value("source").toString());
+				}
+			}
+			QJsonArray rows;
+			auto       remaining = options.MaxVideos - aRows.size();
+			for (const auto& value : aRows) {
+				const auto row = value.toObject();
+				if (!needs_discovery(row) || aStop.stop_requested()) {
+					rows.push_back(row);
+					continue;
+				}
+				const auto source = row.value("source").toString().toStdString();
+				try {
+					++remaining; // The replacement also gets the failed row's slot.
+					for (const auto& video : discover(source, options, aStop)) {
+						if (remaining > 0 && seen.insert(video.value("source").toString()).second) {
+							rows.push_back(video);
+							--remaining;
+						}
+					}
+				} catch (const error& failure) {
+					--remaining;
+					rows.push_back(aStop.stop_requested() ? row : discovery_failure(source, failure));
+				}
+			}
+			return rows;
+		}
+
 		qint64 milliseconds_from(const QString& aValue, bool aAllowNegative)
 		{
 			bool       ok    = false;
@@ -443,9 +508,10 @@ namespace fim {
 				|| rows.size() > 200 || batch.value("workers").toInt() < 1 || batch.value("workers").toInt() > 2) {
 				throw error("invalid_index_checkpoint");
 			}
+			rows = retry_discovery(rows, batch, aStop);
 		} else {
 			std::filesystem::create_directories(folder);
-			batch = { { "schema", q(batch_schema) }, { "batch_id", batchId }, { "workers", settings.Workers }, { "clip_ms", settings.Clip }, { "min_duration", settings.MinDuration }, { "max_duration", settings.MaxDuration }, { "asr", q(settings.Asr) }, { "continue_on_error", settings.Continue }, { "compact", settings.Compact } };
+			batch = { { "schema", q(batch_schema) }, { "batch_id", batchId }, { "workers", settings.Workers }, { "clip_ms", settings.Clip }, { "min_duration", settings.MinDuration }, { "max_duration", settings.MaxDuration }, { "asr", q(settings.Asr) }, { "continue_on_error", settings.Continue }, { "compact", settings.Compact }, { "limit_per_source", settings.LimitPerSource }, { "max_videos", settings.MaxVideos }, { "include_shorts", settings.Shorts } };
 			std::vector<std::vector<QJsonObject>> queues;
 			queues.reserve(settings.Sources.size());
 			for (const auto& source : settings.Sources) {
@@ -455,10 +521,7 @@ namespace fim {
 					if (!settings.Continue || aStop.stop_requested()) {
 						throw;
 					}
-					auto row = item(q(source), q(source), false);
-					row.insert("state", "failed");
-					row.insert("error", q(failure.what()).left(1024));
-					queues.push_back({ row });
+					queues.push_back({ discovery_failure(source, failure) });
 				}
 			}
 			std::set<QString> seen;
@@ -533,7 +596,7 @@ namespace fim {
 				const auto i     = next++;
 				auto       row   = rows[i].toObject();
 				const auto state = row.value("state").toString();
-				if (state == "done" || state == "skipped" || (state == "failed" && settings.Resume.empty())) {
+				if (state == "done" || state == "skipped" || (state == "failed" && (settings.Resume.empty() || needs_discovery(row)))) {
 					failed |= state == "failed";
 					published |= state == "done";
 					if (failed && !batch.value("continue_on_error").toBool()) {

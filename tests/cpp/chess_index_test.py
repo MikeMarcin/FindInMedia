@@ -64,6 +64,11 @@ with pathlib.Path(os.environ["FIM_TEST_DISCOVERY_LOG"]).open("a") as f:
     f.write(json.dumps([url, a]) + "\n")
 if "-o" in a:
     shutil.copyfile(os.environ["FIM_TEST_VIDEO"], a[a.index("-o") + 1])
+elif "@retryfixture" in url:
+    if os.environ.get("FIM_TEST_UNAVAILABLE"):
+        print("Temporary discovery failure", file=sys.stderr)
+        raise SystemExit(1)
+    print(json.dumps({"entries": [{"id": "retry000001", "title": "Recovered fixture", "duration": 4}]}))
 elif url.endswith("/shorts"):
     if "@withoutshorts" in url:
         print("This channel does not have a Shorts tab", file=sys.stderr)
@@ -97,6 +102,17 @@ else:
             assert 'page2000001' in remote['videos'][0]['source']
             assert 'short000001' in remote['videos'][2]['source']
             assert any('watch?v=short000001' in json.loads(line)[0] for line in log.read_text().splitlines())
+            retry_args = args + ['index', '--source', 'https://www.youtube.com/@retryfixture/videos',
+                                 '--limit-per-source', '1', '--max-videos', '1', '--asr', 'off',
+                                 '--continue-on-error', '--json']
+            unavailable = subprocess.run(retry_args, env=dict(remote_env, FIM_TEST_UNAVAILABLE='1'),
+                                         capture_output=True, text=True, timeout=30)
+            retry = json.loads(unavailable.stdout)
+            assert retry['state'] == 'partial' and retry['videos'][0]['error_code'] == 'discovery-failed', retry
+            recovered = json.loads(subprocess.check_output(
+                args + ['index', '--resume', retry['batch_id'], '--json'], env=remote_env, timeout=150))
+            assert recovered['state'] == 'complete' and len(recovered['videos']) == 1, recovered
+            assert recovered['videos'][0]['state'] == 'done' and 'retry000001' in recovered['videos'][0]['source']
         if os.name != 'nt':
             four = root / 'four.mkv'
             video(ffmpeg, four, [('start-light.png', 3), ('endgame-arrow.png', 3)])
