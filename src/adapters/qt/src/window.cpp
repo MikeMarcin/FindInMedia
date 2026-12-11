@@ -610,7 +610,13 @@ namespace fim::qt {
 			QObject::connect(&Host, &host::context_changed, Window, [this](const context_projection& aP) {
 				Context = aP;
 				CueModel->apply(aP.Cues);
-				ContextTitle->setText(aP.Media.Id ? q(aP.Media.Title) : "Transcript");
+				const auto title = aP.Media.Id ? q(aP.Media.Title) : QStringLiteral("Transcript");
+				ContextTitle->setText(aP.Media.Provenance.SourceKind == "local_asr"
+										  ? title + QStringLiteral(" — Local transcription")
+										  : title);
+				ContextTitle->setToolTip(aP.Media.Provenance.Engine.empty()
+											 ? QString{ }
+											 : q(aP.Media.Provenance.Engine + " · " + aP.Media.Provenance.Language));
 				ContextMeta->setText(
 					aP.Media.Id
 						? QString::number(aP.Media.CueCount) + " captions · " + q(timecode(aP.Media.DurationMs))

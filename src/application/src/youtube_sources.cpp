@@ -1,4 +1,5 @@
 #include "fim/youtube_sources.hpp"
+#include "fim/local_asr.hpp"
 #include "fim/media_tools.hpp"
 #include "fim/process_control.hpp"
 #include <QCryptographicHash>
@@ -362,14 +363,28 @@ namespace fim {
 					item.Media = retained->Id;
 					item.State = "skipped";
 				} else {
-					auto download = download_captions(item.Entry.Source.Url, aBatch.Language, aStop, aProgram);
+					const auto fetchWithFallback = [&]() {
+						try {
+							return std::pair{ download_captions(item.Entry.Source.Url, aBatch.Language, aStop, aProgram), caption_provenance{ } };
+						} catch (const error& failure) {
+							const std::string_view message = failure.what();
+							if (!local_asr_configured() || aStop.stop_requested()
+								|| (!message.starts_with("No captions found") && message.find("HTTP Error 429") == std::string_view::npos)) {
+								throw;
+							}
+							auto generated = transcribe_youtube(item.Entry.Source.Url, aBatch.Language, aStop, aProgram);
+							return std::pair{ downloaded_captions{ item.Entry.Source.Url, item.Entry.Title, std::move(generated.Track) },
+											  std::move(generated.Provenance) };
+						}
+					};
+					auto [download, provenance] = fetchWithFallback();
 					if (aStop.stop_requested()) {
 						throw error("Cancelled");
 					}
 					const auto title = (download.Title.empty() || download.Title == "YouTube video") && !item.Entry.Title.empty()
 						? item.Entry.Title
 						: download.Title;
-					auto       media = aLibrary.import_track({ key, title, download.CanonicalUrl },
+					auto       media = aLibrary.import_track({ key, title, download.CanonicalUrl, std::move(provenance) },
 															 download.Track, aStop);
 					aCatalog.attach(aBatch.Page, item.Entry, aBatch.Language, media);
 					item.Media = media.Id;

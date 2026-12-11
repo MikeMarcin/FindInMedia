@@ -132,6 +132,14 @@ retain the 90-second single-video limits; batches admit at most 200 selections a
 video's captions and the service. The source catalog is bound to its Qt library
 folder; moving it alone to another folder is rejected.
 
+Optional local transcription uses the MIT-licensed whisper.cpp command-line
+tool and a model you supply. Install `whisper-cli` and `ffmpeg`, then set
+`FIM_ASR_MODEL` to the model file path. Use `fim transcribe MEDIA --json` for a
+local recording, or import media through the desktop. With a model configured,
+YouTube caption imports can transcribe permitted audio when captions are missing
+or rate-limited. Generated captions carry their origin and model digest.
+FindInMedia does not download model weights.
+
 The experimental chess corpus intake uses `source acquire --selection FILE --json`.
 Its private JSON selection has schema `findinmedia.pilot-selection.v1`, an
 `access_basis`, a `cache_policy`, and 2–3 `selections`. Each selection specifies

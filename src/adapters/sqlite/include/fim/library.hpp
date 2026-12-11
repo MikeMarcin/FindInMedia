@@ -11,9 +11,10 @@ namespace fim {
 	/// \brief Identity and playback location of captions to import.
 	struct import_spec
 	{
-		std::string SourceKey;
-		std::string Title;
-		std::string PlaybackUri;
+		std::string        SourceKey;
+		std::string        Title;
+		std::string        PlaybackUri;
+		caption_provenance Provenance{ };
 	};
 	/// \brief A page of search hits and diagnostics of the search.
 	struct search_page

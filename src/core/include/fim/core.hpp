@@ -131,16 +131,27 @@ namespace fim {
 		bool     operator==(const result_key&) const = default;
 	};
 
+	/// \brief Origin and reproducibility metadata for retained captions.
+	struct caption_provenance
+	{
+		std::string SourceKind;
+		std::string Engine;
+		std::string ModelSha256;
+		std::string Language;
+		bool        operator==(const caption_provenance&) const = default;
+	};
+
 	/// \brief One imported media item as listed in the library.
 	struct media
 	{
-		media_id     Id{ };
-		std::string  Title;
-		std::string  SourceKey;
-		std::string  PlaybackUri;
-		int          CueCount{ };
-		milliseconds DurationMs{ };
-		bool         operator==(const media&) const = default;
+		media_id           Id{ };
+		std::string        Title;
+		std::string        SourceKey;
+		std::string        PlaybackUri;
+		int                CueCount{ };
+		milliseconds       DurationMs{ };
+		caption_provenance Provenance{ };
+		bool               operator==(const media&) const = default;
 	};
 
 	/// \brief One search result: a matched cue with its ranking and match explanation.

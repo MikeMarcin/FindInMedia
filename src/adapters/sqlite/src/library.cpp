@@ -85,7 +85,8 @@ namespace fim {
 					 aStatement.text(2),
 					 aStatement.text(3),
 					 static_cast<int>(aStatement.integer(4)),
-					 aStatement.integer(5) };
+					 aStatement.integer(5),
+					 { aStatement.text(6), aStatement.text(7), aStatement.text(8), aStatement.text(9) } };
 		}
 	} // namespace
 
@@ -141,6 +142,12 @@ namespace fim {
 CREATE TABLE IF NOT EXISTS media(
  id INTEGER PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
  playback_uri TEXT NOT NULL, cue_count INTEGER NOT NULL, duration_ms INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS caption_provenance(
+ media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+ source_kind TEXT NOT NULL, engine TEXT NOT NULL, model_sha256 TEXT NOT NULL, language TEXT NOT NULL);
+CREATE VIEW IF NOT EXISTS media_with_provenance AS
+ SELECT m.*,p.source_kind,p.engine,p.model_sha256,p.language
+ FROM media m LEFT JOIN caption_provenance p ON p.media_id=m.id;
 CREATE TABLE IF NOT EXISTS cues(
  media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
  ordinal INTEGER NOT NULL, start_ms INTEGER NOT NULL CHECK(start_ms>=0),
@@ -202,6 +209,20 @@ PRAGMA user_version=1;
 		upsert.step();
 		const auto id = upsert.integer(0);
 		upsert.step(); // Finish RETURNING before COMMIT.
+		const auto& provenance = aSource.Provenance;
+		statement   removeProvenance(db, "DELETE FROM caption_provenance WHERE media_id=?1");
+		removeProvenance.bind(1, id);
+		removeProvenance.step();
+		if (!provenance.SourceKind.empty()) {
+			statement saveProvenance(db, "INSERT INTO caption_provenance VALUES(?1,?2,?3,?4,?5)");
+			saveProvenance.bind(1, id);
+			saveProvenance.bind(2, provenance.SourceKind);
+			saveProvenance.bind(3, provenance.Engine);
+			saveProvenance.bind(4, provenance.ModelSha256);
+			saveProvenance.bind(5, provenance.Language);
+			saveProvenance.step();
+		}
+
 		statement removePassages(db, "DELETE FROM passages WHERE media_id=?1");
 		removePassages.bind(1, id);
 		removePassages.step();
@@ -244,7 +265,8 @@ PRAGMA user_version=1;
 				 aSource.SourceKey,
 				 aSource.PlaybackUri,
 				 static_cast<int>(aTrack.Cues.size()),
-				 duration };
+				 duration,
+				 aSource.Provenance };
 	}
 
 	search_page library::search(const query& aQuery, std::stop_token aStop,
@@ -426,8 +448,8 @@ ORDER BY matches.score,m.id,c.ordinal,matches.anchor
 	}
 	std::optional<media> library::find_source(std::string_view aSourceKey)
 	{
-		statement s(Impl->Db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM "
-							  "media WHERE source_key=?1");
+		statement s(Impl->Db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms,source_kind,engine,model_sha256,language FROM "
+							  "media_with_provenance WHERE source_key=?1");
 		s.bind(1, aSourceKey);
 		if (s.step()) {
 			return read_media(s);
@@ -441,8 +463,8 @@ ORDER BY matches.score,m.id,c.ordinal,matches.anchor
 		statement count(db, "SELECT count(*) FROM media");
 		count.step();
 		media_page page{ { }, count.integer(0) };
-		statement  statement(db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM "
-								 "media ORDER BY title COLLATE NOCASE,id LIMIT ?1 OFFSET ?2");
+		statement  statement(db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms,source_kind,engine,model_sha256,language FROM "
+								 "media_with_provenance ORDER BY title COLLATE NOCASE,id LIMIT ?1 OFFSET ?2");
 		statement.bind(1, static_cast<std::int64_t>(std::clamp<std::size_t>(aLimit, 1, 200)));
 		statement.bind(2, static_cast<std::int64_t>(std::min<std::size_t>(aOffset, 10'000'000)));
 		while (statement.step()) {
@@ -454,7 +476,7 @@ ORDER BY matches.score,m.id,c.ordinal,matches.anchor
 	{
 		statement statement(
 			Impl->Db,
-			"SELECT id,title,source_key,playback_uri,cue_count,duration_ms FROM media WHERE id=?1");
+			"SELECT id,title,source_key,playback_uri,cue_count,duration_ms,source_kind,engine,model_sha256,language FROM media_with_provenance WHERE id=?1");
 		statement.bind(1, aId);
 		if (!statement.step()) {
 			throw error("Media is no longer in this library");

@@ -971,7 +971,7 @@ namespace fim {
 												{ "end_ms", static_cast<qint64>(c.EndMs) },
 												{ "text", qs(c.Text) } });
 				}
-				aH.insert("caption_source_kind", b.value("source_kind").isString() ? b.value("source_kind") : QJsonValue("retained_captions"));
+				aH.insert("caption_source_kind", media.Provenance.SourceKind.empty() ? QJsonValue("retained_captions") : QJsonValue(qs(media.Provenance.SourceKind)));
 				aH.insert("context", cues);
 				aH.insert("context_status", cues.isEmpty() ? "missing" : "available");
 			} catch (const std::exception&) {

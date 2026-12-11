@@ -1,5 +1,6 @@
 #include "fim/host.hpp"
 #include "fim/library.hpp"
+#include "fim/local_asr.hpp"
 #include "fim/media_tools.hpp"
 #include "fim/settings_store.hpp"
 #include "fim/worker.hpp"
@@ -394,8 +395,16 @@ namespace fim {
 								captions.replace_extension(".srt");
 							}
 							if (!std::filesystem::is_regular_file(captions)) {
-								throw error(
-									"No matching .vtt or .srt sidecar; add one beside this media file");
+								if (!local_asr_configured()) {
+									throw error("No matching .vtt or .srt sidecar; add one or configure local ASR");
+								}
+								const auto transcription = transcribe_local(playback, "auto", aStop);
+								state->write().import_track({ playback + "#local-asr", utf8(input.stem()), playback,
+															  transcription.Provenance },
+															transcription.Track, aStop);
+								++summary.Imported;
+								summary.Warnings += static_cast<int>(transcription.Track.Warnings.size());
+								continue;
 							}
 						} else {
 							for (const auto* ext :

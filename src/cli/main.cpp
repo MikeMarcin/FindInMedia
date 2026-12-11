@@ -2,6 +2,7 @@
 #include "fim/source_catalog.hpp"
 #ifdef FIM_YOUTUBE
 	#include "fim/chess_service.hpp"
+	#include "fim/local_asr.hpp"
 	#include "fim/video_acquisition.hpp"
 	#include "fim/youtube_sources.hpp"
 	#include <QCoreApplication>
@@ -24,6 +25,36 @@ namespace {
 	{
 		interrupted = 1;
 	}
+	class interrupt_scope
+	{
+	public:
+		interrupt_scope()
+			: Previous(std::signal(SIGINT, interrupt_signal))
+			, Observer([this](std::stop_token aDone) {
+				while (!aDone.stop_requested()) {
+					if (interrupted) {
+						Cancellation.request_stop();
+						return;
+					}
+					std::this_thread::sleep_for(std::chrono::milliseconds(50));
+				}
+			})
+		{ }
+		~interrupt_scope()
+		{
+			Observer.request_stop();
+			Observer.join();
+			std::signal(SIGINT, Previous);
+			interrupted = 0;
+		}
+		std::stop_token token() const { return Cancellation.get_token(); }
+
+	private:
+		decltype(&interrupt_signal) Previous;
+		std::stop_source            Cancellation;
+		std::jthread                Observer;
+	};
+
 #endif
 	std::int64_t integer(std::string_view aValue, bool aAllowZero = false)
 	{
@@ -90,6 +121,7 @@ namespace {
 					 "fim [--data-dir PATH] search QUERY [--phrase|--any] [--caption-variants] "
 					 "[--media ID] [--limit N]\n"
 					 "fim [--data-dir PATH] list [--offset N]\n"
+					 "fim [--data-dir PATH] transcribe MEDIA [--language LANG] --json\n"
 					 "fim [--data-dir PATH] transcript ID [--format txt|md|vtt|srt]\n"
 					 "fim [--data-dir PATH] doctor\n"
 					 "fim [--data-dir PATH] source resolve --url URL [--offset N|--playlist] --json\n"
@@ -327,6 +359,40 @@ int main(int argc, char** argv)
 #endif
 			return 0;
 		}
+#ifdef FIM_YOUTUBE
+		if (command == "transcribe") {
+			if (args.empty()) {
+				throw fim::error("Use transcribe MEDIA [--language LANG] [--json]");
+			}
+			auto        path     = std::filesystem::canonical(utf8_path(args.front()));
+			std::string language = "auto";
+			for (std::size_t index = 1; index < args.size(); ++index) {
+				if (args[index] == "--language" && index + 1 < args.size()) {
+					language = args[++index];
+				} else if (args[index] != "--json") {
+					throw fim::error("Unknown transcription option: " + args[index]);
+				}
+			}
+			interrupt_scope interruption;
+			const auto      transcription = fim::transcribe_local(path.string(), language, interruption.token());
+			const auto      media         = library.import_track({ path.string() + "#local-asr", path.stem().string(), path.string(), transcription.Provenance },
+																 transcription.Track, interruption.token());
+			std::cout << QJsonDocument(QJsonObject{
+										   { "schema", "findinmedia.transcription.v1" },
+										   { "media_id", media.Id },
+										   { "cue_count", media.CueCount },
+										   { "source_kind", QString::fromStdString(media.Provenance.SourceKind) },
+										   { "engine", QString::fromStdString(media.Provenance.Engine) },
+										   { "model_sha256", QString::fromStdString(media.Provenance.ModelSha256) },
+										   { "language", QString::fromStdString(media.Provenance.Language) },
+									   })
+							 .toJson(QJsonDocument::Compact)
+							 .toStdString()
+					  << '\n';
+			return 0;
+		}
+#endif
+
 		if (command == "import") {
 			if (args.empty()) {
 				throw fim::error("import needs a caption path");
