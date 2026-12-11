@@ -1,0 +1,24 @@
+{
+  "approved": true,
+  "decision": "done",
+  "records": [
+    {
+      "criterion": "AC03",
+      "outcome": "pass",
+      "revision": "8aff953088db2b9d3de00e5feaeca90e454d1ff9",
+      "evidence": {
+        "kind": "command",
+        "detail": "Dev and installed CLI fixture passed native extraction without Python runtime, including cancellation, preservation of published rows, and idempotent checkpoint resume."
+      }
+    },
+    {
+      "criterion": "AC04",
+      "outcome": "pass",
+      "revision": "8aff953088db2b9d3de00e5feaeca90e454d1ff9",
+      "evidence": {
+        "kind": "command",
+        "detail": "Disposable macOS install included the pinned ONNX and required runtime. Installed fixture passed missing, tampered and manifest-only model rejection and explicit override digest provenance. Focused clang-tidy and architecture contracts passed."
+      }
+    }
+  ]
+}
