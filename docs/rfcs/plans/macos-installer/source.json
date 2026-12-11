@@ -1,0 +1,11 @@
+{
+  "mapping": {
+    "DRAFT-0001": "FIM-0039",
+    "DRAFT-0002": "FIM-0040",
+    "DRAFT-0003": "FIM-0041",
+    "RFC-DRAFT-0001": "RFC-FIM-0039"
+  },
+  "plan_path": "docs/rfcs/plans/macos-installer/milestone-plan.json",
+  "schema": "implement-rfc.plan-source.v1",
+  "source_sha256": "55833abde26e5b016c5d8f944bf5bb656ded8cb20f9bcdfb72010bdb549d5d13"
+}
