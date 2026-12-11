@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0041"
 title: "Verify the installer and release workflow together"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0039"]
 depends_on: ["FIM-0039", "FIM-0040"]
 closeout_for: ["RFC-FIM-0039"]
