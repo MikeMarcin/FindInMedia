@@ -22,3 +22,14 @@ set_target_properties(fim_onnxruntime PROPERTIES
     IMPORTED_LOCATION "${FIM_ONNXRUNTIME_LIBRARY}"
     INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_root}/include")
 set(FIM_ONNXRUNTIME_LICENSE "${onnxruntime_root}/LICENSE")
+
+# The imported macOS library's install name uses the major-version filename.
+# Copy the binary under that name before Qt signs and deploys the bundle.
+if(APPLE)
+    install(FILES "${FIM_ONNXRUNTIME_LIBRARY}"
+        DESTINATION "findinmedia.app/Contents/Frameworks"
+        RENAME libonnxruntime.1.dylib)
+    install(FILES "${FIM_ONNXRUNTIME_LICENSE}"
+        DESTINATION "findinmedia.app/Contents/Resources/notices"
+        RENAME ONNXRuntime-LICENSE)
+endif()

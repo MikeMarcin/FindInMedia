@@ -95,6 +95,13 @@ class ArchitectureContract(BoundaryContract):
         self.assert_fires({"src/app/CMakeLists.txt": "add_executable(findinmedia main.cpp)\n"}, "cmake.link-ownership")
         self.assert_fires({"src/app/CMakeLists.txt": None}, "cmake.link-ownership")
 
+    def test_host_can_use_vision_adapter_but_not_its_runtime(self):
+        host = "src/application/CMakeLists.txt"
+        allowed = CLEAN[host] + "target_link_libraries(fim_host PRIVATE fim_chess_vision)\n"
+        invalid = "target_link_libraries(fim_host PRIVATE fim_onnxruntime)\n"
+        self.assert_fires({host: allowed + invalid}, "cmake.link-ownership", "cmake.ml-link")
+        self.assert_quiet({host: allowed + "# " + invalid})
+
     def test_ml_stays_in_vision_adapter(self):
         for path in (HOST, QT, "src/core/src/core.cpp", "src/adapters/sqlite/src/library.cpp"):
             with self.subTest(path=path):

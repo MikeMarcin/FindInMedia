@@ -10,6 +10,13 @@ if(APPLE)
     set(icon "${PROJECT_SOURCE_DIR}/resources/brand/FindInMedia.icns")
     target_sources(findinmedia PRIVATE "${icon}")
     set_source_files_properties("${icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    if(FIM_BUILD_CHESS_VISION)
+        set(chess_models
+            "${PROJECT_SOURCE_DIR}/resources/models/square-cnn-v1.onnx"
+            "${PROJECT_SOURCE_DIR}/resources/models/square-cnn-v1.json")
+        target_sources(findinmedia PRIVATE ${chess_models})
+        set_source_files_properties(${chess_models} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/models)
+    endif()
     set_target_properties(findinmedia PROPERTIES MACOSX_BUNDLE_ICON_FILE FindInMedia.icns)
     set_target_properties(findinmedia PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
     install(DIRECTORY "${PROJECT_SOURCE_DIR}/third_party/notices/"

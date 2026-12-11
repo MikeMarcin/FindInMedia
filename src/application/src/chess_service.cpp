@@ -978,7 +978,7 @@ namespace fim {
 		struct options
 		{
 			std::string Command, Input, Fen, PositionFile, Tag, Mode{ "exact" }, Run, ScopeKind, Scope,
-				Cursor, Config, InlineValue, Observation, PositionValue;
+				Cursor, Config, InlineValue, Observation, PositionValue, ModelOverride;
 			std::size_t  Limit{ 50 };
 			milliseconds AfterMs{ -1 };
 			bool         StageOnly{ };
@@ -1049,6 +1049,8 @@ namespace fim {
 					o.Scope = s.Url;
 				} else if (a == "--stage-only") {
 					o.StageOnly = true;
+				} else if (a == "--model-onnx" && o.Command == "extract") {
+					o.ModelOverride = value();
 				} else if (a == "--json") {
 				} else if (i == 1 && (o.Command == "import-observations" || o.Command == "correct" || o.Command == "extract")) {
 					o.Input = a;
@@ -1095,7 +1097,8 @@ namespace fim {
 						auto p = parse_import(aInput);
 						store.retain(p.Retained, aStop);
 						return publish(store, from_retained(store, p.Retained.Run), aStop, aStageOnly);
-					});
+					},
+					std::filesystem::path(o.ModelOverride));
 			}
 			if (o.Command == "extract-status") {
 				auto value = store.extraction_job(o.Run);

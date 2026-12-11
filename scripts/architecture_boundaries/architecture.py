@@ -67,6 +67,7 @@ LINKS = {
         "fim_worker",
         "ZLIB::ZLIB",
         "fmt::fmt",
+        "fim_chess_vision",
     },
     ("src/adapters/qt/CMakeLists.txt", "fim_presentation"): {"fim_host", "Qt6::Widgets"},
     ("src/app/CMakeLists.txt", "findinmedia"): {"fim_presentation", "fim_library"},

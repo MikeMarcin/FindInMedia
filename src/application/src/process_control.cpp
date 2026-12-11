@@ -9,7 +9,7 @@ namespace fim {
 #ifdef Q_OS_UNIX
 		aProcess.setChildProcessModifier([] { ::setsid(); });
 #else
-		Q_UNUSED(process);
+		Q_UNUSED(aProcess);
 #endif
 	}
 	void kill_process_tree(QProcess& aProcess)
