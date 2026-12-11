@@ -1,0 +1,61 @@
+{
+  "allowed_roots": [
+    "/private/tmp/csb-fim-installer-501-1211/qualified/FindInMedia"
+  ],
+  "command_returncode": 1,
+  "live_files": [
+    {
+      "after": {
+        "exists": true,
+        "sha256": "8eb2c17bc9cb0da54a3b97618e8f13da7d2272860cdb1b2a6f970c7f7d129831"
+      },
+      "before": {
+        "exists": true,
+        "sha256": "8eb2c17bc9cb0da54a3b97618e8f13da7d2272860cdb1b2a6f970c7f7d129831"
+      },
+      "path": "/Users/jaeger/Documents/GitHub/FindInMedia/.mask.json",
+      "unchanged": true
+    },
+    {
+      "after": {
+        "exists": true,
+        "sha256": "6d645cd956eecb7fd49245c554f64d8c66a2f8c06b43540e1632b7800553c202"
+      },
+      "before": {
+        "exists": true,
+        "sha256": "6d645cd956eecb7fd49245c554f64d8c66a2f8c06b43540e1632b7800553c202"
+      },
+      "path": "/Users/jaeger/Documents/GitHub/FindInMedia/.mask.lock.json",
+      "unchanged": true
+    },
+    {
+      "after": {
+        "exists": true,
+        "sha256": "a04e9a694baea8800b0b3c4e5e7a98b785c250cef0d9468a60b730700efecea8"
+      },
+      "before": {
+        "exists": true,
+        "sha256": "a04e9a694baea8800b0b3c4e5e7a98b785c250cef0d9468a60b730700efecea8"
+      },
+      "path": "/Users/jaeger/Documents/GitHub/FindInMedia/.mask/skill-config/implement-rfc/project.json",
+      "unchanged": true
+    },
+    {
+      "after": {
+        "exists": true,
+        "sha256": "a8f0a2d9b5f777af5fca60790c1572ace0d18623af6ea9c36fa45c14857b35ab"
+      },
+      "before": {
+        "exists": true,
+        "sha256": "a8f0a2d9b5f777af5fca60790c1572ace0d18623af6ea9c36fa45c14857b35ab"
+      },
+      "path": "/Users/jaeger/Documents/GitHub/FindInMedia/.mask/generated/implement-rfc/native-roles.lock.json",
+      "unchanged": true
+    }
+  ],
+  "live_roots": [
+    "/Users/jaeger/Documents/GitHub/FindInMedia"
+  ],
+  "status": "command-failed",
+  "target_root": "/private/tmp/csb-fim-installer-501-1211/qualified/FindInMedia"
+}
