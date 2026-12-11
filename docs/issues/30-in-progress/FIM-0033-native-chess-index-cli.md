@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0033"
 title: "Native fim chess index channel, playlist, Shorts queue, parallelism, and compaction"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0021"]
 depends_on: ["FIM-0028", "FIM-0032"]
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
