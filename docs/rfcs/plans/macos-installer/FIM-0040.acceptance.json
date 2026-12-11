@@ -1,0 +1,15 @@
+{
+  "approved": true,
+  "decision": "done",
+  "records": [
+    {
+      "criterion": "AC03",
+      "outcome": "pass",
+      "revision": "7850d4a5c0817abfdb553c7c11901152de5ef395",
+      "evidence": {
+        "kind": "observation",
+        "detail": "Both skill entrypoints passed quick_validate.py. Offline preflight passed on the exact installer without gh or ref changes. Four fixture tests exercised visibility, tags, destinations, draft download mismatch, stable and prerelease publication."
+      }
+    }
+  ]
+}
