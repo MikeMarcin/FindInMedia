@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0039"
 title: "Build and verify the standalone macOS installer"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0039"]
 depends_on: []
 metadata: {"milestone_plan":{"id":"macos-installer","path":"docs/rfcs/plans/macos-installer/milestone-plan.json"}}
