@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0030"
 title: "Versioned findinmedia.chess-index.v1 SQLite views and JSON CLI contract"
-status: "Backlog"
+status: "Ready"
 rfcs: ["RFC-FIM-0020"]
 depends_on: ["FIM-0028"]
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
