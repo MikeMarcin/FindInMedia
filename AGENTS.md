@@ -11,7 +11,10 @@ The core decides. The host performs. Qt presents.
 - src/adapters/qt owns native widgets, models, actions and intent translation. It performs no I/O.
 - src/app and src/cli compose concrete capabilities.
 
-Use the system font, palette and style. Keep result and transcript pages bounded,
+Use the system font and native style. Colour comes from the built-in themes in
+`fim/appearance.hpp` (System by default, following the desktop), applied as one
+semantic palette; paint with palette roles and never add stylesheets or literal
+colours to a view. Keep result and transcript pages bounded,
 preserve selection by semantic identity, and keep SQLite connections on their
 owning worker. Use fixtures and disposable data directories for verification.
 Never silently open or migrate an unrecognized, foreign or legacy Rust SQLite

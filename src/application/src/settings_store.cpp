@@ -83,6 +83,17 @@ namespace fim {
 			values.PlaybackLeadInSeconds = integer(object, "playback_lead_in_seconds");
 			values.CaptionLanguage       = text(object, "caption_language");
 			values.ExportFormat          = text(object, "export_format");
+			// Files written before themes existed have no theme key and keep the System theme.
+			if (object.contains("theme")) {
+				values.Theme = text(object, "theme");
+			}
+			// Files written before thumbnails existed have no such key and keep them on.
+			if (object.contains("youtube_thumbnails")) {
+				if (!object.value("youtube_thumbnails").isBool()) {
+					throw error("Invalid YouTube thumbnails setting");
+				}
+				values.YoutubeThumbnails = object.value("youtube_thumbnails").toBool();
+			}
 			validate_settings(values);
 			result.Values = std::move(values);
 		} catch (const std::exception& failure) {
@@ -115,7 +126,9 @@ namespace fim {
 								  { "result_limit", static_cast<int>(aSettings.ResultLimit) },
 								  { "playback_lead_in_seconds", aSettings.PlaybackLeadInSeconds },
 								  { "caption_language", q(aSettings.CaptionLanguage) },
-								  { "export_format", q(aSettings.ExportFormat) } };
+								  { "export_format", q(aSettings.ExportFormat) },
+								  { "theme", q(aSettings.Theme) },
+								  { "youtube_thumbnails", aSettings.YoutubeThumbnails } };
 		const auto        bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
 		const auto        name  = q(aFilename);
 		if (!QDir().mkpath(QFileInfo(name).absolutePath())) {

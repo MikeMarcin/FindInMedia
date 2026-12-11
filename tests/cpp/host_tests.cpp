@@ -1,4 +1,5 @@
 #include "fim/accessibility.hpp"
+#include "fim/appearance.hpp"
 #include "fim/host.hpp"
 #include "fim/media_tools.hpp"
 #include "fim/models.hpp"
@@ -16,6 +17,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -38,6 +40,15 @@
 class host_tests final : public QObject
 {
 	Q_OBJECT
+	/// Writes an executable that prints one small solid JPEG, standing in for ffmpeg or curl.
+	static bool write_picture_tool(const QString& aDirectory, const QString& aName, QColor aColour)
+	{
+		const auto picture = aDirectory + "/" + aName + ".jpg";
+		QImage     image(32, 18, QImage::Format_RGB32);
+		image.fill(aColour);
+		QFile tool(aDirectory + "/" + aName);
+		return image.save(picture, "JPG", 95) && tool.open(QIODevice::WriteOnly) && tool.write("#!/bin/sh\ncat \"" + picture.toUtf8() + "\"\n") > 0 && tool.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+	}
 private slots:
 	void caption_variants()
 	{
@@ -65,9 +76,8 @@ private slots:
 		auto* query    = window.findChild<QLineEdit*>("search");
 		auto* mode     = window.findChild<QComboBox*>("searchMode");
 		auto* variants = window.findChild<QCheckBox*>("captionVariants");
-		auto* reason   = window.findChild<QLabel*>("captionVariantsReason");
 		auto* results  = window.findChild<QListView*>("results");
-		QVERIFY(query && mode && variants && reason && results);
+		QVERIFY(query && mode && variants && results);
 		QVERIFY(!variants->isEnabled());
 		QVERIFY(!variants->isChecked());
 		QCOMPARE(variants->accessibleName(), QString("Include caption variants"));
@@ -104,7 +114,7 @@ private slots:
 		mode->setCurrentIndex(1);
 		QVERIFY(!variants->isChecked());
 		QVERIFY(!variants->isEnabled());
-		QVERIFY(reason->text().contains("outside Exact phrase"));
+		QVERIFY(variants->toolTip().contains("outside Exact phrase"));
 		mode->setCurrentIndex(0);
 		query->setText("mips architecture");
 		QVERIFY(!variants->isEnabled());
@@ -143,6 +153,13 @@ private slots:
 		fim::settings values{ fim::search_mode::phrase, false, 25, 3, "pt-BR", "srt" };
 		fim::write_settings(name, values);
 		QCOMPARE(fim::read_settings(name).Values, values);
+		// Thumbnails are on unless the file says otherwise; the choice survives a round trip.
+		QVERIFY(fim::read_settings(name).Values.YoutubeThumbnails);
+		auto offline              = values;
+		offline.YoutubeThumbnails = false;
+		fim::write_settings(name, offline);
+		QVERIFY(!fim::read_settings(name).Values.YoutubeThumbnails);
+		fim::write_settings(name, values);
 		auto bytes = [&] {
 			QFile file(filename);
 			if (!file.open(QIODevice::ReadOnly)) {
@@ -374,6 +391,98 @@ private slots:
 		QVERIFY(dialog->isVisible());
 		QCOMPARE(host.settings().Values, fim::settings{ });
 		QVERIFY(!dialog->findChild<QLabel*>("settingsStatus")->text().isEmpty());
+		window.close();
+	}
+	void theme_presentation()
+	{
+		using fim::qt::theme_mode;
+		using fim::qt::theme_variant;
+		QTemporaryDir directory;
+		// A settings file written before themes existed keeps the System theme.
+		const QByteArray legacy("{\"version\":1,\"search_mode\":\"all_words\",\"search_as_you_type\":true,"
+								"\"result_limit\":100,\"playback_lead_in_seconds\":0,"
+								"\"caption_language\":\"en\",\"export_format\":\"md\"}");
+		QFile            legacyFile(directory.path() + "/settings.json");
+		QVERIFY(legacyFile.open(QIODevice::WriteOnly));
+		QCOMPARE(legacyFile.write(legacy), legacy.size());
+		legacyFile.close();
+		fim::host       host(directory.path().toStdString());
+		fim::qt::window window(host);
+		window.show();
+		QTRY_VERIFY_WITH_TIMEOUT(host.settings().Ready, 5000);
+		QVERIFY(host.settings().Error.empty());
+		QCOMPARE(host.settings().Values, fim::settings{ });
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::system);
+
+		// View > Theme applies to the whole application and saves at once.
+		auto* darkAction = window.findChild<QAction*>("themeAction_dark");
+		QVERIFY(darkAction);
+		darkAction->trigger();
+		QTRY_COMPARE_WITH_TIMEOUT(host.settings().Values.Theme, std::string("dark"), 5000);
+		QTRY_VERIFY_WITH_TIMEOUT(!host.settings().Busy, 5000);
+		const auto dark = fim::qt::builtin_theme_colors(theme_variant::dark);
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::dark);
+		QCOMPARE(QApplication::palette().color(QPalette::Window), dark.Surface);
+		QCOMPARE(QApplication::palette().color(QPalette::WindowText), dark.Text);
+		QVERIFY(darkAction->isChecked());
+		QCOMPARE(fim::read_settings(host.settings().Filename).Values.Theme, std::string("dark"));
+
+		// A tile in Settings previews at once; Cancel restores the saved theme and writes nothing.
+		auto* action = window.findChild<QAction*>("settingsAction");
+		action->trigger();
+		QPointer<QDialog> dialog = window.findChild<QDialog*>("settingsWindow");
+		QVERIFY(dialog);
+		auto* strip   = dialog->findChild<QWidget*>("themeStrip");
+		auto* buttons = dialog->findChild<QDialogButtonBox*>("settingsButtons");
+		QVERIFY(strip && buttons);
+		QVERIFY(!buttons->button(QDialogButtonBox::Apply)->isEnabled());
+		QTest::keyClick(strip, Qt::Key_Left);
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::dark); // Moving focus alone chooses nothing.
+		QTest::keyClick(strip, Qt::Key_Return);
+		const auto light = fim::qt::builtin_theme_colors(theme_variant::light);
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::light);
+		QCOMPARE(QApplication::palette().color(QPalette::Window), light.Surface);
+		QCOMPARE(host.settings().Values.Theme, std::string("dark"));
+		QVERIFY(buttons->button(QDialogButtonBox::Apply)->isEnabled());
+		buttons->button(QDialogButtonBox::Cancel)->click();
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::dark);
+		QCOMPARE(QApplication::palette().color(QPalette::Window), dark.Surface);
+		QCOMPARE(fim::read_settings(host.settings().Filename).Values.Theme, std::string("dark"));
+
+		// Save keeps the chosen theme and the View menu follows it.
+		action->trigger();
+		QTRY_VERIFY(dialog.isNull());
+		dialog = window.findChild<QDialog*>("settingsWindow");
+		QVERIFY(dialog);
+		strip   = dialog->findChild<QWidget*>("themeStrip");
+		buttons = dialog->findChild<QDialogButtonBox*>("settingsButtons");
+		QTest::keyClick(strip, Qt::Key_Right, Qt::NoModifier);
+		QTest::keyClick(strip, Qt::Key_Right, Qt::NoModifier);
+		QTest::keyClick(strip, Qt::Key_Right, Qt::NoModifier);
+		QTest::keyClick(strip, Qt::Key_Space);
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::high_contrast_dark);
+		buttons->button(QDialogButtonBox::Save)->click();
+		QTRY_VERIFY_WITH_TIMEOUT(dialog.isNull(), 5000);
+		QCOMPARE(host.settings().Values.Theme, std::string("high_contrast_dark"));
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::high_contrast_dark);
+		QCOMPARE(QApplication::palette().color(QPalette::Window),
+				 fim::qt::builtin_theme_colors(theme_variant::high_contrast_dark).Surface);
+		QVERIFY(window.findChild<QAction*>("themeAction_high_contrast_dark")->isChecked());
+		QVERIFY(!darkAction->isChecked());
+
+		// Restore Defaults drafts the System theme like every other default.
+		action->trigger();
+		dialog = window.findChild<QDialog*>("settingsWindow");
+		QVERIFY(dialog);
+		buttons = dialog->findChild<QDialogButtonBox*>("settingsButtons");
+		buttons->button(QDialogButtonBox::RestoreDefaults)->click();
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::system);
+		QCOMPARE(host.settings().Values.Theme, std::string("high_contrast_dark"));
+		buttons->button(QDialogButtonBox::Save)->click();
+		QTRY_VERIFY_WITH_TIMEOUT(dialog.isNull(), 5000);
+		QCOMPARE(host.settings().Values, fim::settings{ });
+		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::system);
+		QVERIFY(window.findChild<QAction*>("themeAction_system")->isChecked());
 		window.close();
 	}
 	void sidecar_import()
@@ -638,6 +747,8 @@ private slots:
 		const auto    tool    = directory.path() + "/yt-dlp";
 		QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/../cpp/youtube_fixture.py", tool));
 		QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+		// A stand-in for curl, so the imported video's thumbnail never comes from the network.
+		QVERIFY(write_picture_tool(directory.path(), "curl", Qt::darkCyan));
 		qputenv("PATH", directory.path().toUtf8() + ":" + oldPath);
 		fim::host       host((directory.path() + "/data").toStdString());
 		fim::qt::window window(host);
@@ -674,6 +785,163 @@ private slots:
 		QTest::keyClick(query, Qt::Key_Return);
 		QTRY_COMPARE_WITH_TIMEOUT(window.findChild<QListView*>("results")->model()->rowCount(), 1,
 								  5000);
+		// The thumbnail is fetched once through the stand-in and kept in the library folder.
+		QTRY_COMPARE_WITH_TIMEOUT(
+			QDir(directory.path() + "/data/thumbnails").entryList({ "*.jpg" }, QDir::Files).size(), 1, 5000);
+		qputenv("PATH", oldPath);
+	}
+	void media_pictures()
+	{
+		QTemporaryDir directory;
+		QVERIFY(directory.isValid());
+		QVERIFY(write_picture_tool(directory.path(), "reader", Qt::red));
+		const auto reader = (directory.path() + "/reader").toStdString();
+		const auto clip   = (directory.path() + "/clip.mp4").toStdString();
+		{
+			QFile file(QString::fromStdString(clip));
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write("not really a video");
+		}
+		// Frames come from linked local files only.
+		const auto frame = fim::capture_frame(clip, 1500, { }, reader);
+		QVERIFY(QImage::fromData(QByteArray::fromStdString(frame), "JPG").width() == 32);
+		QVERIFY(fim::capture_frame(clip + ".missing", 0, { }, reader).empty());
+		QVERIFY(fim::capture_frame("https://www.youtube.com/watch?v=abcdefghijk", 0, { }, reader).empty());
+		QVERIFY(fim::capture_frame("", 0, { }, reader).empty());
+		std::stop_source stopped;
+		stopped.request_stop();
+		QVERIFY(fim::capture_frame(clip, 0, stopped.get_token(), reader).empty());
+		// A tool that writes anything but a JPEG yields no picture.
+		QFile junk(directory.path() + "/junk");
+		QVERIFY(junk.open(QIODevice::WriteOnly));
+		junk.write("#!/bin/sh\necho not a picture\n");
+		junk.close();
+		QVERIFY(junk.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+		QVERIFY(fim::capture_frame(clip, 0, { }, (directory.path() + "/junk").toStdString()).empty());
+
+		// A YouTube thumbnail is fetched only when allowed, then kept and reused without a fetch.
+		const auto cache = std::filesystem::path((directory.path() + "/thumbnails").toStdString());
+		const auto video = std::string("https://youtu.be/abcdefghijk");
+		QVERIFY(fim::youtube_thumbnail(video, cache, false, { }, reader).empty());
+		QVERIFY(!QFile::exists(directory.path() + "/thumbnails/abcdefghijk.jpg"));
+		QVERIFY(fim::youtube_thumbnail("https://example.test/watch?v=abcdefghijk", cache, true, { }, reader).empty());
+		QVERIFY(fim::youtube_thumbnail(clip, cache, true, { }, reader).empty());
+		const auto fetched = fim::youtube_thumbnail(video, cache, true, { }, reader);
+		QVERIFY(!fetched.empty());
+		QVERIFY(QFile::exists(directory.path() + "/thumbnails/abcdefghijk.jpg"));
+		QCOMPARE(fim::youtube_thumbnail(video, cache, false, { }, (directory.path() + "/junk").toStdString()), fetched);
+	}
+	void media_presentation()
+	{
+		QTemporaryDir directory;
+		QVERIFY(directory.isValid());
+		const auto oldPath = qgetenv("PATH");
+		// A stand-in for ffmpeg: every frame is one red picture.
+		QVERIFY(write_picture_tool(directory.path(), "ffmpeg", Qt::red));
+		qputenv("PATH", directory.path().toUtf8() + ":" + oldPath);
+		const auto clip = directory.path() + "/talk.mp4";
+		{
+			QFile file(clip);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write("not really a video");
+		}
+		const auto data = directory.path() + "/data";
+		{
+			fim::host       host(data.toStdString());
+			fim::qt::window window(host);
+			window.resize(1100, 720);
+			window.show();
+			QTRY_VERIFY_WITH_TIMEOUT(host.settings().Ready, 5000);
+			// An empty library offers the ways in, and none of the paging or scope controls.
+			auto* first = window.findChild<QPushButton*>("emptyImportFiles");
+			QVERIFY(first);
+			QTRY_VERIFY_WITH_TIMEOUT(first->isVisible(), 5000);
+			QVERIFY(window.findChild<QPushButton*>("emptyImportYoutube")->isVisible());
+			QVERIFY(!window.findChild<QComboBox*>("sourceScopes")->isVisible());
+			QVERIFY(!window.findChild<QPushButton*>("allMedia")->isVisible());
+			QVERIFY(!window.findChild<QWidget*>("momentPreview")->isVisible());
+			QVERIFY(window.findChild<QLabel*>("contextHint")->isVisible());
+		}
+		{
+			fim::library library((data + "/library.sqlite3").toStdString());
+			library.import_track({ "linked", "Linked talk", clip.toStdString() },
+								 { { { 0, 1000, 2000, "the release was rolled back" }, { 1, 9000, 9500, "then we shipped again" } }, { } });
+			library.import_track({ "words", "Words only", "" }, { { { 0, 3000, 4000, "a release note" } }, { } });
+		}
+		fim::host                            host(data.toStdString());
+		std::vector<fim::preview_projection> pictures;
+		connect(&host, &fim::host::preview_changed, this,
+				[&pictures](const fim::preview_projection& aPicture) { pictures.push_back(aPicture); });
+		fim::qt::window window(host);
+		window.resize(1100, 720);
+		window.show();
+		QTRY_VERIFY_WITH_TIMEOUT(host.settings().Ready, 5000);
+		auto* library = window.findChild<QListView*>("library");
+		auto* results = window.findChild<QListView*>("results");
+		auto* preview = window.findChild<QWidget*>("momentPreview");
+		auto* query   = window.findChild<QLineEdit*>("search");
+		auto* scope   = window.findChild<QLabel*>("scope");
+		auto* all     = window.findChild<QPushButton*>("allMedia");
+		QVERIFY(library && results && preview && query && scope && all);
+		QTRY_COMPARE_WITH_TIMEOUT(library->model()->rowCount(), 2, 5000);
+		QVERIFY(!window.findChild<QPushButton*>("emptyImportFiles")->isVisible());
+		// The library asks for the linked item's poster frame; captions alone ask for nothing.
+		QTRY_VERIFY_WITH_TIMEOUT(!pictures.empty(), 5000);
+		QCOMPARE(pictures.front().Uri, clip.toStdString());
+		QVERIFY(!pictures.front().Image.empty());
+		const auto red = [](const QImage& aImage, QPoint aAt) {
+			const auto pixel = aImage.pixelColor(aAt);
+			return pixel.red() > 200 && pixel.green() < 60 && pixel.blue() < 60;
+		};
+		int linkedRow = -1;
+		for (int row = 0; row < library->model()->rowCount(); ++row) {
+			if (library->model()->index(row, 0).data().toString().contains("Linked talk")) {
+				linkedRow = row;
+			}
+		}
+		QVERIFY(linkedRow >= 0);
+		const auto linkedRect = library->visualRect(library->model()->index(linkedRow, 0));
+		const auto wordsRect  = library->visualRect(library->model()->index(1 - linkedRow, 0));
+		QTRY_VERIFY_WITH_TIMEOUT(
+			red(library->viewport()->grab().toImage(), linkedRect.topLeft() + QPoint(20, linkedRect.height() / 2)), 5000);
+		QVERIFY(!red(library->viewport()->grab().toImage(), wordsRect.topLeft() + QPoint(20, wordsRect.height() / 2)));
+
+		// A result shows the frame of its own moment, and selecting it shows that moment large.
+		query->setText("release");
+		QTest::keyClick(query, Qt::Key_Return);
+		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 2, 5000);
+		QVERIFY(!all->isVisible());
+		int linkedHit = -1;
+		for (int row = 0; row < results->model()->rowCount(); ++row) {
+			if (results->model()->index(row, 0).data(Qt::AccessibleTextRole).toString().contains("Linked talk")) {
+				linkedHit = row;
+			}
+		}
+		QVERIFY(linkedHit >= 0);
+		results->setCurrentIndex(results->model()->index(linkedHit, 0));
+		QTRY_VERIFY_WITH_TIMEOUT(preview->isVisible(), 5000);
+		QTRY_VERIFY_WITH_TIMEOUT(red(preview->grab().toImage(), QPoint(preview->width() / 2, 12)), 5000);
+		QCOMPARE(preview->accessibleName(), QString("Play from 00:00:01"));
+		const auto hitRect = results->visualRect(results->model()->index(linkedHit, 0));
+		QTRY_VERIFY_WITH_TIMEOUT(red(results->viewport()->grab().toImage(), hitRect.topLeft() + QPoint(24, 24)), 5000);
+		bool asked{ };
+		for (const auto& picture : pictures) {
+			asked = asked || (picture.Uri == clip.toStdString() && picture.Time == 1000);
+		}
+		QVERIFY(asked);
+		// Captions with no linked media have no picture to show: the preview gives its room to the transcript.
+		results->setCurrentIndex(results->model()->index(1 - linkedHit, 0));
+		QTRY_VERIFY_WITH_TIMEOUT(!preview->isVisible(), 5000);
+		QVERIFY(window.findChild<QTableView*>("transcript")->isVisible());
+
+		// Narrowing to one item names the scope and offers the way back; leaving it removes the line.
+		library->setCurrentIndex(library->model()->index(linkedRow, 0));
+		QTRY_VERIFY_WITH_TIMEOUT(all->isVisible(), 5000);
+		QCOMPARE(scope->text(), QString("In Linked talk"));
+		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 1, 5000);
+		all->click();
+		QVERIFY(!all->isVisible());
+		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 2, 5000);
 		qputenv("PATH", oldPath);
 	}
 	void youtube_port()

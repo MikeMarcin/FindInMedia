@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -36,6 +37,38 @@ namespace fim {
 		{
 			return (aC >= 'a' && aC <= 'z') || (aC >= 'A' && aC <= 'Z') || (aC >= '0' && aC <= '9') || aC == '_' || aC == '-';
 		}
+		constexpr qsizetype image_limit = 2 * 1024 * 1024;
+		bool                jpeg(const QByteArray& aBytes)
+		{
+			return aBytes.size() > 3 && aBytes.size() <= image_limit && static_cast<unsigned char>(aBytes[0]) == 0xFF && static_cast<unsigned char>(aBytes[1]) == 0xD8;
+		}
+		/// Runs a tool that writes one image to standard output; empty on failure, timeout, overflow or stop.
+		QByteArray read_image(const QString& aProgram, const QStringList& aArguments, std::stop_token aStop)
+		{
+			QProcess process;
+			isolate_process(process);
+			process.setProcessChannelMode(QProcess::SeparateChannels);
+			process.setStandardErrorFile(QProcess::nullDevice());
+			process.start(aProgram, aArguments);
+			if (!process.waitForStarted(3000)) {
+				return { };
+			}
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			QByteArray image;
+			while (process.state() != QProcess::NotRunning) {
+				process.waitForFinished(40);
+				image += process.readAllStandardOutput();
+				if (aStop.stop_requested() || image.size() > image_limit || std::chrono::steady_clock::now() >= deadline) {
+					kill_process_tree(process);
+					return { };
+				}
+			}
+			image += process.readAllStandardOutput();
+			if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0 || !jpeg(image)) {
+				return { };
+			}
+			return image;
+		}
 		void check_download_files(const QString& aDirectory)
 		{
 			const auto entries = QDir(aDirectory).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
@@ -56,7 +89,8 @@ namespace fim {
 	} // namespace
 	media_tools discover_media_tools()
 	{
-		return { find_tool("yt-dlp").toStdString(), find_tool("ffplay").toStdString() };
+		return { find_tool("yt-dlp").toStdString(), find_tool("ffplay").toStdString(), find_tool("ffmpeg").toStdString(),
+				 find_tool("curl").toStdString() };
 	}
 	std::string canonical_youtube_url(std::string_view aInput)
 	{
@@ -174,6 +208,62 @@ namespace fim {
 		const auto file = (directory.path() + "/" + files.front()).toStdString();
 		return { canonical, title,
 				 parse_captions(read_caption_file(std::filesystem::path(file)), caption_format::vtt) };
+	}
+	std::string capture_frame(std::string_view aUri, milliseconds aTime, std::stop_token aStop, std::string aProgram)
+	{
+		// Only linked local files have frames to read; web sources are never fetched here.
+		if (aUri.empty() || aUri.size() > 4096 || aUri.find("://") != std::string_view::npos || aStop.stop_requested()) {
+			return { };
+		}
+		const auto path = std::filesystem::path(
+			std::u8string(reinterpret_cast<const char8_t*>(aUri.data()), aUri.size()));
+		std::error_code ignored;
+		if (!std::filesystem::is_regular_file(path, ignored)) {
+			return { };
+		}
+		const auto executable = aProgram.empty() ? find_tool("ffmpeg") : q(aProgram);
+		if (executable.isEmpty()) {
+			return { };
+		}
+		const auto seconds = QString::number(static_cast<double>(std::clamp<milliseconds>(aTime, 0, 604'800'000)) / 1000.0, 'f', 3);
+		return read_image(executable, { "-nostdin", "-hide_banner", "-loglevel", "error", "-ss", seconds, "-i", q(aUri), "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=480:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "pipe:1" }, aStop)
+			.toStdString();
+	}
+	std::string youtube_thumbnail(std::string_view aUri, const std::filesystem::path& aCache, bool aFetch,
+								  std::stop_token aStop, std::string aProgram)
+	{
+		if (!aUri.starts_with("https://") || aStop.stop_requested()) {
+			return { };
+		}
+		std::string id;
+		try {
+			id = canonical_youtube_url(aUri).substr(32);
+		} catch (const error&) {
+			return { };
+		}
+		const auto directory = QString::fromStdU16String(aCache.u16string());
+		const auto name      = directory + "/" + q(id) + ".jpg";
+		if (QFile kept(name); kept.size() <= image_limit && kept.open(QIODevice::ReadOnly)) {
+			if (const auto bytes = kept.readAll(); jpeg(bytes)) {
+				return bytes.toStdString();
+			}
+		}
+		const auto executable = aProgram.empty() ? find_tool("curl") : q(aProgram);
+		if (!aFetch || executable.isEmpty()) {
+			return { };
+		}
+		const auto image = read_image(executable, { "--disable", "--silent", "--fail", "--proto", "=https", "--max-redirs", "0", "--max-time", "8", "--max-filesize", QString::number(image_limit), "--output", "-", "https://i.ytimg.com/vi/" + q(id) + "/mqdefault.jpg" }, aStop);
+		if (image.isEmpty()) {
+			return { };
+		}
+		// Keeping the picture is best effort; a read-only library still shows it for this session.
+		if (QDir().mkpath(directory)) {
+			QSaveFile file(name);
+			if (file.open(QIODevice::WriteOnly) && file.write(image) == image.size()) {
+				file.commit();
+			}
+		}
+		return image.toStdString();
 	}
 	std::string open_playback(std::string_view aUri, milliseconds aTime)
 	{

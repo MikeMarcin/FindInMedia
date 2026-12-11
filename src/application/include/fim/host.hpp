@@ -41,6 +41,10 @@ namespace fim {
 		void open_media(media_id aMedia, milliseconds aTime);
 		/// \brief Opens a source URI in the player at a time.
 		void open_source(std::string aUri, milliseconds aTime);
+		/// \brief Reads still frames of linked local media, at most 48 per call; each arrives through preview_changed.
+		///
+		/// A newer call supersedes the frames an older call has not read yet.
+		void load_previews(std::vector<preview_request> aRequests);
 		/// \brief Cancels the pending import, export or batch.
 		void cancel_operation();
 		/// \brief The directory that holds the library.
@@ -64,6 +68,7 @@ namespace fim {
 		void collections_changed(const fim::collections_projection& aProjection);
 		void caption_batch_changed(const fim::caption_batch& aBatch);
 		void settings_changed(const fim::settings_projection& aProjection);
+		void preview_changed(const fim::preview_projection& aPreview);
 
 	private:
 		struct impl;

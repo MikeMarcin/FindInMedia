@@ -137,6 +137,8 @@ private slots:
 		fim::host       host(directory.path().toStdString());
 		fim::qt::window main(host);
 		main.show();
+		// The window creates the caption library on first open; a study that reads it mid-creation is refused as foreign.
+		QTRY_COMPARE_WITH_TIMEOUT(main.findChild<QLabel*>("status")->text(), QString("Library ready"), 5000);
 		auto* action = main.findChild<QAction*>("chessStudyAction");
 		QVERIFY(action);
 		action->trigger();

@@ -116,6 +116,13 @@ int main()
 	settings              = { };
 	settings.ExportFormat = "html";
 	CHECK(rejects([&] { fim::validate_settings(settings); }));
+	settings       = { };
+	settings.Theme = "neon";
+	CHECK(rejects([&] { fim::validate_settings(settings); }));
+	for (const auto* theme : { "system", "light", "dark", "high_contrast_system", "high_contrast_light", "high_contrast_dark" }) {
+		settings.Theme = theme;
+		fim::validate_settings(settings);
+	}
 	const auto preferences = imports.begin(fim::channel::settings);
 	CHECK(imports.begin(fim::channel::settings).Generation == 0);
 	CHECK(imports.complete(preferences));

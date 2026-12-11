@@ -56,7 +56,11 @@ namespace fim {
 		int         PlaybackLeadInSeconds{ };
 		std::string CaptionLanguage{ "en" };
 		std::string ExportFormat{ "md" };
-		bool        operator==(const settings&) const = default;
+		/// Theme id: system, light, dark, high_contrast_system, high_contrast_light or high_contrast_dark.
+		std::string Theme{ "system" };
+		/// Whether thumbnails of YouTube videos may be fetched; thumbnails already kept are shown either way.
+		bool YoutubeThumbnails{ true };
+		bool operator==(const settings&) const = default;
 	};
 
 	/// \brief Whether a caption language code is 2 to 16 letters, digits and inner hyphens.
@@ -181,6 +185,7 @@ namespace fim {
 		settings,
 		discovery,
 		collections,
+		previews,
 		count
 	};
 	/// \brief Identifies one request on a channel so stale completions can be discarded.

@@ -63,6 +63,7 @@ namespace fim {
 		worker                          Reads;
 		worker                          Writes;
 		worker                          Preferences;
+		worker                          Previews;
 		settings_projection             Settings;
 		std::string                     LastQuery;
 		search_mode                     LastMode{ search_mode::all_words };
@@ -183,6 +184,7 @@ namespace fim {
 		Impl->Reads.shutdown();
 		Impl->Writes.shutdown();
 		Impl->Preferences.shutdown();
+		Impl->Previews.shutdown();
 	}
 	std::string host::data_directory() const
 	{
@@ -207,7 +209,7 @@ namespace fim {
 				const auto tools  = discover_media_tools();
 				return settings_projection{ stored.Values, true, false,
 											stored.Writable, stored.Error, filename,
-											tools.Downloader, tools.Player };
+											tools.Downloader, tools.Player, tools.Frames, tools.Fetcher };
 			},
 			[](host& aHost, settings_projection aResult, std::string aError) {
 				if (!aError.empty()) {
@@ -280,6 +282,8 @@ namespace fim {
 				if (aError.empty()) {
 					current.Downloader = std::move(aTools.Downloader);
 					current.Player     = std::move(aTools.Player);
+					current.Frames     = std::move(aTools.Frames);
+					current.Fetcher    = std::move(aTools.Fetcher);
 				} else {
 					current.Error = std::move(aError);
 				}
@@ -604,6 +608,36 @@ namespace fim {
 						{ aHost.Impl->Session.pending(channel::mutation), true, e.what() });
 				}
 			});
+	}
+	void host::load_previews(std::vector<preview_request> aRequests)
+	{
+		Q_ASSERT(QThread::currentThread() == thread());
+		if (aRequests.size() > 48) {
+			aRequests.resize(48);
+		}
+		// Frames come from files only, so this lane needs no database connection and never blocks a search.
+		const QPointer<host> guard(this);
+		const auto           thumbnails = path(Impl->Directory) / "thumbnails";
+		const bool           fetch      = Impl->Settings.Ready && Impl->Settings.Values.YoutubeThumbnails;
+		Impl->Previews.submit(channel::previews, [guard, thumbnails, fetch, requests = std::move(aRequests)](std::stop_token aStop) {
+			for (const auto& request : requests) {
+				if (aStop.stop_requested()) {
+					return;
+				}
+				preview_projection preview{ request.Uri, request.Time, { } };
+				try {
+					preview.Image = request.Uri.starts_with("https://")
+						? youtube_thumbnail(request.Uri, thumbnails, fetch, aStop)
+						: capture_frame(request.Uri, request.Time, aStop);
+				} catch (const std::exception&) {
+					preview.Image.clear();
+				}
+				if (aStop.stop_requested()) {
+					return;
+				}
+				post(guard, [preview = std::move(preview)](host& aHost) { emit aHost.preview_changed(preview); });
+			}
+		});
 	}
 	void host::cancel_operation()
 	{

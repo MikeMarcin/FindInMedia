@@ -547,6 +547,10 @@ namespace fim {
 		if (aSettings.ExportFormat != "md" && aSettings.ExportFormat != "txt" && aSettings.ExportFormat != "vtt" && aSettings.ExportFormat != "srt") {
 			throw error("Export format must be txt, md, vtt or srt");
 		}
+		if (aSettings.Theme != "system" && aSettings.Theme != "light" && aSettings.Theme != "dark" && aSettings.Theme != "high_contrast_system"
+			&& aSettings.Theme != "high_contrast_light" && aSettings.Theme != "high_contrast_dark") {
+			throw error("Choose one of the built-in themes");
+		}
 	}
 	milliseconds playback_start(milliseconds aTimestamp, int aLeadInSeconds)
 	{

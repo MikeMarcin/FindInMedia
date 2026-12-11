@@ -53,6 +53,20 @@ namespace fim {
 		std::size_t             Offset{ };
 		std::string             Error;
 	};
+	/// \brief Asks for one still frame of a linked local media file.
+	struct preview_request
+	{
+		std::string  Uri;
+		milliseconds Time{ };
+		bool         operator==(const preview_request&) const = default;
+	};
+	/// \brief A still frame of linked media; Image holds encoded JPEG bytes, or is empty when no picture exists.
+	struct preview_projection
+	{
+		std::string  Uri;
+		milliseconds Time{ };
+		std::string  Image;
+	};
 	/// \brief Current settings and the state of the settings file and tools.
 	struct settings_projection
 	{
@@ -64,6 +78,8 @@ namespace fim {
 		std::string Filename;
 		std::string Downloader;
 		std::string Player;
+		std::string Frames;
+		std::string Fetcher;
 	};
 } // namespace fim
 

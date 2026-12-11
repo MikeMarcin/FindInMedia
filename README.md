@@ -19,8 +19,17 @@ Select a timestamped result to read the surrounding transcript. Export the retai
 transcript as text, Markdown, VTT or SRT. Reimporting a source replaces its captions
 atomically and keeps its identity.
 
-The desktop uses native widgets, the system font and palette, keyboard shortcuts,
-and accessible controls. Searches and imports run on workers. Results, library
+The desktop leads with the media: library items and search results show a
+picture, and the selected moment appears large above its transcript — press it to
+play from there. A local video linked to its captions shows the frame at each
+moment, read with `ffmpeg`. A YouTube video shows its thumbnail, fetched once with
+`curl` from YouTube's image server and kept in the library's `thumbnails` folder;
+turn that off under Settings ▸ YouTube import ▸ Show video thumbnails. Captions
+with no linked media show a caption mark instead. Without `ffmpeg` or `curl` the
+pictures are simply absent; nothing else changes.
+
+The desktop uses native widgets, the system font, keyboard shortcuts and
+accessible controls, in a theme you choose. Searches and imports run on workers. Results, library
 pages and transcript context are bounded; stale completions cannot replace a newer
 search.
 
@@ -28,8 +37,13 @@ Open Settings with Cmd+, on macOS or Ctrl+, on other platforms. On macOS it is
 in the application menu; elsewhere it is in Edit. Set the default matching mode,
 search as you type, maximum results (1–100), playback lead-in (0–30 seconds),
 YouTube caption language and transcript export format. Settings also shows the
-library folder and detected yt-dlp/ffplay paths, with Open folder and Refresh tools
-actions. Appearance follows your operating system.
+library folder and detected yt-dlp, ffplay, ffmpeg and curl paths, with Open Folder and Refresh
+actions. Type in the Settings search field to jump to any setting.
+
+Appearance follows your operating system until you pick a theme: System, Light,
+Dark, and a high-contrast version of each. Choose one under Settings ▸ Appearance,
+where it previews on the whole application before you save, or from View ▸ Theme,
+which applies and saves at once.
 
 Apply saves preferences and keeps the window open; Save also closes it. Cancel
 discards changes since the last save. Restore Defaults edits the draft, so you

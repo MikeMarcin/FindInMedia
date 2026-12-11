@@ -1,57 +1,186 @@
 #include "fim/settings_window.hpp"
 #include "fim/accessibility.hpp"
+#include "fim/appearance.hpp"
 #include "fim/models.hpp"
+#include "fim/ui_kit.hpp"
 
 #include <QAccessible>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 
 namespace fim::qt {
 	namespace {
-		QLabel* note(const QString& aText, QWidget* aParent)
+		constexpr int   kSidebarWidth = 196;
+		constexpr QSize kThemeTile(176, 104);
+
+		/// A miniature of the main window in one variant: search field, results with one selected, transcript.
+		void paint_window_preview(QPainter& aPainter, const QRect& aFrame, const theme_colors& aColors)
 		{
-			auto* label = new QLabel(aText, aParent);
-			label->setTextFormat(Qt::PlainText);
-			label->setWordWrap(true);
-			return label;
+			const QColor hairline = blend(aColors.Surface, aColors.Text, 0.18);
+			const QColor muted    = blend(aColors.Surface, aColors.Text, 0.5);
+			aPainter.fillRect(aFrame, aColors.Surface);
+			aPainter.setPen(QPen(hairline, 1.0));
+			aPainter.setBrush(aColors.Base);
+			aPainter.drawRoundedRect(QRectF(aFrame.left() + 10.5, aFrame.top() + 9.5, aFrame.width() - 52.0, 13.0), 3.0, 3.0);
+			aPainter.setPen(Qt::NoPen);
+			aPainter.setBrush(aColors.Accent);
+			aPainter.drawRoundedRect(QRectF(aFrame.right() - 35.0, aFrame.top() + 10.0, 26.0, 13.0), 3.0, 3.0);
+			aPainter.setBrush(muted);
+			aPainter.drawRoundedRect(QRectF(aFrame.left() + 15.0, aFrame.top() + 15.0, 34.0, 3.0), 1.5, 1.5);
+
+			const int   top = aFrame.top() + 32;
+			const QRect list(aFrame.left() + 10, top, 34, aFrame.bottom() - top - 8);
+			for (int row = 0; row < 4; ++row) {
+				aPainter.setBrush(row == 0 ? aColors.Text : muted);
+				aPainter.drawRoundedRect(QRectF(list.left(), list.top() + 3.0 + (row * 11.0), row == 2 ? 22.0 : 30.0, 3.0), 1.5, 1.5);
+			}
+
+			const QRect results(list.right() + 10, top, 66, list.height());
+			aPainter.fillRect(results, aColors.Base);
+			const int rowHeight = results.height() / 3;
+			for (int row = 0; row < 3; ++row) {
+				const QRect line(results.left(), results.top() + (row * rowHeight), results.width(), rowHeight);
+				const bool  selected = row == 0;
+				if (selected) {
+					aPainter.fillRect(line, aColors.Selection);
+				}
+				const QColor ink = selected && contrast_ratio(aColors.Base, aColors.Selection) > contrast_ratio(aColors.BaseText, aColors.Selection) ? aColors.Base : aColors.BaseText;
+				aPainter.setBrush(selected ? ink : aColors.Accent);
+				aPainter.drawRoundedRect(QRectF(line.left() + 5.0, line.top() + 5.0, 14.0, 3.0), 1.5, 1.5);
+				aPainter.setBrush(ink);
+				aPainter.drawRoundedRect(QRectF(line.left() + 5.0, line.top() + 11.0, line.width() - 12.0, 2.5), 1.25, 1.25);
+				aPainter.drawRoundedRect(QRectF(line.left() + 5.0, line.top() + 16.0, line.width() - 26.0, 2.5), 1.25, 1.25);
+			}
+
+			const QRect transcript(results.right() + 9, top, aFrame.right() - results.right() - 18, list.height());
+			for (int row = 0; row < 5; ++row) {
+				aPainter.setBrush(aColors.Accent);
+				aPainter.drawRoundedRect(QRectF(transcript.left(), transcript.top() + 3.0 + (row * 11.0), 8.0, 3.0), 1.5, 1.5);
+				aPainter.setBrush(row == 1 ? aColors.Text : muted);
+				aPainter.drawRoundedRect(QRectF(transcript.left() + 12.0, transcript.top() + 3.0 + (row * 11.0), transcript.width() - (row % 2 == 0 ? 14.0 : 22.0), 3.0), 1.5, 1.5);
+			}
 		}
-		QLineEdit* read_only(const QString& aName, QWidget* aParent)
+
+		void paint_theme_tile(QPainter& aPainter, const QRect& aFrame, theme_mode aMode)
 		{
-			auto* field = new QLineEdit(aParent);
-			field->setObjectName(aName);
-			field->setReadOnly(true);
-			return field;
+			paint_window_preview(aPainter, aFrame, builtin_theme_colors(resolve_theme_variant(aMode, false)));
+			if (!follows_system(aMode)) {
+				return;
+			}
+			// A system mode shows both of its variants, split on the diagonal by clipping alone.
+			QPainterPath lower;
+			lower.moveTo(aFrame.right() + 1.0, aFrame.top());
+			lower.lineTo(aFrame.right() + 1.0, aFrame.bottom() + 1.0);
+			lower.lineTo(aFrame.left(), aFrame.bottom() + 1.0);
+			lower.closeSubpath();
+			aPainter.save();
+			aPainter.setClipPath(lower, Qt::IntersectClip);
+			paint_window_preview(aPainter, aFrame, builtin_theme_colors(resolve_theme_variant(aMode, true)));
+			aPainter.restore();
+		}
+
+		QString theme_caption(theme_mode aMode)
+		{
+			if (follows_system(aMode)) {
+				return system_is_dark() ? "Follows the desktop · dark now" : "Follows the desktop · light now";
+			}
+			if (aMode == theme_mode::light) {
+				return "Soft white";
+			}
+			return aMode == theme_mode::dark ? "Charcoal" : "Maximum contrast";
+		}
+
+		QString mode_id(theme_mode aMode)
+		{
+			return q(theme_mode_id(aMode));
 		}
 	} // namespace
 	struct settings_window::impl
 	{
-		settings_window*  Window;
-		host&             Host;
-		QTabWidget*       Tabs;
-		QComboBox*        Mode;
-		QCheckBox*        LiveSearch;
-		QSpinBox*         Limit;
-		QSpinBox*         LeadIn;
-		QLineEdit*        Language;
-		QComboBox*        Format;
-		QLineEdit*        Filename;
-		QLineEdit*        Downloader;
-		QLineEdit*        Player;
-		QLabel*           Status;
-		QDialogButtonBox* Buttons;
-		QPushButton*      Refresh;
-		bool              Loaded{ };
-		bool              Submitting{ };
-		bool              CloseAfterSave{ };
+		struct search_entry
+		{
+			QString  Label;
+			QString  Location;
+			int      Page{ };
+			QWidget* Target{ };
+		};
+		settings_window*          Window;
+		host&                     Host;
+		QLineEdit*                SearchEdit;
+		QStackedWidget*           SidebarStack;
+		QListWidget*              PageList;
+		QListWidget*              ResultList;
+		QStackedWidget*           Pages;
+		std::vector<search_entry> SearchIndex;
+		QComboBox*                Mode;
+		QCheckBox*                LiveSearch;
+		QCheckBox*                Thumbnails;
+		QSpinBox*                 Limit;
+		QSpinBox*                 LeadIn;
+		QLineEdit*                Language;
+		QComboBox*                Format;
+		QLabel*                   Filename;
+		QLabel*                   Downloader;
+		QLabel*                   Player;
+		QLabel*                   Frames;
+		QLabel*                   Fetcher;
+		tile_strip*               Themes;
+		QLabel*                   Status;
+		QDialogButtonBox*         Buttons;
+		QPushButton*              Refresh;
+		bool                      Loaded{ };
+		bool                      Submitting{ };
+		bool                      CloseAfterSave{ };
+
+		void add_page(const QString& aTitle, std::initializer_list<settings_card*> aCards, const QString& aLede = { })
+		{
+			auto* page   = new QWidget(Pages);
+			auto* layout = new QVBoxLayout(page);
+			layout->setContentsMargins(20, kCardInset, 20, kCardInset);
+			layout->setSpacing(kCardGap);
+			auto* title = new QLabel(aTitle, page);
+			style_page_title(title);
+			layout->addWidget(title);
+			if (!aLede.isEmpty()) {
+				auto* lede = new QLabel(aLede, page);
+				lede->setTextFormat(Qt::PlainText);
+				lede->setWordWrap(true);
+				style_muted(lede);
+				layout->addWidget(lede);
+			}
+			const int pageIndex = Pages->count();
+			for (auto* card : aCards) {
+				card->setParent(page);
+				layout->addWidget(card);
+				for (const auto& row : card->rows()) {
+					SearchIndex.push_back({ row.Label, aTitle + " · " + card->title(), pageIndex, row.Target });
+				}
+			}
+			layout->addStretch(1);
+			auto* scroller = new QScrollArea(Pages);
+			scroller->setFrameShape(QFrame::NoFrame);
+			scroller->setWidgetResizable(true);
+			scroller->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+			scroller->setFocusPolicy(Qt::NoFocus);
+			scroller->setWidget(page);
+			Pages->addWidget(scroller);
+			auto* entry = new QListWidgetItem(aTitle, PageList);
+			entry->setSizeHint(QSize(0, 28));
+		}
 
 		impl(settings_window* aW, host& aH)
 			: Window(aW)
@@ -60,98 +189,221 @@ namespace fim::qt {
 			Window->setObjectName("settingsWindow");
 			Window->setWindowTitle("Settings — FindInMedia");
 			Window->setAttribute(Qt::WA_DeleteOnClose);
-			Window->resize(570, 460);
-			auto* layout = new QVBoxLayout(Window);
-			Tabs         = new QTabWidget(Window);
-			Tabs->setObjectName("settingsTabs");
-			layout->addWidget(Tabs, 1);
+			Window->setMinimumSize(700, 440);
+			Window->resize(880, 580);
+			auto* root = new QVBoxLayout(Window);
+			root->setContentsMargins(0, 0, 0, 0);
+			root->setSpacing(0);
+			auto* content = new QHBoxLayout;
+			content->setContentsMargins(0, 0, 0, 0);
+			content->setSpacing(0);
 
-			auto* searchPage = new QWidget(Tabs);
-			auto* search     = new QFormLayout(searchPage);
-			search->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-			Mode = new QComboBox(searchPage);
+			// Sidebar: search above the page list; results replace the list while a query is typed.
+			auto* sidebar       = new QWidget(Window);
+			auto* sidebarLayout = new QVBoxLayout(sidebar);
+			sidebarLayout->setContentsMargins(8, 12, 8, 8);
+			sidebarLayout->setSpacing(8);
+			sidebar->setFixedWidth(kSidebarWidth);
+			SearchEdit = new QLineEdit(sidebar);
+			SearchEdit->setObjectName("settingsSearch");
+			SearchEdit->setAccessibleName("Search settings");
+			SearchEdit->setPlaceholderText("Search settings");
+			SearchEdit->setClearButtonEnabled(true);
+			sidebarLayout->addWidget(SearchEdit);
+			SidebarStack = new QStackedWidget(sidebar);
+			PageList     = new QListWidget(SidebarStack);
+			PageList->setObjectName("settingsPages");
+			PageList->setAccessibleName("Settings sections");
+			ResultList = new QListWidget(SidebarStack);
+			ResultList->setObjectName("settingsSearchResults");
+			ResultList->setAccessibleName("Matching settings");
+			ResultList->setWordWrap(true);
+			auto* noMatch = new QLabel("No settings match.", SidebarStack);
+			noMatch->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+			noMatch->setContentsMargins(4, 12, 4, 0);
+			style_muted(noMatch);
+			for (auto* list : { PageList, ResultList }) {
+				list->setFrameShape(QFrame::NoFrame);
+				list->setSpacing(1);
+				auto palette = list->palette();
+				palette.setColor(QPalette::Base, Qt::transparent);
+				list->setPalette(palette);
+				list->viewport()->setAutoFillBackground(false);
+				enable_row_accessibility(list);
+			}
+			SidebarStack->addWidget(PageList);
+			SidebarStack->addWidget(ResultList);
+			SidebarStack->addWidget(noMatch);
+			sidebarLayout->addWidget(SidebarStack, 1);
+			content->addWidget(sidebar);
+			auto* divider = new QFrame(Window);
+			divider->setFrameShape(QFrame::VLine);
+			divider->setFrameShadow(QFrame::Plain);
+			divider->setForegroundRole(QPalette::Mid);
+			divider->setFixedWidth(1);
+			content->addWidget(divider);
+			Pages = new QStackedWidget(Window);
+			Pages->setObjectName("settingsPageStack");
+			content->addWidget(Pages, 1);
+			root->addLayout(content, 1);
+
+			auto* searchCard = new settings_card("searchCard", "Search", Window);
+			Mode             = new QComboBox(searchCard);
 			Mode->setObjectName("defaultSearchMode");
 			Mode->addItems({ "All words", "Exact phrase", "Any word" });
 			enable_row_accessibility(Mode->view());
-			search->addRow("Default matching mode", Mode);
-			LiveSearch = new QCheckBox("Search as I type", searchPage);
+			searchCard->add_row("Default matching mode", Mode,
+								"Apply to use it now. You can also change the mode for one search in the main window.");
+			LiveSearch = new QCheckBox(searchCard);
 			LiveSearch->setObjectName("searchAsYouType");
-			search->addRow(LiveSearch);
-			Limit = new QSpinBox(searchPage);
+			searchCard->add_row("Search as I type", LiveSearch,
+								"When off, press Return or Search to run a search.");
+			Limit = new QSpinBox(searchCard);
 			Limit->setObjectName("resultLimit");
 			Limit->setRange(1, 100);
-			search->addRow("Maximum search results", Limit);
-			LeadIn = new QSpinBox(searchPage);
+			searchCard->add_row("Maximum search results", Limit);
+			auto* playbackCard = new settings_card("playbackCard", "Playback", Window);
+			LeadIn             = new QSpinBox(playbackCard);
 			LeadIn->setObjectName("playbackLeadIn");
 			LeadIn->setRange(0, 30);
 			LeadIn->setSuffix(" s");
-			search->addRow("Playback lead-in", LeadIn);
-			search->addRow(note("Lead-in opens a moment slightly before its caption. Playback never "
-								"starts before the beginning of the recording.",
-								searchPage));
-			search->addRow(note("Apply changes to use the matching mode now. You can also change it "
-								"for an individual search in the main window. Press Return or Search "
-								"to search when search as you type is off.",
-								searchPage));
-			Tabs->addTab(searchPage, "Search && playback");
+			playbackCard->add_row("Playback lead-in", LeadIn,
+								  "Opens a moment slightly before its caption. Playback never starts before the beginning of the recording.");
+			add_page("Search & playback", { searchCard, playbackCard });
 
-			auto* importPage = new QWidget(Tabs);
-			auto* imports    = new QFormLayout(importPage);
-			imports->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-			Language = new QLineEdit(importPage);
+			auto* importCard = new settings_card("importCard", "YouTube import", Window);
+			Language         = new QLineEdit(importCard);
 			Language->setObjectName("defaultCaptionLanguage");
 			Language->setMaxLength(16);
 			Language->setPlaceholderText("en");
-			imports->addRow("YouTube caption language", Language);
-			imports->addRow(note("A language code such as en, es or pt-BR. You can change it when "
-								 "importing a video. Availability depends on the video's captions.",
-								 importPage));
-			Format = new QComboBox(importPage);
+			Language->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+			Language->setFixedWidth(120);
+			importCard->add_row("Caption language", Language,
+								"A language code such as en, es or pt-BR. You can change it when importing a video. Availability depends on the video's captions.");
+			Thumbnails = new QCheckBox(importCard);
+			Thumbnails->setObjectName("youtubeThumbnails");
+			importCard->add_row("Show video thumbnails", Thumbnails,
+								"Fetches a video's thumbnail from YouTube's image server the first time it is shown, then keeps it in the library folder. When off, only thumbnails already kept are shown.");
+			auto* exportCard = new settings_card("exportCard", "Transcript export", Window);
+			Format           = new QComboBox(exportCard);
 			Format->setObjectName("defaultExportFormat");
 			Format->addItem("Markdown (.md)", "md");
 			Format->addItem("Plain text (.txt)", "txt");
 			Format->addItem("WebVTT (.vtt)", "vtt");
 			Format->addItem("SubRip (.srt)", "srt");
 			enable_row_accessibility(Format->view());
-			imports->addRow("Default transcript format", Format);
-			imports->addRow(note("The export dialog starts with this format. Original captions remain "
-								 "in your local library.",
-								 importPage));
-			Tabs->addTab(importPage, "Import && export");
+			exportCard->add_row("Default transcript format", Format,
+								"The export dialog starts with this format. Original captions remain in your local library.");
+			add_page("Import & export", { importCard, exportCard });
 
-			auto* libraryPage = new QWidget(Tabs);
-			auto* library     = new QFormLayout(libraryPage);
-			library->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-			auto* directory = read_only("libraryDirectory", libraryPage);
-			directory->setText(q(Host.data_directory()));
-			library->addRow("Library folder", directory);
-			auto* reveal = new QPushButton("Open library folder", libraryPage);
-			library->addRow(reveal);
-			Filename = read_only("settingsFilename", libraryPage);
-			library->addRow("Preferences file", Filename);
-			Downloader = read_only("downloaderPath", libraryPage);
-			library->addRow("YouTube captions (yt-dlp)", Downloader);
-			Player = read_only("playerPath", libraryPage);
-			library->addRow("Local playback (ffplay)", Player);
-			library->addRow(note("Install yt-dlp to import YouTube captions. Without ffplay, local "
-								 "media opens in your default player with a timestamp to seek to. "
-								 "YouTube moments open in your browser.",
-								 libraryPage));
-			Refresh = new QPushButton("Refresh tools", libraryPage);
-			library->addRow(Refresh);
-			library->addRow(note("Appearance follows your system font, palette and style. Each Qt "
-								 "library keeps its own preferences; the Rust library stays separate.",
-								 libraryPage));
-			Tabs->addTab(libraryPage, "Library && tools");
+			auto* libraryCard = new settings_card("libraryCard", "Library", Window);
+			auto* reveal      = new quiet_button("Open Folder", libraryCard);
+			reveal->setObjectName("revealLibrary");
+			reveal->setAccessibleName("Open library folder");
+			auto* directory = libraryCard->add_value_row("Library folder", q(Host.data_directory()), reveal);
+			directory->setObjectName("libraryDirectory");
+			Filename = libraryCard->add_value_row("Preferences file", { }, nullptr,
+												  "Each Qt library keeps its own preferences; the Rust library stays separate.");
+			Filename->setObjectName("settingsFilename");
+			auto* toolsCard = new settings_card("toolsCard", "Tools", Window);
+			Refresh         = new quiet_button("Refresh", toolsCard);
+			Refresh->setObjectName("refreshTools");
+			Refresh->setAccessibleName("Refresh tools");
+			Refresh->setToolTip("Look for the tools again");
+			toolsCard->add_header_button(Refresh);
+			Downloader = toolsCard->add_value_row("YouTube captions (yt-dlp)", { }, nullptr,
+												  "Install yt-dlp to import YouTube captions.");
+			Downloader->setObjectName("downloaderPath");
+			Player = toolsCard->add_value_row("Local playback (ffplay)", { }, nullptr,
+											  "Without ffplay, local media opens in your default player with a timestamp to seek to. YouTube moments open in your browser.");
+			Player->setObjectName("playerPath");
+			Frames = toolsCard->add_value_row("Video frames (ffmpeg)", { }, nullptr,
+											  "With ffmpeg, linked local videos show a frame of each moment.");
+			Frames->setObjectName("framesPath");
+			Fetcher = toolsCard->add_value_row("YouTube thumbnails (curl)", { }, nullptr,
+											   "With curl, YouTube videos show their thumbnail.");
+			Fetcher->setObjectName("fetcherPath");
+			add_page("Library & tools", { libraryCard, toolsCard });
 
-			Status = note("", Window);
+			auto* themeCard = new settings_card("themeCard", "Theme", Window);
+			Themes          = new tile_strip("Theme", kThemeTile, themeCard);
+			Themes->setObjectName("themeStrip");
+			auto* resetTheme = new quiet_button("Reset", themeCard);
+			resetTheme->setObjectName("resetTheme");
+			resetTheme->setAccessibleName("Reset theme to System");
+			resetTheme->setToolTip("Go back to the System theme");
+			themeCard->add_header_button(resetTheme);
+			themeCard->add_wide(Themes);
+			std::vector<strip_tile> tiles;
+			tiles.reserve(all_theme_modes.size());
+			for (const auto mode : all_theme_modes) {
+				tiles.push_back({ mode_id(mode), theme_mode_name(mode), theme_caption(mode),
+								  [mode](QPainter& aPainter, const QRect& aFrame) { paint_theme_tile(aPainter, aFrame, mode); } });
+			}
+			Themes->set_tiles(std::move(tiles));
+			SearchIndex.push_back({ "Theme", "Appearance", Pages->count(), Themes });
+			add_page("Appearance", { themeCard },
+					 "A theme previews right away. Save keeps it; Cancel restores the saved look. Text uses your system font.");
+
+			// Footer: the one place a draft is kept or dropped.
+			root->addWidget(make_hairline(Window));
+			auto* footer = new QWidget(Window);
+			footer->setAutoFillBackground(true);
+			footer->setBackgroundRole(QPalette::Light);
+			auto* footerLayout = new QHBoxLayout(footer);
+			footerLayout->setContentsMargins(kCardInset, kRowInset, kCardInset, kRowInset);
+			Status = make_elided_label({ }, footer);
 			Status->setObjectName("settingsStatus");
 			Status->setAccessibleName("Settings status");
-			layout->addWidget(Status);
+			style_muted(Status);
+			footerLayout->addWidget(Status, 1);
 			Buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Apply | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults,
-										   Window);
+										   footer);
 			Buttons->setObjectName("settingsButtons");
-			layout->addWidget(Buttons);
+			footerLayout->addWidget(Buttons);
+			root->addWidget(footer);
+
+			QObject::connect(PageList, &QListWidget::currentRowChanged, Window, [this](int aRow) {
+				if (aRow >= 0) {
+					Pages->setCurrentIndex(aRow);
+				}
+			});
+			QObject::connect(SearchEdit, &QLineEdit::textChanged, Window,
+							 [this](const QString& aQuery) { update_search(aQuery); });
+			const auto openResult = [this](QListWidgetItem* aItem) {
+				const auto index = aItem ? aItem->data(Qt::UserRole).toInt() : -1;
+				if (index < 0 || index >= static_cast<int>(SearchIndex.size())) {
+					return;
+				}
+				const auto& entry = SearchIndex[static_cast<std::size_t>(index)];
+				PageList->setCurrentRow(entry.Page);
+				if (entry.Target) {
+					entry.Target->setFocus(Qt::ShortcutFocusReason);
+				}
+			};
+			QObject::connect(ResultList, &QListWidget::itemClicked, Window, openResult);
+			QObject::connect(ResultList, &QListWidget::itemActivated, Window, openResult);
+			auto* find = new QShortcut(QKeySequence::Find, Window);
+			QObject::connect(find, &QShortcut::activated, Window, [this] {
+				SearchEdit->setFocus(Qt::ShortcutFocusReason);
+				SearchEdit->selectAll();
+			});
+			Themes->set_on_chosen([this](const QString& aId) {
+				preview_theme(aId);
+				update_buttons();
+			});
+			QObject::connect(resetTheme, &QPushButton::clicked, Window, [this] {
+				Themes->set_selected("system");
+				preview_theme("system");
+				update_buttons();
+			});
+			// A previewed theme is part of the draft: closing without saving restores the saved one.
+			QObject::connect(Window, &QDialog::finished, Window, [this](int) {
+				const auto saved = theme_mode_from_id(Host.settings().Values.Theme);
+				if (current_theme_mode() != saved) {
+					apply_theme(saved);
+				}
+			});
 			QObject::connect(Buttons->button(QDialogButtonBox::Save), &QPushButton::clicked, Window,
 							 [this] { save(true); });
 			QObject::connect(Buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, Window,
@@ -162,6 +414,7 @@ namespace fim::qt {
 			QObject::connect(Mode, &QComboBox::currentIndexChanged, Window,
 							 [this] { update_buttons(); });
 			QObject::connect(LiveSearch, &QCheckBox::toggled, Window, [this] { update_buttons(); });
+			QObject::connect(Thumbnails, &QCheckBox::toggled, Window, [this] { update_buttons(); });
 			QObject::connect(Limit, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
 			QObject::connect(LeadIn, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
 			QObject::connect(Language, &QLineEdit::textChanged, Window, [this] { update_buttons(); });
@@ -172,6 +425,7 @@ namespace fim::qt {
 			QObject::connect(&Host, &host::settings_changed, Window,
 							 [this](const settings_projection& aP) { apply(aP); });
 			Mode->setAccessibleName("Default matching mode");
+			LiveSearch->setAccessibleName("Search as I type");
 			Limit->setAccessibleName("Maximum search results");
 			LeadIn->setAccessibleName("Playback lead-in seconds");
 			Language->setAccessibleName("Default YouTube caption language");
@@ -180,7 +434,36 @@ namespace fim::qt {
 			Filename->setAccessibleName("Preferences file");
 			Downloader->setAccessibleName("YouTube downloader path");
 			Player->setAccessibleName("Local player path");
+			Frames->setAccessibleName("Video frame reader path");
+			Fetcher->setAccessibleName("Thumbnail fetcher path");
+			Thumbnails->setAccessibleName("Show video thumbnails");
+			PageList->setCurrentRow(0);
 			apply(Host.settings());
+		}
+		void update_search(const QString& aQuery)
+		{
+			const auto query = aQuery.trimmed();
+			if (query.isEmpty()) {
+				SidebarStack->setCurrentWidget(PageList);
+				return;
+			}
+			ResultList->clear();
+			for (std::size_t index = 0; index < SearchIndex.size(); ++index) {
+				const auto& entry = SearchIndex[index];
+				if (!entry.Label.contains(query, Qt::CaseInsensitive) && !entry.Location.contains(query, Qt::CaseInsensitive)) {
+					continue;
+				}
+				auto* item = new QListWidgetItem(entry.Label + "\n" + entry.Location, ResultList);
+				item->setData(Qt::UserRole, static_cast<int>(index));
+			}
+			SidebarStack->setCurrentIndex(ResultList->count() > 0 ? 1 : 2);
+		}
+		void preview_theme(const QString& aId)
+		{
+			const auto mode = theme_mode_from_id(aId.toStdString());
+			if (current_theme_mode() != mode) {
+				apply_theme(mode);
+			}
 		}
 		settings draft() const
 		{
@@ -189,17 +472,22 @@ namespace fim::qt {
 					 static_cast<std::size_t>(Limit->value()),
 					 LeadIn->value(),
 					 Language->text().trimmed().toStdString(),
-					 Format->currentData().toString().toStdString() };
+					 Format->currentData().toString().toStdString(),
+					 Themes->selected().toStdString(),
+					 Thumbnails->isChecked() };
 		}
 		void set_fields(const settings& aValues)
 		{
-			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format);
+			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format), t(Thumbnails);
+			Thumbnails->setChecked(aValues.YoutubeThumbnails);
 			Mode->setCurrentIndex(static_cast<int>(aValues.SearchMode));
 			LiveSearch->setChecked(aValues.SearchAsYouType);
 			Limit->setValue(static_cast<int>(aValues.ResultLimit));
 			LeadIn->setValue(aValues.PlaybackLeadInSeconds);
 			Language->setText(q(aValues.CaptionLanguage));
 			Format->setCurrentIndex(Format->findData(q(aValues.ExportFormat)));
+			Themes->set_selected(q(aValues.Theme));
+			preview_theme(q(aValues.Theme));
 			update_buttons();
 		}
 		void update_buttons()
@@ -220,13 +508,15 @@ namespace fim::qt {
 				set_fields(aP.Values);
 			}
 			const bool editable = aP.Ready && !aP.Busy && aP.Writable;
-			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format };
+			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format, Themes, Thumbnails };
 			for (auto* field : fields) {
 				field->setEnabled(editable);
 			}
 			Filename->setText(q(aP.Filename));
 			Downloader->setText(aP.Downloader.empty() ? "Not found" : q(aP.Downloader));
 			Player->setText(aP.Player.empty() ? "Not found — default player" : q(aP.Player));
+			Frames->setText(aP.Frames.empty() ? "Not found — no frames" : q(aP.Frames));
+			Fetcher->setText(aP.Fetcher.empty() ? "Not found — no thumbnails" : q(aP.Fetcher));
 			QString message = q(aP.Error);
 			if (aP.Busy) {
 				message = Submitting ? "Saving preferences…" : "Loading preferences and tools…";
