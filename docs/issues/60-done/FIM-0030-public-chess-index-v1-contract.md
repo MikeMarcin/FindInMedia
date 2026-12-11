@@ -2,10 +2,11 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0030"
 title: "Versioned findinmedia.chess-index.v1 SQLite views and JSON CLI contract"
-status: "In Progress"
+status: "Done"
 rfcs: ["RFC-FIM-0020"]
 depends_on: ["FIM-0028"]
 metadata: {"milestone_plan": {"id": "findinmedia-v1-release", "path": "docs/rfcs/plans/findinmedia-v1-release/milestone-plan.json"}}
+acceptance: [{"criterion":"AC01","outcome":"pass","revision":"c27170047db159cf1a5d612b93c193133ba190c3","evidence":{"kind":"command","detail":"SQLite public view tests and CLI published-observation fixture confirm active scope, version and position visibility."}},{"criterion":"AC02","outcome":"pass","revision":"c27170047db159cf1a5d612b93c193133ba190c3","evidence":{"kind":"command","detail":"CLI tests passed v1 info, catalog and filtered next-position responses and legacy query/review behavior."}},{"criterion":"AC03","outcome":"pass","revision":"c27170047db159cf1a5d612b93c193133ba190c3","evidence":{"kind":"command","detail":"Synthetic schema-1 reopen restores views without changing retained observations. Foreign-file byte preservation tested."}},{"criterion":"AC04","outcome":"pass","revision":"c27170047db159cf1a5d612b93c193133ba190c3","evidence":{"kind":"command","detail":"C++ SQLite read-only consumer opened the fixture through public views and checked the placement, FEN, and episode step within its latency budget."}}]
 ---
 
 # Versioned `findinmedia.chess-index.v1` SQLite views and JSON CLI contract
