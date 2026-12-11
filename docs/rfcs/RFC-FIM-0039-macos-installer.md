@@ -25,4 +25,4 @@ Document the installed paths and ensure the workflow binds final bytes to one co
 
 ## Work
 
-[installer](../issues/30-in-progress/FIM-0039-installer.md), [publish-release](../issues/20-ready/FIM-0040-publish-release.md), [closeout](../issues/10-backlog/FIM-0041-closeout.md) and [plan](plans/macos-installer/milestone-plan.json).
+[installer](../issues/30-in-progress/FIM-0039-installer.md), [publish-release](../issues/30-in-progress/FIM-0040-publish-release.md), [closeout](../issues/10-backlog/FIM-0041-closeout.md) and [plan](plans/macos-installer/milestone-plan.json).
