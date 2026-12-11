@@ -2,6 +2,7 @@
 #define FIM_SRC_APPLICATION_INCLUDE_FIM_CHESS_SERVICE_HPP
 #include "fim/core.hpp"
 #include <QObject>
+#include <functional>
 #include <memory>
 #include <stop_token>
 
@@ -37,7 +38,7 @@ namespace fim {
 	///
 	/// CLI composition uses the same effect on an owning worker, with a terminal join.
 	std::string run_chess_cli(std::string aDirectory, std::vector<std::string> aArguments,
-							  std::stop_token aStop = { });
+							  std::stop_token aStop = { }, const std::function<void(const std::string&)>& aProgress = { });
 } // namespace fim
 
 #endif // FIM_SRC_APPLICATION_INCLUDE_FIM_CHESS_SERVICE_HPP

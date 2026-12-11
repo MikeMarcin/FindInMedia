@@ -93,6 +93,9 @@ namespace fim::chess {
 		std::vector<std::string> public_catalog(std::string_view aCreator, std::string_view aAfter, std::size_t aLimit);
 		/// \brief Resolve a published source creator for filtering active generations.
 		std::string public_creator(std::string_view aSource);
+		/// \brief Detect an already-published source by its canonical URL or local playback path.
+		bool public_source_indexed(std::string_view aSource);
+
 		/// \brief Return the next published position in the same generation and episode.
 		std::string public_next_position(std::string_view aGeneration, std::string_view aOccurrence);
 

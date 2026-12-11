@@ -793,7 +793,7 @@ namespace fim {
 	std::string extract_chess(store& aStore, const std::filesystem::path& aDirectory,
 							  std::string_view aManifestFile, bool aStageOnly, std::stop_token aStop,
 							  const std::function<QJsonObject(QJsonObject, bool)>& aPublish,
-							  const std::filesystem::path&                         aModelOverride)
+							  const std::filesystem::path& aModelOverride, bool aIndexRequest)
 	{
 		QFile file(qs(aManifestFile));
 		if (!file.open(QIODevice::ReadOnly) || file.size() > 256 * 1024) {
@@ -831,7 +831,7 @@ namespace fim {
 		aStore.limit_storage(static_cast<std::uintmax_t>(limit.Storage));
 		auto runtime    = manifest.value("runtime").toObject();
 		auto selections = manifest.value("selections").toArray();
-		if (selections.size() < 2 || selections.size() > 3) {
+		if (selections.size() < (aIndexRequest ? 1 : 2) || selections.size() > 3) {
 			throw error("selection_requires_2_or_3_segments");
 		}
 		const auto samplingCfg = manifest.value("sampling").toObject();

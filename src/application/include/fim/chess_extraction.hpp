@@ -16,7 +16,8 @@ namespace fim {
 	std::string extract_chess(chess::store& aStore, const std::filesystem::path& aDirectory,
 							  std::string_view aManifestFile, bool aStageOnly, std::stop_token aStop,
 							  const std::function<QJsonObject(QJsonObject, bool)>& aPublish,
-							  const std::filesystem::path&                         aModelOverride = { });
+							  const std::filesystem::path&                         aModelOverride = { },
+							  bool                                                 aIndexRequest  = false);
 } // namespace fim
 
 #endif // FIM_SRC_APPLICATION_INCLUDE_FIM_CHESS_EXTRACTION_HPP

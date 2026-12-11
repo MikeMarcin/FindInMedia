@@ -140,6 +140,26 @@ YouTube caption imports can transcribe permitted audio when captions are missing
 or rate-limited. Generated captions carry their origin and model digest.
 FindInMedia does not download model weights.
 
+Native chess indexing accepts explicit local media or YouTube sources. It
+publishes to the same chess library as extraction and emits a batch ID that can
+resume unfinished videos. Indexing a channel uses ordinary public metadata and
+media access. Supply only sources you are authorized to index.
+
+```sh
+fim --data-dir PATH chess index --source /path/to/video.mkv --compact --continue-on-error --json
+fim --data-dir PATH chess index --resume BATCH_ID --json
+fim --data-dir PATH chess info --json
+fim --data-dir PATH chess catalog --json
+```
+
+For integrations, `fim chess index --capabilities --json` reports support
+without opening a library. Indexing writes JSON progress lines to stderr using
+`findinmedia.chess-index-progress.v1` and a final
+`findinmedia.chess-index-batch.v1` report to stdout. Both carry the batch ID,
+and each video has a stable ID, state and optional error. Send SIGINT or SIGTERM
+to cancel while retaining completed videos and the batch checkpoint. The
+requested `--compact` runs after publication.
+
 The experimental chess corpus intake uses `source acquire --selection FILE --json`.
 Its private JSON selection has schema `findinmedia.pilot-selection.v1`, an
 `access_basis`, a `cache_policy`, and 2–3 `selections`. Each selection specifies

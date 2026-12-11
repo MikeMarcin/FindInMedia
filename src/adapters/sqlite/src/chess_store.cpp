@@ -310,6 +310,14 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 		return s.step() ? s.text(0) : std::string{ };
 	}
 
+	bool store::public_source_indexed(std::string_view aSource)
+	{
+		Impl->check_owner();
+		statement s(Impl->Db, "SELECT 1 FROM fim_v1_sources WHERE source_url=?1 OR playback_uri=?1 LIMIT 1");
+		s.bind(1, aSource);
+		return s.step();
+	}
+
 	std::string store::public_next_position(std::string_view aGeneration, std::string_view aOccurrence)
 	{
 		Impl->check_owner();

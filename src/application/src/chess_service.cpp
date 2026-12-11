@@ -1,7 +1,9 @@
 #include "fim/chess_service.hpp"
 #include "fim/chess_extraction.hpp"
+#include "fim/chess_index.hpp"
 #include "fim/chess_store.hpp"
 #include "fim/library.hpp"
+#include "fim/local_asr.hpp"
 #include "fim/sources.hpp"
 #include "fim/worker.hpp"
 #include <QCryptographicHash>
@@ -1079,9 +1081,13 @@ namespace fim {
 			return o;
 		}
 		std::string execute(const std::filesystem::path& aDirectory, const std::vector<std::string>& aArgs,
-							std::stop_token aStop)
+							std::stop_token aStop, const std::function<void(const std::string&)>& aProgress = { }, bool aIndexRequest = false)
 		{
-			auto o = parse_options(aArgs);
+			const bool index = !aArgs.empty() && aArgs.front() == "index";
+			if (index && (aArgs == std::vector<std::string>{ "index", "--capabilities", "--json" } || aArgs == std::vector<std::string>{ "index", "--capabilities" })) {
+				return json({ { "schema", "findinmedia.chess-index-capabilities.v1" }, { "available", FIM_CHESS_VISION != 0 } });
+			}
+			auto o = index ? options{ } : parse_options(aArgs);
 			stop_now(aStop);
 			// Validate the selected Qt caption store before creating a sidecar, without opening it.
 			// The CLI's existing Library boundary handles captions; chess does not create dummy rows.
@@ -1103,12 +1109,21 @@ namespace fim {
 								  : std::string(aBytes);
 						  },
 						  "bounded-zlib-json-and-candidate-ref-v1" });
+			if (index) {
+				return run_chess_index(aDirectory, aArgs, aStop, aProgress, [&](const std::filesystem::path& aManifest, std::stop_token aBatchStop) {
+						const auto output = object(execute(aDirectory, { "extract", aManifest.string() }, aBatchStop, {}, true));
+						if (output.value("state").toString() != "complete") {
+							throw error("index_extraction_incomplete");
+						} }, [&](std::string_view aSource) { return store.public_source_indexed(aSource); }, [&]() { store.compact(aStop); });
+			}
+
 			if (o.Command == "info") {
 				auto info = object(store.public_index_info());
 				info.insert("data_dir", qs(std::filesystem::absolute(aDirectory).lexically_normal().string()));
 				info.insert("binary_version", QStringLiteral(FIM_BINARY_VERSION));
 				info.insert("model_id", "square-cnn-v1");
-				info.insert("asr_status", "optional");
+				info.insert("asr_status", local_asr_configured() ? "configured" : "unconfigured");
+				info.insert("chess_index_batch", FIM_CHESS_VISION != 0);
 				return json(info);
 			}
 			if (o.Command == "catalog") {
@@ -1142,7 +1157,7 @@ namespace fim {
 						store.retain(p.Retained, aStop);
 						return publish(store, from_retained(store, p.Retained.Run), aStop, aStageOnly);
 					},
-					std::filesystem::path(o.ModelOverride));
+					std::filesystem::path(o.ModelOverride), aIndexRequest);
 			}
 			if (o.Command == "extract-status") {
 				auto value = store.extraction_job(o.Run);
@@ -1538,7 +1553,7 @@ namespace fim {
 		}
 	}
 	std::string run_chess_cli(std::string aDirectory, std::vector<std::string> aArguments,
-							  std::stop_token aStop)
+							  std::stop_token aStop, const std::function<void(const std::string&)>& aProgress)
 	{
 		worker                    worker;
 		std::promise<std::string> done;
@@ -1548,7 +1563,7 @@ namespace fim {
 				std::stop_source   combined;
 				std::stop_callback outer(aStop, [&] { combined.request_stop(); });
 				std::stop_callback inner(aLane, [&] { combined.request_stop(); });
-				done.set_value(execute(std::filesystem::path(aDirectory), aArguments, combined.get_token()));
+				done.set_value(execute(std::filesystem::path(aDirectory), aArguments, combined.get_token(), aProgress));
 			} catch (...) {
 				done.set_exception(std::current_exception());
 			}

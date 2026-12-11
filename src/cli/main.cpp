@@ -30,6 +30,7 @@ namespace {
 	public:
 		interrupt_scope()
 			: Previous(std::signal(SIGINT, interrupt_signal))
+			, PreviousTerminate(std::signal(SIGTERM, interrupt_signal))
 			, Observer([this](std::stop_token aDone) {
 				while (!aDone.stop_requested()) {
 					if (interrupted) {
@@ -45,12 +46,14 @@ namespace {
 			Observer.request_stop();
 			Observer.join();
 			std::signal(SIGINT, Previous);
+			std::signal(SIGTERM, PreviousTerminate);
 			interrupted = 0;
 		}
 		std::stop_token token() const { return Cancellation.get_token(); }
 
 	private:
 		decltype(&interrupt_signal) Previous;
+		decltype(&interrupt_signal) PreviousTerminate;
 		std::stop_source            Cancellation;
 		std::jthread                Observer;
 	};
@@ -124,6 +127,8 @@ namespace {
 					 "fim [--data-dir PATH] transcribe MEDIA [--language LANG] --json\n"
 					 "fim [--data-dir PATH] transcript ID [--format txt|md|vtt|srt]\n"
 					 "fim [--data-dir PATH] doctor\n"
+					 "fim [--data-dir PATH] chess index --source PATH_OR_URL [--compact] [--continue-on-error] --json\n"
+					 "fim [--data-dir PATH] chess index --resume BATCH_ID --json\n"
 					 "fim [--data-dir PATH] source resolve --url URL [--offset N|--playlist] --json\n"
 					 "fim [--data-dir PATH] import-youtube URL [--selection FILE|--limit N] "
 					 "[--language en] [--refresh] --json\n"
@@ -163,27 +168,17 @@ int main(int argc, char** argv)
 		args.erase(args.begin());
 #ifdef FIM_YOUTUBE
 		if (command == "chess") {
-			interrupted               = 0;
-			const auto       previous = std::signal(SIGINT, interrupt_signal);
-			std::stop_source cancellation;
-			std::jthread     observe([&](std::stop_token aDone) {
-				while (!aDone.stop_requested()) {
-					if (interrupted) {
-						cancellation.request_stop();
-						return;
-					}
-					std::this_thread::sleep_for(std::chrono::milliseconds(50));
-				}
-			});
+			interrupt_scope interruption;
 			try {
-				std::cout << fim::run_chess_cli(directory.string(), args, cancellation.get_token())
-						  << '\n';
-				observe.request_stop();
-				std::signal(SIGINT, previous);
+				const auto result = fim::run_chess_cli(directory.string(), args, interruption.token(),
+													   [](const std::string& aProgress) { std::cerr << aProgress << '\n'; });
+				std::cout << result << '\n';
+				if (!args.empty() && args.front() == "index") {
+					const auto batch = QJsonDocument::fromJson(QByteArray::fromStdString(result)).object();
+					return batch.value("state").toString() == "complete" ? 0 : 1;
+				}
 				return 0;
 			} catch (const std::exception& e) {
-				observe.request_stop();
-				std::signal(SIGINT, previous);
 				std::cout << QJsonDocument(QJsonObject{ { "schema", "findinmedia.chess-error.v1" },
 														{ "error", QString::fromUtf8(e.what()) } })
 								 .toJson()
