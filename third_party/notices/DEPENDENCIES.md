@@ -40,3 +40,12 @@ yt-dlp and ffmpeg/ffplay are optional external tools and are not bundled.
 Imports invoke yt-dlp directly with an argument list, no user configuration
 and no playlist. Playback uses ffplay for seeking, or the default player with
 a visible timestamp when ffplay is unavailable.
+
+## Chess recognition on Apple silicon
+
+The pinned [ONNX Runtime 1.32.0 arm64 SDK](https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-1.32.0.tgz)
+uses SHA-256 `8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043`.
+The installer retains its MIT license and third-party notices. The MIT
+square-cnn-v1.onnx model has SHA-256
+`d5845b65db2d0592a516acd8394d09e9e5c1028bed30537866c22f764e7be5e7`.
+The adjacent JSON records the synthetic training provenance and art licenses.
