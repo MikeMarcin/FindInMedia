@@ -78,7 +78,7 @@ def resource_hashes(source: Path) -> dict[Path, str]:
     notices = run("git", "-C", source, "ls-files", "-z", "third_party/notices").split("\0")
     for name in filter(None, notices):
         path = Path(name)
-        require(path.name.startswith(("LICENSE", "COPYING")) or path.name == "qt_attribution.json"
+        require(path.name in ("LICENSE", "COPYING", "COPYING-CMAKE-SCRIPTS", "LICENSE.chromium") or path.name == "qt_attribution.json"
                 or path.suffix in (".txt", ".md"), f"unexpected notice: {name}")
         files[NOTICES / path.relative_to("third_party/notices")] = path
     for name in ("DEPENDENCIES.md", "fmt-LICENSE.txt", "SQLite.txt", "qtbase-6.8.3/LICENSES/LGPL-3.0-only.txt",

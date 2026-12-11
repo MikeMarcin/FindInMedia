@@ -65,7 +65,11 @@ cp "$onnx/ThirdPartyNotices.txt" "$resources/notices/ONNXRuntime-ThirdPartyNotic
 
 sign=(/usr/bin/codesign --force --sign "$identity")
 if [[ "$identity" != "-" ]]; then
-    sign+=(--timestamp --options runtime)
+    sign+=(--timestamp)
+fi
+image_sign=("${sign[@]}")
+if [[ "$identity" != "-" ]]; then
+    sign+=(--options runtime)
 fi
 
 # Install only the verified runtime files. Headers, build metadata, test
@@ -98,7 +102,7 @@ image="$dist/$name.dmg"
 ln -s /Applications "$stage/Applications"
 hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname FindInMedia -srcfolder "$stage" "$image"
 unlink "$stage/Applications"
-/usr/bin/codesign --force --sign "$identity" "$image"
+"${image_sign[@]}" "$image"
 if [[ -n "${FIM_NOTARIZE_HOOK:-}" ]]; then
     "$FIM_NOTARIZE_HOOK" "$image"
 fi

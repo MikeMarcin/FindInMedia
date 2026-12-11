@@ -84,6 +84,8 @@ if(FIM_BUILD_DESKTOP)
 endif()
 if(BUILD_TESTING)
     find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME release_workflow COMMAND Python3::Interpreter -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/scripts/release_workflow_tests.py")
     # Adopted BetterPullReview coding standard: coding-format, coding-format-check,
     # coding-tidy targets and the coding_format_check row (skipped without clang-format 22).
     include(_coding-standard/cmake/CodingStandard.cmake)

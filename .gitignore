@@ -7,7 +7,8 @@ verification/
 artifacts/findinmedia_project_source*.md
 
 # Local MASK deployments and CMake products
-.agents/skills/
+/.agents/skills/*
+!/.agents/skills/publish-release/
 .mask/runtime/
 build/
 __pycache__/

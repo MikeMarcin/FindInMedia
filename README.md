@@ -53,6 +53,31 @@ warning and defaults; an explicit save can repair them. Unsupported file version
 are preserved and settings editing is disabled. Failed saves keep the last applied
 preferences. No Rust settings are imported.
 
+## Install on macOS
+
+Open the FindInMedia disk image and drag `findinmedia.app` onto the Applications
+shortcut. Eject the image, then open the app from Applications.
+The installer targets macOS 14.4 or later on Apple silicon.
+Local builds are signed ad hoc. They have no Developer ID or notarization.
+
+The optional `fim` tool lives inside the app. Use it directly or add the
+following directory to your shell's PATH. Keep the executable inside the
+app so it can find its runtime.
+
+```sh
+export PATH="/Applications/findinmedia.app/Contents/MacOS:$PATH"
+fim --help
+```
+
+The installer includes the native chess classifier. Your media, captions,
+library and transcription models stay separate. When configuring ChessStudyBuddy,
+select `/Applications/findinmedia.app/Contents/MacOS/fim` and your library
+folder. Removing the app leaves your library intact.
+
+To build a disk image, run `scripts/package-macos-release.sh` from a clean
+checkout. See [release verification](docs/release.md), [license](LICENSE)
+and [third-party notices](THIRD_PARTY_NOTICES.md).
+
 ## Build and run
 
 Requirements: CMake 4.3+, Ninja, a C++20 compiler, and Python 3.13+ for tests.
