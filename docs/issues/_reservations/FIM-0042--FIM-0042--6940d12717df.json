@@ -1,0 +1,10 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0042"
+  ],
+  "reserve_for": "import-tools",
+  "purpose": "Whole-channel and chess imports, diagnostics and bundle discovery",
+  "created": "2026-12-12T00:23:22.885469+00:00",
+  "base": "b96d84c1e69fa1f01b957637f02449f2daf1f555"
+}

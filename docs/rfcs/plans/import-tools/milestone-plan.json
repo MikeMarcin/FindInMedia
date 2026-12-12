@@ -1,0 +1,39 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "import-tools",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0042"
+    ],
+    "issues": [
+      "FIM-0042"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "desktop-import",
+      "outcome": "Select and import a channel or chess media from the desktop",
+      "work": [
+        {
+          "issue": "FIM-0042"
+        },
+        {
+          "rfc": "RFC-FIM-0042",
+          "criteria": [
+            "AC01",
+            "AC02",
+            "AC03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Verify multi-page and selected imports, media errors and chess intent with fixtures.",
+        "Exercise the renamed installed app, CLI and private diagnostics."
+      ],
+      "boundary": "Local macOS delivery and release tooling. No push, upload, notarization, version bump or installation into system locations."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}
