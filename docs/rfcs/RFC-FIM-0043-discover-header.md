@@ -14,4 +14,4 @@ Add a native checkbox to the YouTube title header. It controls video rows on the
 - **AC01** The checkbox reflects none, some or all of the visible videos. Clicking or pressing Space selects the page from a partial or empty selection and clears a full selection. An empty selection disables import.
 - **AC02** Keep individual selection and whole-source imports distinct. Disable the header during work and whole-source imports. Playlist navigation rows remain uncheckable. Verify the dialog with a disposable library.
 
-[Card](../issues/20-ready/FIM-0043-discover-header.md) · [Plan](plans/discover-header/milestone-plan.json)
+[Card](../issues/30-in-progress/FIM-0043-discover-header.md) · [Plan](plans/discover-header/milestone-plan.json)
