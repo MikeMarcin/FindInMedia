@@ -1,7 +1,7 @@
 ---
 id: "RFC-FIM-0042"
 title: "Import a channel or local chess video from the desktop"
-status: "Proposed"
+status: "Auto-Verified"
 metadata: {"milestone_plan":{"id":"import-tools","path":"docs/rfcs/plans/import-tools/milestone-plan.json"}}
 ---
 
@@ -18,3 +18,5 @@ The existing YouTube dialog equates one display page with an import. Chess study
 ## Work
 
 [Import and installer](../issues/60-done/FIM-0042-import-tools.md) and [plan](plans/import-tools/milestone-plan.json).
+
+[Verification and limits](plans/import-tools/verification.md)
