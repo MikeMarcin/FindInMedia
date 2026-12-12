@@ -354,6 +354,7 @@ namespace fim {
 			aBatch.ElapsedMs += 90'000;
 			item.State = "pending";
 			item.Error.clear();
+			aBatch.ActiveCaption = item.Entry.Source.Url;
 			checkpoint();
 			try {
 				const auto key      = item.Entry.Source.Url + "#captions=" + aBatch.Language;
@@ -396,6 +397,7 @@ namespace fim {
 				item.State = aStop.stop_requested() ? "cancelled" : "failed";
 				item.Error = std::string(failure.what()).substr(0, 4096);
 			}
+			aBatch.ActiveCaption.clear();
 			const auto actual = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - begin).count();
 			aBatch.ElapsedMs += actual - 90'000;
 			diagnostics::record(diagnostics::event::captions, item.State == "failed" ? 1 : item.State == "cancelled" ? 2

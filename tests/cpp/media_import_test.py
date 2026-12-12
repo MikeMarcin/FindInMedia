@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chess_native_extract_test import environment, video
+from chess_native_extract_test import START, cli, environment, video
 
 
 def main():
@@ -86,16 +86,51 @@ else:
                    for row in map(json.loads, logs.splitlines()))
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             return 77
-        video(shutil.which("ffmpeg"), movie, [("start-light.png", 2), ("endgame-arrow.png", 2)])
+        # Sparse actual PTS give us a real second and third interval without
+        # decoding twenty minutes of duplicated test frames.
+        scenes = root / "scenes.mkv"
+        video(shutil.which("ffmpeg"), scenes, [("start-light.png", 2), ("endgame-arrow.png", 2),
+                                                ("start-light.png", 2)])
+        subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-i", scenes,
+                        "-vf", "setpts=PTS+floor(N/20)*598/TB", "-fps_mode", "passthrough",
+                        "-c:v", "ffv1", "-level", "3", "-pix_fmt", "bgr0", "-y", movie], check=True)
+        prefix = root / "prefix"
+        index = ["index", "--source", str(movie), "--asr", "off"]
+        clipped = cli(binary, prefix, *index, "--clip-ms", "600000", env=env)
+        assert clipped["videos"][0]["scanned_ms"] == 600000
+        completed = cli(binary, prefix, *index, env=env)
+        assert completed["videos"][0]["scanned_ms"] == 1202000, completed
+        assert cli(binary, prefix, *index, env=env)["videos"][0]["error"] == "already_published"
+        with sqlite3.connect(prefix / "chess-pilot.sqlite") as db:
+            segments = db.execute("select start_ms, end_ms from segments order by start_ms").fetchall()
+            assert segments == [(0,600000),(600000,1200000),(1200000,1202000)], segments
         if len(sys.argv) > 2:
             subprocess.run([sys.argv[2], "local_chess_import"], timeout=115, check=True,
                            env=env | {"QT_QPA_PLATFORM": "offscreen", "FIM_TEST_LOCAL_VIDEO": str(movie)})
+        # Ordinary decoder info exceeds 1 MiB across windows. A single effect
+        # flooding stderr is still refused even if it labels the output as info.
+        decoder = tools / "ffmpeg"
+        decoder.unlink()
+        decoder.write_text("#!" + sys.executable + r"""
+import os,sys
+sys.stderr.write('[info] ' + 'x' * 23991 + '\n')
+sys.stderr.flush()
+os.execv(os.environ['REAL_FFMPEG'], [os.environ['REAL_FFMPEG']] + sys.argv[1:])
+""")
+        decoder.chmod(0o700)
+        env["REAL_FFMPEG"] = shutil.which("ffmpeg")
         chess = run("https://www.youtube.com/@chessfixture", "--all", "--chess", expected=1)
         if chess["chess_failed"]:
             print([json.loads(j.read_text())["videos"] for j in (root / "library/chess-index-jobs").glob("*/batch.json")])
         assert chess["unfinished"] == 1 and chess["chess_ready"] == 1 and not chess["chess_failed"], chess
         catalog = json.loads(subprocess.check_output(base[:-1] + ["chess", "catalog", "--json"], env=env))
         assert len(catalog["sources"]) == 1, catalog
+        hits = cli(binary, root / "library", "query", "--fen", START + " w KQkq - 0 1",
+                   "--mode", "placement", env=env)["hits"]
+        assert len(hits) == 2 and max(hit["anchor_ms"] for hit in hits) >= 1200000, hits
+        decoder.write_text("#!" + sys.executable + "\nimport sys\nsys.stderr.write('x' * 1100000)\n")
+        flood = cli(binary, root / "flood", *index, expected=1, env=env)
+        assert flood["videos"][0]["error"] == "diagnostic_limit", flood
         with sqlite3.connect(root / "library/library.sqlite3") as db:
             assert db.execute("select count(*) from media").fetchone()[0] == 57
         print("57 unique videos imported. Caption rate limiting did not block native chess extraction.")

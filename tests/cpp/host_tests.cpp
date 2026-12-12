@@ -5,6 +5,7 @@
 #include "fim/models.hpp"
 #include "fim/settings_store.hpp"
 #include "fim/window.hpp"
+#include "fim/youtube_dialog.hpp"
 #include "fim/youtube_sources.hpp"
 
 #include <QAccessible>
@@ -17,14 +18,18 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHeaderView>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QPlainTextEdit>
 #include <QPointer>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -502,7 +507,9 @@ private slots:
 		}
 		fim::host                              host(directory.path().toStdString());
 		std::vector<fim::operation_projection> results;
+		bool                                   sawProgress{ };
 		QObject::connect(&host, &fim::host::operation_changed, &host, [&](const auto& aP) {
+			sawProgress |= aP.Busy && aP.Permille > 0 && aP.Permille < 1000;
 			if (!aP.Busy) {
 				results.push_back(aP);
 			}
@@ -512,6 +519,7 @@ private slots:
 		const auto& result = results.front();
 		if (supplied) {
 			QVERIFY2(!result.Error, result.Message.c_str());
+			QVERIFY(sawProgress);
 			QVERIFY(result.Message.find("1 chess video indexed") != std::string::npos);
 		} else {
 			QVERIFY(result.Error);
@@ -774,6 +782,153 @@ private slots:
 		QCOMPARE(future.get(), std::string("Cancelled"));
 		QVERIFY(std::chrono::steady_clock::now() - began < std::chrono::seconds(3));
 	}
+	void youtube_page_selection()
+	{
+		QTemporaryDir directory;
+		QVERIFY(directory.isValid());
+		const auto oldPath = qgetenv("PATH");
+		const auto restore = qScopeGuard([&] { qputenv("PATH", oldPath); });
+		const auto tool    = directory.path() + "/yt-dlp";
+		QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/../cpp/youtube_fixture.py", tool));
+		QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+		qputenv("PATH", directory.path().toUtf8() + ":" + oldPath);
+		fim::host host((directory.path() + "/data").toStdString());
+		QTRY_VERIFY_WITH_TIMEOUT(host.settings().Ready, 5000);
+		fim::qt::you_tube_dialog dialog(host, "en");
+		dialog.show();
+		auto* url          = dialog.findChild<QLineEdit*>("youtubeUrl");
+		auto* discover     = dialog.findChild<QPushButton*>("youtubeDiscover");
+		auto* entries      = dialog.findChild<QTreeWidget*>("youtubeEntries");
+		auto* page         = dialog.findChild<QCheckBox*>("youtubeSelectPage");
+		auto* whole        = dialog.findChild<QCheckBox*>("youtubeAll");
+		auto* importButton = dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+		QVERIFY(url && discover && entries && page && whole && importButton);
+		QVERIFY(entries->header()->isAncestorOf(page));
+		QVERIFY(!page->isEnabled() && !importButton->isEnabled());
+		url->setText("https://www.youtube.com/playlist?list=PLpages");
+		discover->click();
+		QVERIFY(!page->isEnabled());
+		QTRY_COMPARE_WITH_TIMEOUT(entries->topLevelItemCount(), 50, 5000);
+		QVERIFY(page->isVisible() && page->isEnabled());
+		QCOMPARE(page->checkState(), Qt::PartiallyChecked);
+		QVERIFY(QAccessible::queryAccessibleInterface(page)->state().checkStateMixed);
+		if (qEnvironmentVariableIsSet("FIM_CAPTURE_HEADER")) {
+			QTest::qWait(100);
+			QVERIFY(dialog.grab().save(qEnvironmentVariable("FIM_CAPTURE_HEADER")));
+		}
+		const auto selected = [&] {
+			int count{ };
+			for (int i = 0; i < entries->topLevelItemCount(); ++i) {
+				if (entries->topLevelItem(i)->checkState(0) == Qt::Checked) {
+					++count;
+				}
+			}
+			return count;
+		};
+		QCOMPARE(selected(), 5);
+		QTest::mouseClick(page, Qt::LeftButton);
+		QCOMPARE(selected(), 50);
+		QCOMPARE(page->checkState(), Qt::Checked);
+		QVERIFY(!whole->isChecked());
+		QTest::mouseClick(page, Qt::LeftButton);
+		QCOMPARE(selected(), 0);
+		QCOMPARE(page->checkState(), Qt::Unchecked);
+		QVERIFY(!importButton->isEnabled());
+		page->setFocus();
+		QTest::keyClick(page, Qt::Key_Space);
+		QCOMPARE(selected(), 50);
+		QVERIFY(importButton->isEnabled());
+		entries->topLevelItem(8)->setCheckState(0, Qt::Unchecked);
+		QCOMPARE(page->checkState(), Qt::PartiallyChecked);
+		whole->click();
+		QCOMPARE(selected(), 50);
+		QVERIFY(!page->isEnabled());
+		whole->click();
+		QVERIFY(page->isEnabled());
+		QCOMPARE(selected(), 49);
+		QCOMPARE(page->checkState(), Qt::PartiallyChecked);
+		url->setText("https://www.youtube.com/@fixture/playlists");
+		discover->click();
+		QTRY_COMPARE_WITH_TIMEOUT(entries->topLevelItemCount(), 2, 5000);
+		QVERIFY(!page->isEnabled() && !importButton->isEnabled());
+		QVERIFY(!entries->topLevelItem(0)->flags().testFlag(Qt::ItemIsUserCheckable));
+	}
+	void youtube_import_progress()
+	{
+		QTemporaryDir directory;
+		fim::host     host(directory.path().toStdString());
+		QTRY_VERIFY_WITH_TIMEOUT(host.settings().Ready, 5000);
+		fim::qt::you_tube_dialog dialog(host, "en");
+		dialog.show();
+		auto* url = dialog.findChild<QLineEdit*>("youtubeUrl");
+		url->setText("https://www.youtube.com/@chessfixture");
+		auto* chess = dialog.findChild<QCheckBox*>("youtubeChess");
+		chess->click();
+		fim::caption_batch batch;
+		batch.Id             = "fixture";
+		batch.CaptionsPaused = true;
+		batch.Page.Source    = fim::plan_youtube_source(url->text().toStdString());
+		batch.Page.Snapshot  = "page";
+		const QStringList names{ "Finding the best move in a rook endgame", "Five mistakes in the opening", "A complete guide to the Caro-Kann Defence for Black", "How to defend a difficult position", "The knight on the rim", "Trade queens or keep attacking?", "Playing against the London System", "A practical guide to pawn structure", "Why the bishop pair matters", "Converting an extra pawn", "Recognizing tactical patterns", "Three ways to play the Italian Game", "Studying classic games", "What makes a good outpost?" };
+		for (int i = 0; i < 50; ++i) {
+			fim::batch_item item;
+			item.Entry.Title  = (i < names.size() ? names[i] : QString("Lesson %1").arg(i + 1)).toStdString();
+			item.Entry.Source = fim::plan_youtube_source(QString("https://youtu.be/%1").arg(i, 11, 10, QChar('0')).toStdString());
+			item.ChessState   = "queued";
+			batch.Page.Entries.push_back(item.Entry);
+			batch.Items.push_back(item);
+		}
+		host.source_changed({ batch.Page, false, { } });
+		auto* entries = dialog.findChild<QTreeWidget*>("youtubeEntries");
+		dialog.findChild<QCheckBox*>("youtubeSelectPage")->click();
+		batch.Items[0].State         = "failed";
+		batch.Items[0].Error         = "HTTP Error 429. Wait before resuming.";
+		batch.Items[0].ChessState    = "failed";
+		batch.Items[0].ChessError    = "FFmpeg produced too many diagnostics. Check the video and retry.";
+		batch.Items[1].ChessState    = "done";
+		batch.Items[1].ChessDetail   = "Indexed";
+		batch.Items[2].ChessState    = "extracting";
+		batch.Items[2].ChessDetail   = "Scanning 13:42 / 32:18";
+		batch.Items[2].ChessProgress = 378;
+		batch.Items[3].ChessState    = "acquiring";
+		batch.Items[3].ChessDetail   = "Downloading · 18 MiB";
+		host.operation_changed({ true, false, "Preparing YouTube import…" });
+		host.caption_batch_changed(batch);
+		host.operation_changed({ true, false, "Chess progress" });
+		auto* counts = dialog.findChild<QLabel*>("youtubeCounts");
+		QVERIFY(counts->text().contains("2 of 50 finished"));
+		QVERIFY(counts->text().contains("46 queued"));
+		QVERIFY(counts->text().contains("2 active"));
+		auto* progress = dialog.findChild<QProgressBar*>("youtubeProgress");
+		QVERIFY(progress->isVisible());
+		QCOMPARE(progress->value(), 2378);
+		QVERIFY(dialog.findChild<QLabel*>("youtubeWarning")->text().contains("429"));
+		QCOMPARE(entries->topLevelItem(8)->text(1), QString("Paused"));
+		QVERIFY(entries->topLevelItem(2)->text(2).contains("37%"));
+		QVERIFY(!dialog.findChild<QCheckBox*>("youtubeSelectPage")->isEnabled());
+		auto* issues = dialog.findChild<QPushButton*>("youtubeIssues");
+		QVERIFY(issues->isVisible());
+		if (qEnvironmentVariableIsSet("FIM_CAPTURE_PROGRESS")) {
+			QTest::qWait(100);
+			QVERIFY(dialog.grab().save(qEnvironmentVariable("FIM_CAPTURE_PROGRESS")));
+		}
+		bool reviewed{ };
+		QTimer::singleShot(0, &dialog, [&] {
+			auto* detail = dialog.findChild<QPlainTextEdit*>();
+			if (detail) {
+				reviewed = detail->toPlainText().contains("FFmpeg") && detail->toPlainText().contains("429");
+				detail->window()->close();
+			}
+		});
+		issues->click();
+		QVERIFY(reviewed);
+		batch.Items[2].ChessProgress = 530;
+		host.caption_batch_changed(batch);
+		QCOMPARE(progress->value(), 2530);
+		host.operation_changed({ false, true, "Cancelled. Completed work is saved." });
+		QVERIFY(!progress->isVisible());
+		QVERIFY(issues->isVisible());
+	}
 	void youtube_collection_dialog()
 	{
 		QTemporaryDir directory;
@@ -815,11 +970,14 @@ private slots:
 			}
 			chess->click();
 			all->click();
-			entries->topLevelItem(1)->setCheckState(0, Qt::Unchecked);
-			entries->topLevelItem(2)->setCheckState(0, Qt::Unchecked);
+			auto* page = dialog->findChild<QCheckBox*>("youtubeSelectPage");
+			QVERIFY(page && page->isEnabled());
+			page->click();
+			entries->topLevelItem(0)->setCheckState(0, Qt::Checked);
 			action->click();
+			QVERIFY(!page->isEnabled());
 			QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled(), 8000);
-			QVERIFY(entries->topLevelItem(0)->text(2).contains("imported"));
+			QVERIFY(entries->topLevelItem(0)->text(2).contains("Ready"));
 			QCOMPARE(entries->topLevelItem(2)->text(2), QString("public"));
 			url->setText("https://www.youtube.com/playlist?list=PLoverlap");
 			discover->click();
@@ -827,7 +985,7 @@ private slots:
 			QVERIFY(QAccessible::queryAccessibleInterface(entries));
 			auto* buttons = dialog->findChild<QDialogButtonBox*>();
 			buttons->button(QDialogButtonBox::Ok)->click();
-			QTRY_VERIFY_WITH_TIMEOUT(entries->topLevelItem(0)->text(2).contains("skipped"), 5000);
+			QTRY_VERIFY_WITH_TIMEOUT(entries->topLevelItem(0)->text(2).contains("Saved"), 5000);
 			done = true;
 			dialog->reject();
 		});

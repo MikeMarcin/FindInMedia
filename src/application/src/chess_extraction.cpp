@@ -443,8 +443,8 @@ namespace fim {
 				const auto stream   = streams.first().toObject();
 				const auto tb       = parse_time_base(stream.value("time_base").toString());
 				const auto start    = decimal_ms(stream.value("start_time").toString("0"));
-				const auto duration = decimal_ms(stream.contains("duration") ? stream.value("duration").toString()
-																			 : value.value("format").toObject().value("duration").toString());
+				const auto duration = decimal_ms(stream.value("duration").isString() && stream.value("duration") != "N/A" ? stream.value("duration").toString()
+																														  : value.value("format").toObject().value("duration").toString());
 				return { { "type", "inspected" },
 						 { "width", stream.value("width").toInt() },
 						 { "height", stream.value("height").toInt() },
@@ -499,9 +499,9 @@ namespace fim {
 					expr += "*not(" + terms + ")";
 				}
 				const auto        filters = autoLocate
-					? fmt::format("select='{}',format=rgb24,showinfo", expr)
-					: fmt::format("select='{}',crop={}:{}:{}:{},scale={}:{}:flags=bicubic,format=rgb24,showinfo", expr, size, size, x, y, work, work);
-				const QStringList arguments{ "-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-threads", "1",
+					? fmt::format("select='{}',format=rgb24,showinfo=checksum=0", expr)
+					: fmt::format("select='{}',crop={}:{}:{}:{},scale={}:{}:flags=bicubic,format=rgb24,showinfo=checksum=0", expr, size, size, x, y, work, work);
+				const QStringList arguments{ "-hide_banner", "-nostdin", "-nostats", "-loglevel", "level+info", "-threads", "1",
 											 "-filter_threads", "1", "-ss",
 											 qs(fmt::format("{:.9f}", static_cast<double>(std::max<qint64>(0, decoderLo - origin - 2000)) / 1000.0)),
 											 "-t",
@@ -517,9 +517,7 @@ namespace fim {
 				std::optional<qint64>            previousPts;
 				std::optional<vision::rgb_image> previous;
 				static const QRegularExpression  showinfo(R"(\bn:\s*\d+\s+pts:\s*(-?\d+)\s+pts_time:)");
-				qint64                           diagnosticBytes{ };
-
-				const auto consume = [&](QByteArray& aPending) {
+				const auto                       consume = [&](QByteArray& aPending) {
 					if (aPending.size() > 2 * frameBytes) {
 						throw error("frame_queue_limit");
 					}
@@ -558,13 +556,8 @@ namespace fim {
 						}
 						return true;
 					}
-					if (!aLine.contains("showinfo")) {
-						diagnosticBytes += aLine.size() + 1;
-						if (diagnosticBytes > 1024 * 1024) {
-							throw error("diagnostic_limit");
-						}
-					}
-					return true;
+					// FFmpeg sends normal stream banners and frame metadata to stderr.
+					return aLine.contains("[info]") || aLine.contains("[Parsed_showinfo_");
 				};
 				const auto leftover = run_child(str(Runtime, "ffmpeg"), arguments, aDeadline, aStop, aPeak, aDiagnostics, consume, line);
 				if (leftover > 0 || !metadata.empty()) {
@@ -619,7 +612,36 @@ namespace fim {
 				QElapsedTimer wall, progress;
 				wall.start();
 				progress.start();
-				QByteArray pending, lines, errors;
+				QByteArray pending, lines;
+				qint64     childBytes{ };
+				const auto readDiagnostics = [&](bool aFinal) {
+					const auto bytes = process.readAllStandardError();
+					childBytes += bytes.size();
+					if (childBytes > 1024 * 1024) {
+						throw error("diagnostic_limit");
+					}
+					lines += bytes;
+					while (!lines.isEmpty()) {
+						auto end = lines.indexOf('\n');
+						if (end > 65536 || (end < 0 && lines.size() > 65536)) {
+							throw error("diagnostic_limit");
+						}
+						if (end < 0 && !aFinal) {
+							break;
+						}
+						if (end < 0) {
+							end = lines.size();
+						}
+						if (!aLine(lines.left(end))) {
+							aDiagnostics += end + 1;
+							if (aDiagnostics > 1024 * 1024) {
+								throw error("diagnostic_limit");
+							}
+						}
+						lines.remove(0, end + 1);
+					}
+					return !bytes.isEmpty();
+				};
 				try {
 					process.start();
 					while (process.state() == QProcess::Starting) {
@@ -633,7 +655,7 @@ namespace fim {
 						throw error("decoder_failure");
 					}
 					process.closeWriteChannel();
-					while (process.state() != QProcess::NotRunning || process.bytesAvailable() || process.bytesAvailable() > 0) {
+					while (process.state() != QProcess::NotRunning || process.bytesAvailable() > 0) {
 						cancelled(aStop);
 						if (wall.elapsed() >= aDeadline) {
 							throw error("budget_exceeded:wall");
@@ -650,22 +672,8 @@ namespace fim {
 						process.waitForReadyRead(50);
 						process.setReadChannel(QProcess::StandardOutput);
 						auto chunk = process.readAllStandardOutput();
-						auto err   = process.readAllStandardError();
-						if (!chunk.isEmpty() || !err.isEmpty()) {
+						if (readDiagnostics(false) || !chunk.isEmpty()) {
 							progress.restart();
-						}
-						lines += err;
-						aDiagnostics += err.size();
-						if (aDiagnostics > 1024 * 1024) {
-							throw error("diagnostic_limit");
-						}
-						if (lines.size() > 65536) {
-							throw error("diagnostic_limit");
-						}
-						qsizetype at{ };
-						while ((at = lines.indexOf('\n')) >= 0) {
-							aLine(lines.left(at));
-							lines.remove(0, at + 1);
 						}
 						pending += chunk;
 						aStdout(pending);
@@ -674,12 +682,7 @@ namespace fim {
 						}
 					}
 					pending += process.readAllStandardOutput();
-					lines += process.readAllStandardError();
-					for (const auto& rest : lines.split('\n')) {
-						if (!rest.isEmpty()) {
-							aLine(rest);
-						}
-					}
+					readDiagnostics(true);
 					aStdout(pending);
 					if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
 						throw error("decoder_failure");
@@ -793,7 +796,7 @@ namespace fim {
 	std::string extract_chess(store& aStore, const std::filesystem::path& aDirectory,
 							  std::string_view aManifestFile, bool aStageOnly, std::stop_token aStop,
 							  const std::function<QJsonObject(QJsonObject, bool)>& aPublish,
-							  const std::filesystem::path& aModelOverride, bool aIndexRequest)
+							  const std::filesystem::path& aModelOverride, bool aIndexRequest, const std::function<void(const std::string&)>& aProgress)
 	{
 		QFile file(qs(aManifestFile));
 		if (!file.open(QIODevice::ReadOnly) || file.size() > 256 * 1024) {
@@ -1042,10 +1045,18 @@ namespace fim {
 					if (phase == 1 && !resumeRefinement) {
 						plan = refine(selected, coarse);
 					}
-					auto phaseName   = phase ? "refining" : "scout";
-					int  firstWindow = checkpoint.value("phase").toString() == phaseName
+					const auto phaseDuration = std::accumulate(plan.Windows.begin(), plan.Windows.end(), qint64{ }, [](qint64 aSum, const auto& aWindow) {
+						return aSum + aWindow.End - aWindow.Start;
+					});
+					auto       phaseName     = phase ? "refining" : "scout";
+					int        firstWindow   = checkpoint.value("phase").toString() == phaseName
 						? static_cast<int>(integer(checkpoint, "window", static_cast<qint64>(plan.Windows.size())))
 						: 0;
+					qint64     phaseDone{ };
+					for (int i = 0; i < firstWindow; ++i) {
+						const auto& completed = plan.Windows[static_cast<std::size_t>(i)];
+						phaseDone += completed.End - completed.Start;
+					}
 					for (int wi = firstWindow; wi < static_cast<int>(plan.Windows.size()); ++wi) {
 						auto window = plan.Windows[static_cast<std::size_t>(wi)];
 						auto cursor = checkpoint.value("phase").toString() == phaseName && checkpoint.value("window").toInt() == wi
@@ -1113,9 +1124,14 @@ namespace fim {
 							checkpoint.insert("samples", count);
 							checkpoint.insert("cursor", static_cast<qint64>(hi));
 							save(additions);
+							if (aIndexRequest && aProgress && phaseDuration > 0) {
+								const auto fraction = (phaseDone + hi - window.Start) * 1000 / phaseDuration;
+								aProgress(encode({ { "phase", phaseName }, { "position_ms", static_cast<qint64>(hi) }, { "permille", (phase * 1000 + fraction) / totalPhases } }));
+							}
 							records.insert(records.end(), additions.begin(), additions.end());
 							lo = hi;
 						}
+						phaseDone += window.End - window.Start;
 						checkpoint.insert("window", wi + 1);
 						checkpoint.insert("cursor", 0);
 						save();

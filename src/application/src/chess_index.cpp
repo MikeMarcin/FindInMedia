@@ -28,7 +28,7 @@
 namespace fim {
 	namespace {
 		constexpr std::string_view batch_schema = "findinmedia.chess-index-batch.v1";
-		constexpr qint64           media_budget = 512 * 1024 * 1024;
+		constexpr qint64           media_budget = 5LL * 1024 * 1024 * 1024;
 		constexpr qint64           max_duration = 604'800'000;
 
 		QString q(std::string_view aValue)
@@ -122,7 +122,7 @@ namespace fim {
 			std::int64_t             MaxVideos{ 40 };
 			std::int64_t             MinDuration{ 0 };
 			std::int64_t             MaxDuration{ max_duration };
-			std::int64_t             Clip{ 600'000 };
+			std::int64_t             Clip{ max_duration };
 			std::int64_t             Workers{ 2 };
 			bool                     Shorts{ };
 			bool                     Compact{ };
@@ -227,7 +227,7 @@ namespace fim {
 						break;
 					}
 					const auto source = std::filesystem::canonical(file).string();
-					if (!aPublished(source, { })) {
+					if (!aPublished(source, { }).covers(aOptions.Clip)) {
 						result.push_back(item(q(source), q(file.stem().string()), false));
 					}
 				}
@@ -289,7 +289,7 @@ namespace fim {
 								continue;
 							}
 							const index_membership membership{ source_kind_name(base.Kind), base.Url, page.Snapshot };
-							if (base.Kind != source_kind::video && aPublished(video.Source.Url, membership)) {
+							if (base.Kind != source_kind::video && aPublished(video.Source.Url, membership).covers(aOptions.Clip)) {
 								continue;
 							}
 							auto row = item(q(video.Source.Url), q(video.Title), true);
@@ -365,6 +365,7 @@ namespace fim {
 			options.MaxVideos      = aBatch.value("max_videos").toInteger(aRows.size());
 			options.MinDuration    = aBatch.value("min_duration").toInteger();
 			options.MaxDuration    = aBatch.value("max_duration").toInteger(max_duration);
+			options.Clip           = aBatch.value("clip_ms").toInteger(max_duration);
 			options.Shorts         = aBatch.value("include_shorts").toBool();
 			if (options.LimitPerSource < 1 || options.LimitPerSource > 200 || options.MaxVideos < aRows.size()
 				|| options.MaxVideos > 200 || options.MinDuration < 0 || options.MaxDuration > max_duration
@@ -427,11 +428,13 @@ namespace fim {
 			if (!ok || !std::isfinite(value) || std::abs(value) > max_duration / 1000.0 || (!aAllowNegative && value <= 0)) {
 				throw error("invalid_index_video_clock");
 			}
-			return std::llround(value * 1000);
+			// ffprobe supplies decimal seconds. Truncate the fractional text just
+			// as the decoder does, without rounding the end beyond the last frame.
+			const auto dot = aValue.indexOf('.');
+			return std::llround(aValue.left(dot < 0 ? aValue.size() : dot + 4).toDouble() * 1000);
 		}
 
-		std::filesystem::path prepare_media(const QJsonObject& aItem, const std::filesystem::path& aScratch,
-											std::stop_token aStop)
+		std::filesystem::path prepare_media(const QJsonObject& aItem, const std::filesystem::path& aScratch, std::stop_token aStop, const std::function<void(qint64)>& aReceived)
 		{
 			const auto source = aItem.value("source").toString();
 			if (!aItem.value("remote").toBool()) {
@@ -446,16 +449,27 @@ namespace fim {
 			}
 			auto staging = media;
 			staging += ".incoming";
+			qint64 reported{ };
 			run_bounded_tool(tool("yt-dlp"), { "--ignore-config", "--no-playlist", "--no-progress", "--socket-timeout", "10", "--retries", "0", "--fragment-retries", "0", "--max-filesize", QString::number(media_budget), "-f", "bestvideo[height<=720]/best[height<=720]/bestvideo[height<=1080]/best[height<=1080]", "-o", q(staging.string()), "--", source },
-							 std::chrono::minutes(3), aStop, [&] {
+							 std::chrono::minutes(30), aStop, [&] {
+								 if (std::filesystem::space(aScratch).available < 2ULL * 1024 * 1024 * 1024) {
+									 throw error("disk_full");
+								 }
 								 qint64 size = 0;
 								 for (const auto& entry : QDir(q(aScratch.string())).entryInfoList(QDir::Files)) {
 									 size += entry.size();
+								 }
+								 if (size >= reported + 1024 * 1024) {
+									 reported = size;
+									 aReceived(size);
 								 }
 								 if (size > media_budget) {
 									 throw error("index_media_budget");
 								 }
 							 });
+			if (!std::filesystem::is_regular_file(staging)) {
+				throw error("No video downloaded. Check availability and the 5 GiB download limit.");
+			}
 			std::filesystem::rename(staging, media);
 			return std::filesystem::canonical(media);
 		}
@@ -529,12 +543,46 @@ namespace fim {
 			const QJsonObject selection{ { "path", q(aMedia.string()) }, { "header", header }, { "layout", QJsonObject{ { "version", version }, { "track", "main" }, { "crop", QJsonArray{ 0, 0, crop } }, { "working_size", 640 }, { "orientation", "auto" }, { "auto_locate", true }, { "calibration_accepted", true }, { "bank_id", "square-cnn-v1" } } }, { "time_base", QJsonArray{ time[0].toInt(), time[1].toInt() } }, { "decoder_origin_ms", origin }, { "source_offset_ms", 0 } };
 			return { { "schema", "findinmedia.chess-extraction.v1" }, { "job_id", itemId }, { "runtime", QJsonObject{ { "ffmpeg", ffmpeg }, { "ffprobe", ffprobe }, { "qualification", q(qualification.string()) }, { "pins", pins } } }, { "selections", QJsonArray{ selection } } };
 		}
+		// Each bounded extraction has its own checkpoint and published generation.
+		// Keep one source identity and absolute timestamps across all intervals.
+		QJsonObject interval_manifest(QJsonObject aPlan, qint64 aStart, qint64 aEnd, const chess::index_coverage& aPrior)
+		{
+			auto       selection = aPlan.value("selections").toArray().first().toObject();
+			auto       header    = selection.value("header").toObject();
+			auto       asset     = header.value("asset").toObject();
+			auto       map       = asset.value("time_map").toObject();
+			auto       run       = header.value("run").toObject();
+			auto       segment   = header.value("segments").toArray().first().toObject();
+			const auto key       = aPlan.value("job_id").toString().toUtf8() + ":" + QByteArray::number(aStart) + ":" + QByteArray::number(aEnd);
+			map.insert("start_ms", aStart);
+			map.insert("end_ms", aEnd);
+			asset.insert("time_map", map);
+			asset.insert("asset_id", stable_id(key + "-asset"));
+			run.insert("run_id", stable_id(key + "-run"));
+			run.insert("config_digest", hash_value(run.value("config_digest").toString().toUtf8() + encode(map)));
+			segment.insert("start_ms", aStart);
+			segment.insert("end_ms", aEnd);
+			segment.insert("run_id", run.value("run_id"));
+			segment.insert("segment_id", stable_id(key + "-segment"));
+			if (!aPrior.SourceJson.empty()) {
+				header.insert("source", decode(QByteArray::fromStdString(aPrior.SourceJson)));
+			}
+			header.insert("asset", asset);
+			header.insert("run", run);
+			header.insert("segments", QJsonArray{ segment });
+			selection.insert("header", header);
+			aPlan.insert("selections", QJsonArray{ selection });
+			aPlan.insert("job_id", stable_id(key));
+			aPlan.insert("limits", QJsonObject{ { "sidecar_bytes", 4LL * 1024 * 1024 * 1024 } });
+			return aPlan;
+		}
+
 	} // namespace
 
 	std::string run_chess_index(const std::filesystem::path&    aDirectory,
 								const std::vector<std::string>& aArgs, std::stop_token aStop,
-								const std::function<void(const std::string&)>&                            aProgress,
-								const std::function<void(const std::filesystem::path&, std::stop_token)>& aExtract,
+								const std::function<void(const std::string&)>& aProgress,
+								const extract_interval&                        aExtract,
 								const indexed_source& aPublished, const std::function<void()>& aCompact, const source_page* aSelection)
 	{
 		const auto settings = options(aArgs);
@@ -601,7 +649,7 @@ namespace fim {
 			}
 		};
 		checkpoint();
-		const auto runOne = [&](QJsonObject aRow) {
+		const auto runOne = [&](QJsonObject aRow, const chess::index_coverage& aPrior) {
 			const auto id = aRow.value("id").toString().toStdString();
 			if (!chess::valid_uuid(id)) {
 				throw error("invalid_index_video_id");
@@ -612,22 +660,62 @@ namespace fim {
 					throw error("symbolic_index_checkpoint");
 				}
 				std::filesystem::create_directories(scratch);
-				const auto path = scratch / "extract.json";
-				if (!std::filesystem::exists(path)) {
-					aRow.insert("state", "acquiring");
-					report(aRow);
-					const auto media    = prepare_media(aRow, scratch, aStop);
-					const auto manifest = make_manifest(aRow, batch, root.parent_path(), media, scratch, aStop);
-					if (manifest.isEmpty()) {
-						aRow.insert("state", "skipped");
-						aRow.insert("error", "duration_out_of_range");
-						return aRow;
+				const auto path       = scratch / "plan.json";
+				const auto extraction = scratch / "extract.json";
+				if (!std::filesystem::exists(path) && std::filesystem::exists(extraction)) {
+					// A batch created by the original single-clip indexer keeps its existing checkpoint.
+					aExtract(extraction, aStop, { });
+				} else {
+					if (!std::filesystem::exists(path)) {
+						aRow.insert("state", "acquiring");
+						report(aRow);
+						const auto media    = prepare_media(aRow, scratch, aStop, [&](qint64 aBytes) {
+							auto progress = aRow;
+							progress.insert("received_bytes", aBytes);
+							report(progress);
+						});
+						const auto manifest = make_manifest(aRow, batch, root.parent_path(), media, scratch, aStop);
+						if (manifest.isEmpty()) {
+							aRow.insert("state", "skipped");
+							aRow.insert("error", "duration_out_of_range");
+							return aRow;
+						}
+						save(path, manifest);
 					}
-					save(path, manifest);
+					const auto plan     = load(path);
+					const auto header   = plan.value("selections").toArray().first().toObject().value("header").toObject();
+					const auto asset    = header.value("asset").toObject();
+					const auto duration = asset.value("original_duration_ms").toInteger();
+					const auto target   = std::min(duration, batch.value("clip_ms").toInteger(max_duration));
+					if (target <= 0 || target > max_duration) {
+						throw error("invalid_index_checkpoint");
+					}
+					if (aPrior.End && (aPrior.Hash != asset.value("sha256").toString().toStdString() || aPrior.Duration != duration)) {
+						throw error("source_changed");
+					}
+					aRow.insert("state", "extracting");
+					aRow.insert("duration_ms", target);
+					for (qint64 begin = aPrior.End; begin < target;) {
+						if (aStop.stop_requested()) {
+							throw error("cancelled");
+						}
+						const auto end = std::min<qint64>(begin + 600'000, target);
+						save(extraction, interval_manifest(plan, begin, end, aPrior));
+						aRow.insert("scanned_ms", begin);
+						report(aRow);
+						aExtract(extraction, aStop, [&](const std::string& aReading) {
+							auto       progress = aRow;
+							const auto update   = decode(QByteArray::fromStdString(aReading));
+							progress.insert("phase", update.value("phase"));
+							progress.insert("position_ms", update.value("position_ms"));
+							const auto part = update.value("permille").toInteger();
+							progress.insert("progress", std::min<qint64>(999, (begin * 1000 + (end - begin) * part) / target));
+							report(progress);
+						});
+						begin = end;
+						aRow.insert("scanned_ms", begin);
+					}
 				}
-				aRow.insert("state", "extracting");
-				report(aRow);
-				aExtract(path, aStop);
 				aRow.insert("state", "done");
 				aRow.insert("error", QJsonValue::Null);
 			} catch (const std::exception& failure) {
@@ -655,9 +743,10 @@ namespace fim {
 					continue;
 				}
 				const auto membership = row.value("membership").toObject();
-				if (aPublished(row.value("source").toString().toStdString(),
-							   { membership.value("kind").toString().toStdString(), membership.value("url").toString().toStdString(),
-								 membership.value("snapshot").toString().toStdString() })) {
+				const auto prior      = aPublished(row.value("source").toString().toStdString(),
+												   { membership.value("kind").toString().toStdString(), membership.value("url").toString().toStdString(),
+													 membership.value("snapshot").toString().toStdString() });
+				if (prior.covers(batch.value("clip_ms").toInteger(max_duration))) {
 					row.insert("state", "skipped");
 					row.insert("error", "already_published");
 					rows[i] = row;
@@ -669,7 +758,12 @@ namespace fim {
 				rows[i] = row;
 				checkpoint();
 				report(row);
-				running.emplace_back(i, std::async(std::launch::async, runOne, row));
+				running.emplace_back(i, std::async(std::launch::async, [&, row, prior] {
+										 auto result = runOne(row, prior);
+										 // Surface completion immediately even when the other video is still scanning.
+										 report(result);
+										 return result;
+									 }));
 			}
 			for (auto& [i, future] : running) {
 				auto       row   = future.get();
@@ -678,7 +772,6 @@ namespace fim {
 				published |= state == "done";
 				rows[i] = row;
 				checkpoint();
-				report(row);
 				if (state == "done" || state == "skipped") {
 					std::error_code ignored;
 					std::filesystem::remove_all(folder / row.value("id").toString().toStdString(), ignored);

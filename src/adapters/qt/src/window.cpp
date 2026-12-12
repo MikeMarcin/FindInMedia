@@ -1091,6 +1091,10 @@ namespace fim::qt {
 			});
 			QObject::connect(&Host, &host::operation_changed, Window,
 							 [this](const operation_projection& aP) {
+								 Progress->setRange(0, aP.Permille < 0 ? 0 : 1000);
+								 if (aP.Permille >= 0) {
+									 Progress->setValue(aP.Permille);
+								 }
 								 Progress->setVisible(aP.Busy);
 								 Cancel->setVisible(aP.Busy);
 								 ImportAction->setEnabled(!aP.Busy);
@@ -1337,7 +1341,7 @@ namespace fim::qt {
 				QMessageBox options(QMessageBox::Question, "Import media", "Import the selected files?", QMessageBox::Ok | QMessageBox::Cancel, Window);
 				options.setObjectName("mediaImportOptions");
 				options.button(QMessageBox::Ok)->setText("Import");
-				options.setInformativeText("Use matching captions when available. Chess analysis scans the first 10 minutes of each video, even without captions.");
+				options.setInformativeText("Scan each video from start to finish for chess positions. Captions are optional.");
 				auto* check = new QCheckBox("Chess content · Index board positions", &options);
 				check->setObjectName("localChess");
 				options.setCheckBox(check);

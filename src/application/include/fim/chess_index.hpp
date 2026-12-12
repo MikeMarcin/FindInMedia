@@ -1,6 +1,7 @@
 #ifndef FIM_SRC_APPLICATION_INCLUDE_FIM_CHESS_INDEX_HPP
 #define FIM_SRC_APPLICATION_INCLUDE_FIM_CHESS_INDEX_HPP
 
+#include "fim/chess_store.hpp"
 #include <filesystem>
 #include <functional>
 #include <stop_token>
@@ -18,14 +19,15 @@ namespace fim {
 		std::string Snapshot;
 	};
 
-	using indexed_source = std::function<bool(std::string_view, const index_membership&)>;
+	using extract_interval = std::function<void(const std::filesystem::path&, std::stop_token, const std::function<void(const std::string&)>&)>;
+	using indexed_source   = std::function<chess::index_coverage(std::string_view, const index_membership&)>;
 
 	/// \brief Orchestrate a resumable native chess index batch over explicitly chosen sources.
 	std::string run_chess_index(const std::filesystem::path&    aDirectory,
 								const std::vector<std::string>& aArgs, std::stop_token aStop,
-								const std::function<void(const std::string&)>&                            aProgress,
-								const std::function<void(const std::filesystem::path&, std::stop_token)>& aExtract,
-								const indexed_source&                                                     aPublished,
+								const std::function<void(const std::string&)>& aProgress,
+								const extract_interval&                        aExtract,
+								const indexed_source&                          aPublished,
 								const std::function<void()>& aCompact, const source_page* aSelection = nullptr);
 } // namespace fim
 

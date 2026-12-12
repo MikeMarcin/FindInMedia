@@ -72,7 +72,8 @@ namespace fim {
 		media_id     Media{ };
 		std::string  Error;
 		// Transient desktop progress. Durable chess checkpoints belong to the native indexer.
-		std::string ChessState{ }, ChessError{ };
+		std::string ChessState{ }, ChessError{ }, ChessDetail{ };
+		int         ChessProgress{ -1 };
 	};
 	/// \brief A resumable caption import over selected videos of a source page.
 	struct caption_batch
@@ -83,6 +84,8 @@ namespace fim {
 		bool                    Refresh{ };
 		std::vector<batch_item> Items;
 		std::int64_t            ElapsedMs{ };
+		bool                    CaptionsPaused{ };
+		std::string             ActiveCaption{ };
 	};
 	/// \brief Recognises a YouTube URL or identifier; throws fim::error when it names no source.
 	you_tube_source plan_youtube_source(std::string_view aInput, bool aPlaylistScope = false);

@@ -7,7 +7,13 @@
 namespace fim {
 	class source_catalog;
 	class library;
-	using chess_progress = std::function<void(const std::string&, const std::string&, const std::string&)>;
+	/// \brief Live extraction progress. A negative value means the duration is still unknown.
+	struct chess_update
+	{
+		std::string Source, State, Detail;
+		int         Permille{ -1 };
+	};
+	using chess_progress = std::function<void(const chess_update&)>;
 	/// \brief Index a local file or the exact selected videos on a frozen page, on the mutation worker.
 	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress);
 	/// \brief Whole-source requests enumerate all pages. A manual selection never expands implicitly.

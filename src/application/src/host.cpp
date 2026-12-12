@@ -381,7 +381,7 @@ namespace fim {
 		auto* state = Impl.get();
 		Impl->enqueue<import_summary>(
 			Impl->Writes, channel::mutation,
-			[state, paths = std::move(aPaths), aChess](std::stop_token aStop) {
+			[state, guard = QPointer<host>(this), paths = std::move(aPaths), aChess](std::stop_token aStop, ticket aTicket) {
 				import_summary summary;
 				for (const auto& name : paths) {
 					if (aStop.stop_requested()) {
@@ -398,13 +398,19 @@ namespace fim {
 						const bool  analyze   = aChess && (extension == ".mp4" || extension == ".webm" || extension == ".mov" || extension == ".mkv" || extension == ".m4v");
 						if (analyze) {
 							try {
-								index_imported_media(path(state->Directory), name, nullptr, aStop, [&](const auto&, const std::string& aState, const std::string& aFailure) {
-									if (aState == "done" || aState == "skipped") {
+								index_imported_media(path(state->Directory), name, nullptr, aStop, [&](const chess_update& aUpdate) {
+									if (aUpdate.State == "done" || aUpdate.State == "skipped") {
 										++summary.Indexed;
 									}
-									if (aState == "failed" && summary.Errors.size() < 5) {
-										summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + aFailure.substr(0, 160));
+									if (aUpdate.State == "failed" && summary.Errors.size() < 5) {
+										summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + aUpdate.Detail.substr(0, 160));
 									}
+									const auto message = fmt::format("{} · {}", aUpdate.Detail, utf8(input.filename()));
+									post(guard, [aTicket, message, amount = aUpdate.Permille](host& aHost) {
+										if (aHost.Impl->Session.current(aTicket)) {
+											emit aHost.operation_changed({ true, false, message, amount });
+										}
+									});
 								});
 							} catch (const std::exception& e) {
 								if (summary.Errors.size() < 5) {

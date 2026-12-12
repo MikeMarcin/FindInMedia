@@ -8,6 +8,17 @@
 #include <stop_token>
 
 namespace fim::chess {
+	/// \brief Continuous published coverage starting at time zero in one source.
+	struct index_coverage
+	{
+		milliseconds End{ }, Duration{ };
+		std::string  Hash, SourceJson;
+		/// \brief An explicit clip may end earlier than the source.
+		bool covers(milliseconds aClip) const
+		{
+			return Duration > 0 && (End >= Duration || End >= aClip);
+		}
+	};
 	/// \brief A retained input row with its opaque payload.
 	struct raw_row
 	{
@@ -93,8 +104,8 @@ namespace fim::chess {
 		std::vector<std::string> public_catalog(std::string_view aCreator, std::string_view aAfter, std::size_t aLimit);
 		/// \brief Resolve a published source creator for filtering active generations.
 		std::string public_creator(std::string_view aSource);
-		/// \brief Detect an already-published source by its canonical URL or local playback path.
-		bool public_source_indexed(std::string_view aSource);
+		/// \brief Measure coverage using only active, published segments on the original timeline.
+		index_coverage public_source_coverage(std::string_view aSource);
 
 		/// \brief Add a discovered collection membership for an already-published source.
 		void remember_indexed_membership(std::string_view aSource, const import::membership& aMembership,

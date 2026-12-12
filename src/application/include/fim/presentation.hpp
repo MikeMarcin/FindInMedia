@@ -38,6 +38,7 @@ namespace fim {
 		bool        Busy{ };
 		bool        Error{ };
 		std::string Message;
+		int         Permille{ -1 };
 	};
 	/// \brief A resolved page of a YouTube source.
 	struct source_projection

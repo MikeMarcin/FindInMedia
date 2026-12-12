@@ -1111,13 +1111,13 @@ namespace fim {
 						  },
 						  "bounded-zlib-json-and-candidate-ref-v1" });
 			if (index) {
-				return run_chess_index(aDirectory, aArgs, aStop, aProgress, [&](const std::filesystem::path& aManifest, std::stop_token aBatchStop) {
-						const auto output = object(execute(aDirectory, { "extract", aManifest.string() }, aBatchStop, {}, true));
+				return run_chess_index(aDirectory, aArgs, aStop, aProgress, [&](const std::filesystem::path& aManifest, std::stop_token aBatchStop, const std::function<void(const std::string&)>& aScan) {
+						const auto output = object(execute(aDirectory, { "extract", aManifest.string() }, aBatchStop, aScan, true));
 						if (output.value("state").toString() != "complete") {
 							throw error("index_extraction_incomplete");
 						} }, [&](std::string_view aSource, const index_membership& aMembership) {
-							const bool indexed = store.public_source_indexed(aSource);
-							if (indexed && (aMembership.Kind == "channel" || aMembership.Kind == "playlist")) {
+							const auto indexed = store.public_source_coverage(aSource);
+							if (indexed.End && (aMembership.Kind == "channel" || aMembership.Kind == "playlist")) {
 								const auto plan = plan_youtube_source(aMembership.Url, aMembership.Kind == "playlist");
 								if (plan.Url != aMembership.Url || source_kind_name(plan.Kind) != aMembership.Kind) {
 									throw error("membership_must_be_canonical");
@@ -1168,7 +1168,7 @@ namespace fim {
 						store.retain(p.Retained, aStop);
 						return publish(store, from_retained(store, p.Retained.Run), aStop, aStageOnly);
 					},
-					std::filesystem::path(o.ModelOverride), aIndexRequest);
+					std::filesystem::path(o.ModelOverride), aIndexRequest, aProgress);
 			}
 			if (o.Command == "extract-status") {
 				auto value = store.extraction_job(o.Run);
@@ -1566,12 +1566,62 @@ namespace fim {
 			Impl->Worker.cancel(c);
 		}
 	}
+	namespace {
+		std::string import_problem(const std::string& aCode)
+		{
+			if (aCode == "diagnostic_limit") {
+				return "FFmpeg produced too many diagnostics. Check the video and retry.";
+			}
+			if (aCode == "source_changed" || aCode == "source_changed:clock") {
+				return "This video changed since the previous scan. Restore the original to continue.";
+			}
+			if (aCode == "budget_exceeded:sidecar" || aCode == "disk_full") {
+				return "Chess storage is full. Check available space and the index size.";
+			}
+			if (aCode == "index_media_budget") {
+				return "The download exceeds the size limit. Try importing a local copy.";
+			}
+			if (aCode.starts_with("decoder_failure") || aCode == "decoder_timeout") {
+				return "FFmpeg could not read this video. Check the file or retry the download.";
+			}
+			if (aCode.starts_with("missing_tool:")) {
+				return "Install " + aCode.substr(13) + " and retry.";
+			}
+			return aCode.empty() ? "Unable to index this video." : aCode;
+		}
+		std::string position_text(qint64 aMilliseconds)
+		{
+			return fmt::format("{}:{:02}", aMilliseconds / 60000, aMilliseconds / 1000 % 60);
+		}
+		chess_update import_update(const QJsonObject& aRow)
+		{
+			chess_update update{ aRow.value("source").toString().toStdString(), aRow.value("state").toString().toStdString(), { } };
+			if (update.State == "extracting") {
+				const auto end   = aRow.value("duration_ms").toInteger();
+				const auto at    = aRow.value("position_ms").toInteger(aRow.value("scanned_ms").toInteger());
+				const auto phase = aRow.value("phase").toString() == "refining" ? "Verifying" : "Scanning";
+				update.Permille  = aRow.value("progress").toInt(end > 0 ? static_cast<int>(at * 1000 / end) : -1);
+				update.Detail    = fmt::format("{} {} / {}", phase, position_text(at), position_text(end));
+			} else if (update.State == "acquiring" && aRow.value("remote").toBool()) {
+				const auto bytes = aRow.value("received_bytes").toInteger();
+				update.Detail    = bytes > 0 ? fmt::format("Downloading · {} MiB", bytes / 1048576) : "Downloading";
+			} else if (update.State == "failed") {
+				update.Detail = import_problem(aRow.value("error").toString().toStdString());
+			} else if (update.State == "done" || update.State == "skipped") {
+				update.Permille = 1000;
+				update.Detail   = update.State == "done" ? "Indexed" : "Already indexed";
+			} else {
+				update.Detail = update.State == "cancelled" ? "Cancelled" : "Preparing";
+			}
+			return update;
+		}
+	}
 	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress)
 	{
 		// Called on the import worker. ASR and sidecar import belong to the caption pass.
 		const auto report = [&](const std::string& aLine) {
 			const auto row = object(aLine).value("video").toObject();
-			aProgress(row.value("source").toString().toStdString(), row.value("state").toString().toStdString(), row.value("error").toString().toStdString());
+			aProgress(import_update(row));
 		};
 		const std::vector<std::string> args{ "index", "--source", aSource, "--asr", "off", "--continue-on-error", "--limit-per-source", "50", "--max-videos", "50" };
 		const auto                     result = object(execute(aDirectory, args, aStop, report, false, aSelection));

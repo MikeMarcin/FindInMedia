@@ -310,12 +310,34 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 		return s.step() ? s.text(0) : std::string{ };
 	}
 
-	bool store::public_source_indexed(std::string_view aSource)
+	index_coverage store::public_source_coverage(std::string_view aSource)
 	{
 		Impl->check_owner();
-		statement s(Impl->Db, "SELECT 1 FROM fim_v1_sources WHERE source_url=?1 OR playback_uri=?1 LIMIT 1");
-		s.bind(1, aSource);
-		return s.step();
+		statement rows(Impl->Db, R"sql(
+SELECT t.start_ms,t.end_ms,a.duration_ms,a.byte_hash,s.payload
+FROM sources s JOIN assets a USING(source_id)
+JOIN active_generations active USING(asset_id)
+JOIN generations g USING(generation_id)
+JOIN segments t USING(run_id)
+WHERE json_extract(s.payload,'$.canonical_url')=?1 OR json_extract(s.payload,'$.playback_uri')=?1
+ORDER BY t.start_ms,t.end_ms
+)sql");
+		rows.bind(1, aSource);
+		index_coverage result;
+		while (rows.step()) {
+			if (rows.integer(0) > result.End) {
+				break;
+			}
+			if (!result.Duration) {
+				result.Duration   = rows.integer(2);
+				result.Hash       = rows.text(3);
+				result.SourceJson = rows.text(4);
+			}
+			if (rows.integer(2) == result.Duration && rows.text(3) == result.Hash) {
+				result.End = std::max<milliseconds>(result.End, rows.integer(1));
+			}
+		}
+		return result;
 	}
 
 	void store::remember_indexed_membership(std::string_view aSource, const import::membership& aMembership,

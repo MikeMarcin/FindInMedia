@@ -22,26 +22,34 @@ namespace fim {
 	namespace {
 		void analyze_page(const std::filesystem::path& aDirectory, caption_batch& aBatch, media_report& aTotal, std::stop_token aStop, const media_progress& aProgress)
 		{
-			auto selection = aBatch.Page;
+			aBatch.CaptionsPaused = aTotal.Limited;
+			auto selection        = aBatch.Page;
 			selection.Entries.clear();
 			for (auto& item : aBatch.Items) {
 				selection.Entries.push_back(item.Entry);
 				item.ChessState = "queued";
 			}
-			auto update = [&](const std::string& aUrl, const std::string& aState, const std::string& aError) {
-				auto it = std::find_if(aBatch.Items.begin(), aBatch.Items.end(), [&](const auto& aItem) { return aItem.Entry.Source.Url == aUrl; });
+			const auto initial = aTotal.ChessDone + aTotal.ChessFailed;
+			auto       update  = [&](const chess_update& aUpdate) {
+				auto it = std::find_if(aBatch.Items.begin(), aBatch.Items.end(), [&](const auto& aItem) { return aItem.Entry.Source.Url == aUpdate.Source; });
 				if (it == aBatch.Items.end()) {
 					return;
 				}
-				it->ChessState = aState;
-				it->ChessError = aState == "failed" ? aError : "";
-				if (aState == "failed") {
+				it->ChessState    = aUpdate.State;
+				it->ChessDetail   = aUpdate.Detail;
+				it->ChessProgress = aUpdate.Permille;
+				if (aUpdate.State == "failed") {
+					it->ChessError = aUpdate.Detail;
 					++aTotal.ChessFailed;
 				}
-				if (aState == "done" || aState == "skipped") {
+				if (aUpdate.State == "done" || aUpdate.State == "skipped") {
 					++aTotal.ChessDone;
 				}
-				aProgress(aBatch, fmt::format("Chess · {} ready, {} failed", aTotal.ChessDone, aTotal.ChessFailed));
+				auto message = fmt::format("Chess · {} of {} finished on this page", aTotal.ChessDone + aTotal.ChessFailed - initial, aBatch.Items.size());
+				if (aUpdate.State == "extracting" || aUpdate.State == "acquiring") {
+					message += " · " + aUpdate.Detail;
+				}
+				aProgress(aBatch, message);
 			};
 			try {
 				index_imported_media(aDirectory, selection.Source.Url, &selection, aStop, update);
@@ -51,7 +59,7 @@ namespace fim {
 				}
 				for (auto& item : aBatch.Items) {
 					if (item.ChessState != "done" && item.ChessState != "failed" && item.ChessState != "skipped") {
-						update(item.Entry.Source.Url, "failed", failure.what());
+						update({ item.Entry.Source.Url, "failed", failure.what() });
 					}
 				}
 			}
@@ -129,6 +137,15 @@ namespace fim {
 					}
 					if (aRequest.Chess && !aStop.stop_requested()) {
 						analyze_page(aDirectory, batch, total, aStop, aProgress);
+					}
+					batch.CaptionsPaused = total.Limited;
+					if (aStop.stop_requested()) {
+						for (auto& item : batch.Items) {
+							if (!item.ChessState.empty() && item.ChessState != "done" && item.ChessState != "skipped" && item.ChessState != "failed") {
+								item.ChessState  = "cancelled";
+								item.ChessDetail = "Cancelled";
+							}
+						}
 					}
 					aProgress(batch, total.summary());
 					if (total.Limited && !aRequest.Chess) {

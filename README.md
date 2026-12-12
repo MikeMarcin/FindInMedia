@@ -142,7 +142,9 @@ default player opens and the status shows the timestamp to seek to. YouTube
 results open in the browser at the matching time.
 
 Choose **YouTube…** in the library and paste a video, playlist or channel URL.
-Choose **Discover**, then check individual videos or **Import entire channel**.
+Choose **Discover**, then check individual videos or use the checkbox next to
+**Title** to select or clear the current page. A dash means some videos are
+checked. Choose **Import entire channel** to include every page.
 For a channel, Shorts and past live streams are included by default. Clear the
 checkbox to import the Videos tab alone. Open one playlist before importing
 from a channel’s Playlists tab. Choose **Import entire playlist** to include
@@ -151,12 +153,18 @@ Node.js on PATH, in ~/.local/bin and in standard macOS Homebrew locations.
 
 For local videos choose **Import…**, select your files, then check **Chess
 content**. YouTube import offers the same option. This starts native board
-analysis on the first ten minutes of each selected video. It needs external
+analysis from start to finish on every selected video. It needs external
 `ffmpeg` and `ffprobe` and temporarily downloads video for YouTube sources.
 Only process media you are allowed to analyze. Open **Chess study…** in
 the library to search the indexed positions. Captions and board positions
 can succeed independently. Videos without captions can still appear in
 Chess study even if they have no transcript in the spoken-media library.
+
+During import the dialog shows the current page, active titles, downloaded
+bytes, scan timestamps and progress for each video. Scanning samples the
+board and verification checks changes more closely. Percentages estimate
+work across both passes. **Review issues** lists the affected videos and
+reasons. **Run in background** keeps the job running in the library.
 
 Completed items survive failure or cancellation. When YouTube returns HTTP
 429, caption requests pause. Wait before choosing **Resume unfinished**.
@@ -206,6 +214,14 @@ Native chess indexing accepts explicit local media or YouTube sources. It
 publishes to the same chess library as extraction and emits a batch ID that can
 resume unfinished videos. Indexing a channel uses ordinary public metadata and
 media access. Supply only sources you are authorized to index.
+
+Chess analysis publishes consecutive ten-minute intervals on the original
+video timeline, including the final partial interval. Reimporting a previous
+ten-minute scan continues from the published end if the video bytes match.
+An explicit CLI `--clip-ms` still restricts the requested duration. Native
+indexing allows inputs up to 5 GiB, reserves 2 GiB of free space and bounds
+the chess database at 4 GiB. Unavailable media or exhausted storage can
+interrupt indexing. Completed intervals remain searchable.
 
 ```sh
 fim --data-dir PATH chess index --source /path/to/video.mkv --compact --continue-on-error --json
