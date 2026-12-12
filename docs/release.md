@@ -19,7 +19,7 @@ python3 scripts/audit_release_bundle.py "$dist" --image "$dist"/*.dmg \
   --verify-manifest --expect-source-revision "$(git rev-parse HEAD)"
 ```
 
-The disk image contains just `findinmedia.app` and the Applications shortcut.
+The disk image contains just `FindInMedia.app` and the Applications shortcut.
 The unpacked app, disk image, `release-manifest.json` and `SHA256SUMS.txt`
 stay together in the output directory. The manifest identifies the clean
 source revision and inventories files and framework links. The audit checks
@@ -37,7 +37,7 @@ the installed binaries. No personal profile is needed.
   work="$(mktemp -d)"
   hdiutil attach -readonly -nobrowse -mountpoint "$work/image" "$dist"/*.dmg
   trap 'hdiutil detach "$work/image"' EXIT
-  ditto "$work/image/findinmedia.app" "$work/findinmedia.app"
+  ditto "$work/image/FindInMedia.app" "$work/FindInMedia.app"
   hdiutil detach "$work/image"
   trap - EXIT
   python3 scripts/smoke_release_bundle.py "$work"

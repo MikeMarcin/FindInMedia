@@ -163,7 +163,7 @@ namespace fim {
 			}
 			QProcess child;
 			isolate_process(child);
-			child.start(aProgram, aArgs);
+			child.start(aProgram, aArgs.contains("--ignore-config") ? youtube_arguments(aArgs) : aArgs);
 			if (!child.waitForStarted(2500)) {
 				fail("tool_unavailable", "Tool could not start");
 			}

@@ -4,6 +4,7 @@
 #include "fim/chess_store.hpp"
 #include "fim/library.hpp"
 #include "fim/local_asr.hpp"
+#include "fim/media_import.hpp"
 #include "fim/sources.hpp"
 #include "fim/worker.hpp"
 #include <QCryptographicHash>
@@ -1081,7 +1082,7 @@ namespace fim {
 			return o;
 		}
 		std::string execute(const std::filesystem::path& aDirectory, const std::vector<std::string>& aArgs,
-							std::stop_token aStop, const std::function<void(const std::string&)>& aProgress = { }, bool aIndexRequest = false)
+							std::stop_token aStop, const std::function<void(const std::string&)>& aProgress = { }, bool aIndexRequest = false, const source_page* aSelection = nullptr)
 		{
 			const bool index = !aArgs.empty() && aArgs.front() == "index";
 			if (index && (aArgs == std::vector<std::string>{ "index", "--capabilities", "--json" } || aArgs == std::vector<std::string>{ "index", "--capabilities" })) {
@@ -1124,7 +1125,7 @@ namespace fim {
 								store.remember_indexed_membership(aSource,
 									{ aMembership.Kind, aMembership.Url, aMembership.Snapshot }, aStop);
 							}
-							return indexed; }, [&]() { store.compact(aStop); });
+							return indexed; }, [&]() { store.compact(aStop); }, aSelection);
 			}
 
 			if (o.Command == "info") {
@@ -1563,6 +1564,19 @@ namespace fim {
 		for (auto c : { channel::search, channel::mutation }) {
 			Impl->Session.cancel(c);
 			Impl->Worker.cancel(c);
+		}
+	}
+	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress)
+	{
+		// Called on the import worker. ASR and sidecar import belong to the caption pass.
+		const auto report = [&](const std::string& aLine) {
+			const auto row = object(aLine).value("video").toObject();
+			aProgress(row.value("source").toString().toStdString(), row.value("state").toString().toStdString(), row.value("error").toString().toStdString());
+		};
+		const std::vector<std::string> args{ "index", "--source", aSource, "--asr", "off", "--continue-on-error", "--limit-per-source", "50", "--max-videos", "50" };
+		const auto                     result = object(execute(aDirectory, args, aStop, report, false, aSelection));
+		if (!aStop.stop_requested() && result.value("videos").toArray().empty()) {
+			throw error("No supported chess videos found");
 		}
 	}
 	std::string run_chess_cli(std::string aDirectory, std::vector<std::string> aArguments,

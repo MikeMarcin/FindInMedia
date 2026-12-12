@@ -5,8 +5,10 @@ set_target_properties(findinmedia PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.findinmedia.qt"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
+target_compile_definitions(findinmedia PRIVATE FIM_BINARY_VERSION="${PROJECT_VERSION}")
 fim_warnings(findinmedia)
 if(APPLE)
+    set_target_properties(findinmedia PROPERTIES OUTPUT_NAME "FindInMedia")
     set(icon "${PROJECT_SOURCE_DIR}/resources/brand/FindInMedia.icns")
     target_sources(findinmedia PRIVATE "${icon}")
     set_source_files_properties("${icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -20,7 +22,7 @@ if(APPLE)
     set_target_properties(findinmedia PROPERTIES MACOSX_BUNDLE_ICON_FILE FindInMedia.icns)
     set_target_properties(findinmedia PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
     install(DIRECTORY "${PROJECT_SOURCE_DIR}/third_party/notices/"
-        DESTINATION "findinmedia.app/Contents/Resources/notices")
+        DESTINATION "FindInMedia.app/Contents/Resources/notices")
 endif()
 qt_add_resources(findinmedia brand PREFIX "/brand" BASE "${PROJECT_SOURCE_DIR}/resources/brand"
     FILES "${PROJECT_SOURCE_DIR}/resources/brand/FindInMedia.png")

@@ -2,7 +2,9 @@
 #include "fim/source_catalog.hpp"
 #ifdef FIM_YOUTUBE
 	#include "fim/chess_service.hpp"
+	#include "fim/diagnostics.hpp"
 	#include "fim/local_asr.hpp"
+	#include "fim/media_import.hpp"
 	#include "fim/video_acquisition.hpp"
 	#include "fim/youtube_sources.hpp"
 	#include <QCoreApplication>
@@ -130,7 +132,7 @@ namespace {
 					 "fim [--data-dir PATH] chess index --source PATH_OR_URL [--compact] [--continue-on-error] --json\n"
 					 "fim [--data-dir PATH] chess index --resume BATCH_ID --json\n"
 					 "fim [--data-dir PATH] source resolve --url URL [--offset N|--playlist] --json\n"
-					 "fim [--data-dir PATH] import-youtube URL [--selection FILE|--limit N] "
+					 "fim [--data-dir PATH] import-youtube URL [--selection FILE|--limit N|--all] [--chess] [--include-tabs] "
 					 "[--language en] [--refresh] --json\n"
 					 "fim [--data-dir PATH] import-youtube --resume BATCH --json\n"
 					 "fim [--data-dir PATH] source acquire --selection PILOT_JSON --json\n"
@@ -167,6 +169,8 @@ int main(int argc, char** argv)
 		const auto command = args.front();
 		args.erase(args.begin());
 #ifdef FIM_YOUTUBE
+		const bool                writing = command == "import-youtube" || command == "import" || (command == "chess" && !args.empty() && args.front() == "index" && std::find(args.begin(), args.end(), "--capabilities") == args.end());
+		fim::diagnostics::session diagnostics(writing ? directory : std::filesystem::path{ }, true);
 		if (command == "chess") {
 			interrupt_scope interruption;
 			try {
@@ -263,9 +267,15 @@ int main(int argc, char** argv)
 		if (command == "import-youtube") {
 			std::string url, language = "en", selection, resume, program;
 			std::size_t limit{ }, offset{ };
-			bool        refresh{ }, playlist{ };
+			bool        refresh{ }, playlist{ }, all{ }, chess{ }, includeTabs{ };
 			for (std::size_t i = 0; i < args.size(); ++i) {
-				if (args[i] == "--language" && i + 1 < args.size()) {
+				if (args[i] == "--all") {
+					all = true;
+				} else if (args[i] == "--chess") {
+					chess = true;
+				} else if (args[i] == "--include-tabs") {
+					includeTabs = true;
+				} else if (args[i] == "--language" && i + 1 < args.size()) {
 					language = args[++i];
 				} else if (args[i] == "--selection" && i + 1 < args.size()) {
 					selection = args[++i];
@@ -290,6 +300,45 @@ int main(int argc, char** argv)
 			}
 			fim::source_catalog catalog(directory / "youtube-sources.sqlite");
 			fim::caption_batch  batch;
+			if (includeTabs && !all) {
+				throw fim::error("--include-tabs requires --all");
+			}
+			if (all || chess) {
+				if (!resume.empty() || (all && (!selection.empty() || limit || offset))) {
+					throw fim::error("Choose one import scope");
+				}
+				fim::media_request request;
+				request.Language    = language;
+				request.Refresh     = refresh;
+				request.All         = all;
+				request.Chess       = chess;
+				request.IncludeTabs = includeTabs;
+				request.Downloader  = program;
+				request.Page.Source = fim::plan_youtube_source(url, playlist);
+				if (!all) {
+					request.Page = fim::resolve_youtube_source(url, offset, playlist, { }, program);
+					if (!selection.empty()) {
+						request.Selected = selected_videos(selection, request.Page.Snapshot);
+					} else {
+						if (request.Page.Source.Kind == fim::source_kind::video) {
+							limit = 1;
+						}
+						if (!limit || limit > 50) {
+							throw fim::error("Select videos from one page or use --all");
+						}
+						for (const auto& entry : request.Page.Entries) {
+							if (entry.Source.Kind == fim::source_kind::video && request.Selected.size() < limit) {
+								request.Selected.push_back(entry.Source.Url);
+							}
+						}
+					}
+				}
+				interrupt_scope interruption;
+				const auto      report = fim::import_media(directory, catalog, library, std::move(request), interruption.token(), [](const fim::caption_batch&, const std::string& aMessage) { std::cerr << aMessage << '\n'; });
+				std::cout << QJsonDocument(QJsonObject{ { "completed", report.Completed }, { "unfinished", report.Failed }, { "chess_ready", report.ChessDone }, { "chess_failed", report.ChessFailed }, { "rate_limited", report.Limited }, { "cancelled", report.Cancelled }, { "last_batch", QString::fromStdString(report.LastBatch) } }).toJson().toStdString();
+				return report.Cancelled || report.Failed || report.ChessFailed ? 1 : 0;
+			}
+
 			if (!resume.empty()) {
 				if (!url.empty() || !selection.empty() || limit || offset || refresh || playlist || language != "en") {
 					throw fim::error("Resume uses the frozen batch selection and language");

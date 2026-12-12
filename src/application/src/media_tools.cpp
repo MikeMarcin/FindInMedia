@@ -9,7 +9,6 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QUrlQuery>
@@ -21,17 +20,6 @@ namespace fim {
 		QString q(std::string_view aS)
 		{
 			return QString::fromUtf8(aS.data(), static_cast<qsizetype>(aS.size()));
-		}
-		QString find_tool(const QString& aName)
-		{
-			auto executable = QStandardPaths::findExecutable(aName);
-#ifdef Q_OS_MACOS
-			// Finder launches may omit Homebrew from PATH.
-			if (executable.isEmpty()) {
-				executable = QStandardPaths::findExecutable(aName, { "/opt/homebrew/bin", "/usr/local/bin" });
-			}
-#endif
-			return executable;
 		}
 		bool id_character(char aC)
 		{
@@ -89,8 +77,8 @@ namespace fim {
 	} // namespace
 	media_tools discover_media_tools()
 	{
-		return { find_tool("yt-dlp").toStdString(), find_tool("ffplay").toStdString(), find_tool("ffmpeg").toStdString(),
-				 find_tool("curl").toStdString() };
+		return { media_executable("yt-dlp").toStdString(), media_executable("ffplay").toStdString(), media_executable("ffmpeg").toStdString(),
+				 media_executable("curl").toStdString() };
 	}
 	std::string canonical_youtube_url(std::string_view aInput)
 	{
@@ -130,7 +118,7 @@ namespace fim {
 		if (aStop.stop_requested()) {
 			throw error("Cancelled");
 		}
-		const auto executable = aProgram.empty() ? find_tool("yt-dlp") : q(aProgram);
+		const auto executable = aProgram.empty() ? media_executable("yt-dlp") : q(aProgram);
 		if (executable.isEmpty()) {
 			throw error("YouTube import needs yt-dlp. Install it, then try again.");
 		}
@@ -138,72 +126,107 @@ namespace fim {
 		if (!directory.isValid()) {
 			throw error("Could not create a temporary caption directory");
 		}
-		QProcess process;
-		isolate_process(process);
-		process.setProcessChannelMode(QProcess::MergedChannels);
-		process.start(executable, { "--ignore-config", "--no-playlist", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", q(aLanguage) + ".*", "--sub-format", "vtt", "--write-info-json", "--no-progress", "--socket-timeout", "10", "--retries", "1", "--fragment-retries", "1", "-o", directory.path() + "/captions", "--", q(canonical) });
-		if (!process.waitForStarted(3000)) {
-			throw error("yt-dlp could not start: " + process.errorString().toStdString());
-		}
-		const auto  deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
-		QByteArray  tail;
-		qsizetype   observed{ };
-		std::string refusal;
-		while (process.state() != QProcess::NotRunning) {
-			process.waitForFinished(100);
-			auto output = process.readAll();
-			observed += output.size();
-			tail += output;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+		qsizetype  observed{ };
+		const auto fetch = [&](const QString& aTrack) {
+			if (aStop.stop_requested() || std::chrono::steady_clock::now() >= deadline) {
+				throw error(aStop.stop_requested() ? "Cancelled" : "YouTube caption download timed out");
+			}
+			QProcess process;
+			isolate_process(process);
+			process.setProcessChannelMode(QProcess::MergedChannels);
+			process.start(executable, youtube_arguments({ "--ignore-config", "--no-playlist", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", aTrack, "--sleep-subtitles", "1", "--sub-format", "vtt", "--write-info-json", "--no-progress", "--socket-timeout", "10", "--retries", "1", "--fragment-retries", "1", "-o", directory.path() + "/captions", "--", q(canonical) }));
+			if (!process.waitForStarted(3000)) {
+				throw error("yt-dlp could not start: " + process.errorString().toStdString());
+			}
+
+			QByteArray tail;
+
+			std::string refusal;
+			while (process.state() != QProcess::NotRunning) {
+				process.waitForFinished(100);
+				auto output = process.readAll();
+				observed += output.size();
+				tail += output;
+				if (tail.size() > 4096) {
+					tail = tail.right(4096);
+				}
+				if (aStop.stop_requested()) {
+					refusal = "Cancelled";
+				} else if (std::chrono::steady_clock::now() >= deadline) {
+					refusal = "YouTube caption download timed out";
+				} else if (observed > 1024 * 1024) {
+					refusal = "yt-dlp exceeded its output limit";
+				}
+				if (refusal.empty()) {
+					try {
+						check_download_files(directory.path());
+					} catch (const error& failure) {
+						refusal = failure.what();
+					}
+				}
+				if (!refusal.empty()) {
+					kill_process_tree(process);
+					throw error(refusal);
+				}
+			}
+			const auto remaining = process.readAll();
+			observed += remaining.size();
+			tail += remaining;
+			if (observed > 1024 * 1024) {
+				throw error("yt-dlp exceeded its output limit");
+			}
 			if (tail.size() > 4096) {
 				tail = tail.right(4096);
 			}
 			if (aStop.stop_requested()) {
-				refusal = "Cancelled";
-			} else if (std::chrono::steady_clock::now() >= deadline) {
-				refusal = "YouTube caption download timed out";
-			} else if (observed > 1024 * 1024) {
-				refusal = "yt-dlp exceeded its output limit";
+				throw error("Cancelled");
 			}
-			if (refusal.empty()) {
-				try {
-					check_download_files(directory.path());
-				} catch (const error& failure) {
-					refusal = failure.what();
-				}
+			check_download_files(directory.path());
+			if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+				throw error(youtube_failure(tail));
 			}
-			if (!refusal.empty()) {
-				kill_process_tree(process);
-				throw error(refusal);
-			}
-		}
-		const auto remaining = process.readAll();
-		observed += remaining.size();
-		tail += remaining;
-		if (observed > 1024 * 1024) {
-			throw error("yt-dlp exceeded its output limit");
-		}
-		if (tail.size() > 4096) {
-			tail = tail.right(4096);
-		}
-		if (aStop.stop_requested()) {
-			throw error("Cancelled");
-		}
-		check_download_files(directory.path());
-		if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-			throw error("YouTube import failed: " + QString::fromUtf8(tail).trimmed().toStdString());
-		}
-		const auto files = QDir(directory.path()).entryList({ "captions*.vtt" }, QDir::Files, QDir::Name);
-		if (files.isEmpty()) {
-			throw error("No captions found for this video and language. Try another language or import "
-						"a local transcript.");
-		}
+		};
+		fetch(q(aLanguage));
+		auto        files = QDir(directory.path()).entryList({ "captions*.vtt" }, QDir::Files, QDir::Name);
 		std::string title = "YouTube video";
 		QFile       metadata(directory.path() + "/captions.info.json");
 		if (metadata.size() <= 2 * 1024 * 1024 && metadata.open(QIODevice::ReadOnly)) {
-			const auto value = QJsonDocument::fromJson(metadata.readAll()).object().value("title").toString();
+			const auto info = QJsonDocument::fromJson(metadata.readAll()).object();
+			metadata.close();
+			const auto value = info.value("title").toString();
 			if (!value.isEmpty()) {
 				title = value.left(256).toStdString();
 			}
+			// Ask for one track at a time. If only a regional or original track is
+			// available, select it from metadata, never by downloading every variant.
+			if (files.isEmpty()) {
+				const auto prefix = q(aLanguage) + "-";
+				QString    fallback;
+				for (const auto& key : { "subtitles", "automatic_captions" }) {
+					const auto tracks = info.value(key).toObject();
+					if (tracks.contains(prefix + "orig")) {
+						fallback = prefix + "orig";
+						break;
+					}
+					for (const auto& language : tracks.keys()) {
+						if (language.startsWith(prefix) && valid_caption_language(language.toStdString())) {
+							fallback = language;
+							break;
+						}
+					}
+					if (!fallback.isEmpty()) {
+						break;
+					}
+				}
+				if (!fallback.isEmpty()) {
+					fetch(fallback);
+					files = QDir(directory.path()).entryList({ "captions*.vtt" }, QDir::Files, QDir::Name);
+				}
+			}
+		}
+		if (files.isEmpty()) {
+			throw error("No captions found for this video and language. Try another language or import a local transcript.");
 		}
 		const auto file = (directory.path() + "/" + files.front()).toStdString();
 		return { canonical, title,
@@ -221,7 +244,7 @@ namespace fim {
 		if (!std::filesystem::is_regular_file(path, ignored)) {
 			return { };
 		}
-		const auto executable = aProgram.empty() ? find_tool("ffmpeg") : q(aProgram);
+		const auto executable = aProgram.empty() ? media_executable("ffmpeg") : q(aProgram);
 		if (executable.isEmpty()) {
 			return { };
 		}
@@ -248,7 +271,7 @@ namespace fim {
 				return bytes.toStdString();
 			}
 		}
-		const auto executable = aProgram.empty() ? find_tool("curl") : q(aProgram);
+		const auto executable = aProgram.empty() ? media_executable("curl") : q(aProgram);
 		if (!aFetch || executable.isEmpty()) {
 			return { };
 		}
@@ -289,7 +312,7 @@ namespace fim {
 		if (!std::filesystem::is_regular_file(path)) {
 			throw error("The linked media file is missing");
 		}
-		const auto player = find_tool("ffplay");
+		const auto player = media_executable("ffplay");
 		if (!player.isEmpty()) {
 			const auto seconds = QString::number(static_cast<double>(std::max<milliseconds>(0, aTime)) / 1000.0, 'f', 3);
 			if (!QProcess::startDetached(player, { "-autoexit", "-ss", seconds, "-i", q(aUri) })) {

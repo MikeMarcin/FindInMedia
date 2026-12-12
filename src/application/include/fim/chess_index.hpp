@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace fim {
+	struct source_page;
 	/// \brief Provenance for a video discovered in a collection.
 	struct index_membership
 	{
@@ -25,7 +26,7 @@ namespace fim {
 								const std::function<void(const std::string&)>&                            aProgress,
 								const std::function<void(const std::filesystem::path&, std::stop_token)>& aExtract,
 								const indexed_source&                                                     aPublished,
-								const std::function<void()>&                                              aCompact);
+								const std::function<void()>& aCompact, const source_page* aSelection = nullptr);
 } // namespace fim
 
 #endif // FIM_SRC_APPLICATION_INCLUDE_FIM_CHESS_INDEX_HPP

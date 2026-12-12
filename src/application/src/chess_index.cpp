@@ -1,5 +1,6 @@
 #include "fim/chess_index.hpp"
 #include "fim/chess.hpp"
+#include "fim/diagnostics.hpp"
 #include "fim/local_asr.hpp"
 #include "fim/process_control.hpp"
 #include "fim/youtube_sources.hpp"
@@ -13,7 +14,6 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QUrl>
 #include <QUuid>
 #include <algorithm>
@@ -106,12 +106,7 @@ namespace fim {
 
 		QString tool(const char* aName)
 		{
-			auto path = QStandardPaths::findExecutable(QString::fromLatin1(aName));
-#ifdef Q_OS_MACOS
-			if (path.isEmpty()) {
-				path = QStandardPaths::findExecutable(QString::fromLatin1(aName), { "/opt/homebrew/bin", "/usr/local/bin" });
-			}
-#endif
+			const auto path = media_executable(QString::fromLatin1(aName));
 			if (path.isEmpty()) {
 				throw error(std::string("missing_tool:") + aName);
 			}
@@ -197,7 +192,7 @@ namespace fim {
 		}
 
 		std::vector<QJsonObject> discover(const std::string& aSource, const index_options& aOptions,
-										  const indexed_source& aPublished, std::stop_token aStop)
+										  const indexed_source& aPublished, std::stop_token aStop, const source_page* aSelection = nullptr)
 		{
 			std::vector<QJsonObject> result;
 			if (aSource.empty() || aSource.size() > 4096) {
@@ -238,7 +233,26 @@ namespace fim {
 				}
 				return result;
 			}
-			const auto               base = plan_youtube_source(aSource.starts_with('@') ? "https://www.youtube.com/" + aSource : aSource);
+			const auto base = plan_youtube_source(aSource.starts_with('@') ? "https://www.youtube.com/" + aSource : aSource);
+			if (aSelection) {
+				// A checked page is already a frozen selection. Do not rediscover the channel
+				// or let a change in listing order substitute another video.
+				if (aSelection->Source != base || aSelection->Entries.size() > 50 || aSelection->Snapshot.empty()) {
+					throw error("invalid_import_page");
+				}
+				for (const auto& video : aSelection->Entries) {
+					if (video.Source.Kind != source_kind::video || plan_youtube_source(video.Source.Url) != video.Source) {
+						throw error("invalid_import_video");
+					}
+					auto row = item(q(video.Source.Url), q(video.Title), true);
+					row.insert("creator", q(video.Creator.empty() ? aSelection->Creator : video.Creator));
+					row.insert("channel_handle", base.Id.starts_with('@') ? q(base.Id) : QString{ });
+					row.insert("is_short", base.Url.ends_with("/shorts"));
+					row.insert("membership", QJsonObject{ { "kind", q(source_kind_name(base.Kind)) }, { "url", q(base.Url) }, { "snapshot", q(aSelection->Snapshot) } });
+					result.push_back(std::move(row));
+				}
+				return result;
+			}
 			std::vector<std::string> listings{ base.Url };
 			if (aOptions.Shorts && base.Kind == source_kind::channel && !base.Url.ends_with("/shorts")) {
 				auto shorts = base.Url;
@@ -432,7 +446,7 @@ namespace fim {
 			}
 			auto staging = media;
 			staging += ".incoming";
-			run_bounded_tool(tool("yt-dlp"), { "--ignore-config", "--no-playlist", "--no-progress", "--socket-timeout", "10", "--retries", "0", "--fragment-retries", "0", "--max-filesize", QString::number(media_budget), "-f", "best[height<=720]/best[height<=1080]", "-o", q(staging.string()), "--", source },
+			run_bounded_tool(tool("yt-dlp"), { "--ignore-config", "--no-playlist", "--no-progress", "--socket-timeout", "10", "--retries", "0", "--fragment-retries", "0", "--max-filesize", QString::number(media_budget), "-f", "bestvideo[height<=720]/best[height<=720]/bestvideo[height<=1080]/best[height<=1080]", "-o", q(staging.string()), "--", source },
 							 std::chrono::minutes(3), aStop, [&] {
 								 qint64 size = 0;
 								 for (const auto& entry : QDir(q(aScratch.string())).entryInfoList(QDir::Files)) {
@@ -521,7 +535,7 @@ namespace fim {
 								const std::vector<std::string>& aArgs, std::stop_token aStop,
 								const std::function<void(const std::string&)>&                            aProgress,
 								const std::function<void(const std::filesystem::path&, std::stop_token)>& aExtract,
-								const indexed_source& aPublished, const std::function<void()>& aCompact)
+								const indexed_source& aPublished, const std::function<void()>& aCompact, const source_page* aSelection)
 	{
 		const auto settings = options(aArgs);
 		auto       root     = std::filesystem::absolute(aDirectory).lexically_normal() / "chess-index-jobs";
@@ -552,7 +566,7 @@ namespace fim {
 			queues.reserve(settings.Sources.size());
 			for (const auto& source : settings.Sources) {
 				try {
-					queues.push_back(discover(source, settings, aPublished, aStop));
+					queues.push_back(discover(source, settings, aPublished, aStop, aSelection));
 				} catch (const error& failure) {
 					if (!settings.Continue || aStop.stop_requested()) {
 						throw;
@@ -684,6 +698,8 @@ namespace fim {
 		batch.insert("state", aStop.stop_requested() ? "cancelled" : failed ? "partial"
 																			: "complete");
 		checkpoint();
+		diagnostics::record(diagnostics::event::chess_index, aStop.stop_requested() ? 2 : failed ? 1
+																								 : 0);
 		return encode(batch).toStdString();
 	}
 } // namespace fim

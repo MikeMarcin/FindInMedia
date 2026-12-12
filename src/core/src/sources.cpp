@@ -96,7 +96,7 @@ namespace fim {
 					suffix  = end == std::string_view::npos ? "" : std::string(remaining.substr(end));
 				}
 			}
-			if (!channel.empty() && (suffix.empty() || suffix == "/videos" || suffix == "/shorts" || suffix == "/playlists")) {
+			if (!channel.empty() && (suffix.empty() || suffix == "/videos" || suffix == "/shorts" || suffix == "/streams" || suffix == "/playlists")) {
 				return { suffix == "/playlists" ? source_kind::channel_playlists : source_kind::channel,
 						 channel,
 						 "https://www.youtube.com/" + channel + (suffix.empty() ? "/videos" : suffix) };

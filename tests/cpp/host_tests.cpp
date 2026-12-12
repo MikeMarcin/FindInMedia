@@ -485,6 +485,40 @@ private slots:
 		QVERIFY(window.findChild<QAction*>("themeAction_system")->isChecked());
 		window.close();
 	}
+	void local_chess_import()
+	{
+		QTemporaryDir directory;
+		const auto    source   = qEnvironmentVariable("FIM_TEST_LOCAL_VIDEO");
+		const bool    supplied = !source.isEmpty();
+		const auto    movie    = directory.filePath("example.mkv");
+		if (supplied) {
+			QVERIFY(QFile::copy(source, movie));
+		} else {
+			QFile bad(movie);
+			QVERIFY(bad.open(QIODevice::WriteOnly));
+			bad.write("invalid synthetic video");
+			bad.close();
+			QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/simple.vtt", directory.filePath("example.vtt")));
+		}
+		fim::host                              host(directory.path().toStdString());
+		std::vector<fim::operation_projection> results;
+		QObject::connect(&host, &fim::host::operation_changed, &host, [&](const auto& aP) {
+			if (!aP.Busy) {
+				results.push_back(aP);
+			}
+		});
+		host.import_files({ movie.toStdString() }, true);
+		QTRY_COMPARE_WITH_TIMEOUT(results.size(), 1, supplied ? 100000 : 6000);
+		const auto& result = results.front();
+		if (supplied) {
+			QVERIFY2(!result.Error, result.Message.c_str());
+			QVERIFY(result.Message.find("1 chess video indexed") != std::string::npos);
+		} else {
+			QVERIFY(result.Error);
+			QVERIFY(result.Message.find("Chess") != std::string::npos);
+			QVERIFY(result.Message.find("Imported 1 item") != std::string::npos);
+		}
+	}
 	void sidecar_import()
 	{
 		QTemporaryDir directory;
@@ -762,13 +796,38 @@ private slots:
 			auto* discover = dialog->findChild<QPushButton*>("youtubeDiscover");
 			auto* entries  = dialog->findChild<QTreeWidget*>("youtubeEntries");
 			QVERIFY(url && discover && entries);
+			auto* all   = dialog->findChild<QCheckBox*>("youtubeAll");
+			auto* chess = dialog->findChild<QCheckBox*>("youtubeChess");
+			QVERIFY(all && chess && !chess->isChecked());
+			QVERIFY(window.findChild<QPushButton*>("libraryChess"));
+			url->setText("https://www.youtube.com/@fixture");
+			discover->click();
+			QTRY_COMPARE_WITH_TIMEOUT(entries->topLevelItemCount(), 3, 5000);
+			QVERIFY(all->isVisible());
+			all->click();
+			chess->click();
+			QVERIFY(dialog->findChild<QCheckBox*>("youtubeIncludeTabs")->isVisible());
+			auto* action = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+			QCOMPARE(action->text(), QString("Import channel"));
+			if (qEnvironmentVariableIsSet("FIM_CAPTURE_IMPORT")) {
+				QTest::qWait(100);
+				QVERIFY(dialog->grab().save(qEnvironmentVariable("FIM_CAPTURE_IMPORT")));
+			}
+			chess->click();
+			all->click();
+			entries->topLevelItem(1)->setCheckState(0, Qt::Unchecked);
+			entries->topLevelItem(2)->setCheckState(0, Qt::Unchecked);
+			action->click();
+			QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled(), 8000);
+			QVERIFY(entries->topLevelItem(0)->text(2).contains("imported"));
+			QCOMPARE(entries->topLevelItem(2)->text(2), QString("public"));
 			url->setText("https://www.youtube.com/playlist?list=PLoverlap");
 			discover->click();
 			QTRY_COMPARE_WITH_TIMEOUT(entries->topLevelItemCount(), 1, 5000);
 			QVERIFY(QAccessible::queryAccessibleInterface(entries));
 			auto* buttons = dialog->findChild<QDialogButtonBox*>();
 			buttons->button(QDialogButtonBox::Ok)->click();
-			QTRY_VERIFY_WITH_TIMEOUT(entries->topLevelItem(0)->text(2).contains("imported"), 5000);
+			QTRY_VERIFY_WITH_TIMEOUT(entries->topLevelItem(0)->text(2).contains("skipped"), 5000);
 			done = true;
 			dialog->reject();
 		});
@@ -1012,7 +1071,13 @@ private slots:
 							"for i in range(33): Path(base+str(i)).write_text('x')\n"));
 		QVERIFY(refusal().find("file limit") != std::string::npos);
 		QVERIFY(writeScript("import sys\nprint('fixture failure');sys.exit(17)\n"));
-		QVERIFY(refusal().find("fixture failure") != std::string::npos);
+		const auto reason = refusal();
+		QVERIFY(reason.starts_with("YouTube request failed"));
+		QVERIFY(reason.find("fixture failure") == std::string::npos);
+		QVERIFY(writeScript("import sys\nprint('WARNING: No supported JavaScript runtime\\nERROR: HTTP Error 429: raw private details');sys.exit(1)\n"));
+		const auto limited = refusal();
+		QVERIFY(limited.starts_with("HTTP Error 429"));
+		QVERIFY(limited.find("private details") == std::string::npos);
 		QVERIFY(writeScript("import time\nfrom pathlib import Path\n"
 							"Path(__file__+'.started').touch()\n"
 							"while True: time.sleep(0.05)\n"));

@@ -1,10 +1,70 @@
 #include "fim/process_control.hpp"
 #include "fim/core.hpp"
+#include "fim/diagnostics.hpp"
+#include <QDir>
+#include <QRegularExpression>
+#include <QStandardPaths>
 #ifdef Q_OS_UNIX
 	#include <csignal>
 	#include <unistd.h>
 #endif
 namespace fim {
+	QString media_executable(const QString& aName)
+	{
+		auto found = QStandardPaths::findExecutable(aName);
+		if (!found.isEmpty()) {
+			return found;
+		}
+		QStringList dirs{ QDir::home().filePath(".local/bin") };
+#ifdef Q_OS_MACOS
+		dirs << "/opt/homebrew/bin" << "/usr/local/bin";
+#endif
+		return QStandardPaths::findExecutable(aName, dirs);
+	}
+	QStringList youtube_arguments(QStringList aArguments)
+	{
+		for (const auto& runtime : { QStringLiteral("deno"), QStringLiteral("node") }) {
+			const auto path = media_executable(runtime);
+			if (!path.isEmpty()) {
+				aArguments.prepend(runtime + ":" + path);
+				aArguments.prepend("--js-runtimes");
+				break;
+			}
+		}
+		return aArguments;
+	}
+	std::string youtube_failure(const QByteArray& aOutput)
+	{
+		const auto text  = QString::fromUtf8(aOutput.right(4096));
+		const auto match = QRegularExpression(QStringLiteral(R"(HTTP (?:Error )?(\d{3})\b)")).match(text);
+		const int  code  = match.captured(1).toInt();
+		diagnostics::record(diagnostics::event::caption_http, code);
+		if (code == 429) {
+			return "HTTP Error 429. YouTube is rate limiting requests. Wait before resuming.";
+		}
+		if (code == 403) {
+			return "HTTP Error 403. YouTube denied access. Check availability and update yt-dlp.";
+		}
+		if (code) {
+			return "YouTube returned HTTP Error " + std::to_string(code) + ". Try again later.";
+		}
+		if (text.contains("does not have a shorts tab", Qt::CaseInsensitive)) {
+			return "Channel does not have a Shorts tab";
+		}
+		if (text.contains("does not have a streams tab", Qt::CaseInsensitive)) {
+			return "Channel does not have a streams tab";
+		}
+		if (text.contains("sign in", Qt::CaseInsensitive)) {
+			return "YouTube requires sign-in for this request.";
+		}
+		if (text.contains("captions unavailable", Qt::CaseInsensitive)) {
+			return "No captions found. Try another language or a local transcript.";
+		}
+		if (text.contains("No supported JavaScript runtime")) {
+			return "Install Deno or Node.js for yt-dlp and try again.";
+		}
+		return "YouTube request failed. Check availability, the connection and your yt-dlp version.";
+	}
 	void isolate_process(QProcess& aProcess)
 	{
 #ifdef Q_OS_UNIX
@@ -32,7 +92,7 @@ namespace fim {
 		}
 		QProcess process;
 		isolate_process(process);
-		process.start(aProgram, aArguments);
+		process.start(aProgram, aArguments.contains("--ignore-config") ? youtube_arguments(aArguments) : aArguments);
 		if (!process.waitForStarted(3000)) {
 			kill_process_tree(process);
 			throw error("Could not start external media tool");
@@ -60,6 +120,10 @@ namespace fim {
 			throw;
 		}
 		if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+			diagnostics::record(diagnostics::event::media_process, process.exitCode());
+			if (aArguments.contains("--ignore-config")) {
+				throw error(youtube_failure(diagnostic));
+			}
 			throw error("External media tool failed: " + diagnostic.right(2048).trimmed().toStdString());
 		}
 		return output;

@@ -49,3 +49,5 @@ The installer retains its MIT license and third-party notices. The MIT
 square-cnn-v1.onnx model has SHA-256
 `d5845b65db2d0592a516acd8394d09e9e5c1028bed30537866c22f764e7be5e7`.
 The adjacent JSON records the synthetic training provenance and art licenses.
+
+Quill 13.1.0 and its bundled fmt headers are MIT licensed. See QUILL-LICENSE.txt.

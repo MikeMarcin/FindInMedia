@@ -549,6 +549,14 @@ namespace fim::qt {
 			libraryHeader->addWidget(LibraryLabel, 1);
 			libraryHeader->addWidget(add);
 			leftLayout->addLayout(libraryHeader);
+			auto* sources       = new QHBoxLayout;
+			auto* youtubeButton = new quiet_button("YouTube…", left);
+			youtubeButton->setObjectName("libraryYouTube");
+			auto* chessButton = new quiet_button("Chess study…", left);
+			chessButton->setObjectName("libraryChess");
+			sources->addWidget(youtubeButton);
+			sources->addWidget(chessButton);
+			leftLayout->addLayout(sources);
 			// Source controls appear once a YouTube source has been imported.
 			SourceScopes = new QComboBox(left);
 			SourceScopes->setObjectName("sourceScopes");
@@ -813,6 +821,7 @@ namespace fim::qt {
 			auto* file  = Window->menuBar()->addMenu("&File");
 			auto* chess = file->addAction("Chess &study…");
 			chess->setObjectName("chessStudyAction");
+			QObject::connect(chessButton, &QPushButton::clicked, chess, &QAction::trigger);
 			chess->setShortcut(QKeySequence("Ctrl+Shift+K"));
 			QObject::connect(chess, &QAction::triggered, Window, [this] {
 				if (!ChessWindow) {
@@ -827,6 +836,9 @@ namespace fim::qt {
 			ImportAction->setShortcut(QKeySequence::Open);
 			YoutubeAction = file->addAction("Import &YouTube…");
 			YoutubeAction->setObjectName("youtubeImportAction");
+			QObject::connect(youtubeButton, &QPushButton::clicked, YoutubeAction, &QAction::trigger);
+			QObject::connect(YoutubeAction, &QAction::enabledChanged, youtubeButton, &QPushButton::setEnabled);
+			QObject::connect(ImportAction, &QAction::enabledChanged, add, &QPushButton::setEnabled);
 			auto* resumeYoutube = file->addAction("Resume YouTube import…");
 			QObject::connect(resumeYoutube, &QAction::triggered, Window, [this] {
 				bool ok{ };
@@ -1312,12 +1324,29 @@ namespace fim::qt {
 		{
 			const auto               files = QFileDialog::getOpenFileNames(Window, "Import captions or media", { },
 																		   "Captions and media (*.vtt *.srt *.mp4 *.mkv *.webm "
-																		   "*.mp3 *.wav *.m4a *.mov);;All files (*)");
+																		   "*.mp3 *.wav *.m4a *.mov *.m4v);;All files (*)");
 			std::vector<std::string> paths;
 			for (const auto& file : files) {
 				paths.push_back(file.toStdString());
 			}
-			Host.import_files(std::move(paths));
+			bool chess = false;
+			if (std::any_of(files.begin(), files.end(), [](const QString& aName) {
+					const auto ext = aName.section('.', -1).toLower();
+					return ext == "mp4" || ext == "mkv" || ext == "webm" || ext == "mov" || ext == "m4v";
+				})) {
+				QMessageBox options(QMessageBox::Question, "Import media", "Import the selected files?", QMessageBox::Ok | QMessageBox::Cancel, Window);
+				options.setObjectName("mediaImportOptions");
+				options.button(QMessageBox::Ok)->setText("Import");
+				options.setInformativeText("Use matching captions when available. Chess analysis scans the first 10 minutes of each video, even without captions.");
+				auto* check = new QCheckBox("Chess content · Index board positions", &options);
+				check->setObjectName("localChess");
+				options.setCheckBox(check);
+				if (options.exec() != QMessageBox::Ok) {
+					return;
+				}
+				chess = check->isChecked();
+			}
+			Host.import_files(std::move(paths), chess);
 		}
 		void import_youtube()
 		{

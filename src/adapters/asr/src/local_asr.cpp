@@ -7,7 +7,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 
 namespace fim {
@@ -16,12 +15,7 @@ namespace fim {
 
 		QString tool(const char* aName)
 		{
-			auto path = QStandardPaths::findExecutable(QString::fromLatin1(aName));
-#ifdef Q_OS_MACOS
-			if (path.isEmpty()) {
-				path = QStandardPaths::findExecutable(QString::fromLatin1(aName), { "/opt/homebrew/bin", "/usr/local/bin" });
-			}
-#endif
+			const auto path = media_executable(QString::fromLatin1(aName));
 			if (path.isEmpty()) {
 				throw error(std::string("Missing local ASR tool: ") + aName);
 			}

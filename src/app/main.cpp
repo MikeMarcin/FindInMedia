@@ -1,3 +1,4 @@
+#include "fim/diagnostics.hpp"
 #include "fim/host.hpp"
 #include "fim/library.hpp"
 #include "fim/window.hpp"
@@ -10,7 +11,7 @@ int main(int argc, char** argv)
 {
 	QApplication application(argc, argv);
 	QApplication::setApplicationName("FindInMedia");
-	QApplication::setApplicationVersion("0.1");
+	QApplication::setApplicationVersion(FIM_BINARY_VERSION);
 	QApplication::setOrganizationName("FindInMedia");
 	QApplication::setWindowIcon(QIcon(":/brand/FindInMedia.png"));
 	QCommandLineParser parser;
@@ -26,8 +27,9 @@ int main(int argc, char** argv)
 			const auto value = fim::default_data_directory().u8string();
 			directory.assign(reinterpret_cast<const char*>(value.data()), value.size());
 		}
-		fim::host       host(directory);
-		fim::qt::window window(host);
+		fim::diagnostics::session diagnostics(directory);
+		fim::host                 host(directory);
+		fim::qt::window           window(host);
 		window.show();
 		return QApplication::exec();
 	} catch (const std::exception& e) {

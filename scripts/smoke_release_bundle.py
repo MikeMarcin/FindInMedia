@@ -12,14 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def smoke(payload: Path, work: Path) -> None:
-    binaries = payload / "findinmedia.app/Contents/MacOS"
+    binaries = payload / "FindInMedia.app/Contents/MacOS"
     cli = binaries / "fim"
     profile = work / "empty"
     env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(work), "LANG": "en_US.UTF-8"}
     log = work / "desktop.log"
     with log.open("w") as output:
         process = subprocess.Popen(
-            [binaries / "findinmedia", "--data-dir", profile], cwd=work,
+            [binaries / "FindInMedia", "--data-dir", profile], cwd=work,
             env=env | {"QT_QPA_PLATFORM": "offscreen", "QT_DEBUG_PLUGINS": "1"},
             stdout=output, stderr=subprocess.STDOUT,
         )
@@ -56,7 +56,9 @@ def smoke(payload: Path, work: Path) -> None:
     if result.returncode == 77:
         raise RuntimeError("Provide ffmpeg and ffprobe on PATH to verify the bundled model.")
     result.check_returncode()
-    print("Copied desktop, caption CLI and native chess extraction passed.")
+    subprocess.run([sys.executable, "-I", "-B", tests / "media_import_test.py", cli],
+                   cwd=work, env=env | {"PATH": os.environ["PATH"]}, check=True, timeout=200)
+    print("Copied desktop, whole-channel caption import and native chess extraction passed.")
 
 
 if __name__ == "__main__":

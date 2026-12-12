@@ -1,0 +1,106 @@
+"""Whole channel, rate limiting and optional native chess indexing without network access."""
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chess_native_extract_test import environment, video
+
+
+def main():
+    binary = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(prefix="fim-media-test-") as temp:
+        root = Path(temp)
+        tools = root / ".local/bin"
+        tools.mkdir(parents=True)
+        # Mimic Finder. Neither the downloader nor the JS runtime is on PATH.
+        for name in ("deno", "ffprobe", "ffmpeg"):
+            target = sys.executable if name == "deno" else shutil.which(name)
+            if target:
+                (tools / name).symlink_to(target)
+        downloader = tools / "yt-dlp"
+        downloader.write_text("#!" + sys.executable + r"""
+from pathlib import Path
+import json, os, sys, shutil
+args = sys.argv[1:]
+assert Path(args[args.index('--js-runtimes')+1].removeprefix('deno:')).samefile(Path(__file__).with_name('deno'))
+url = args[-1]
+with Path(os.environ['CALLS']).open('a') as calls:
+    calls.write(url + '\n')
+if '--flat-playlist' in args:
+    start, end = map(int, args[args.index('--playlist-items')+1].split(':'))
+    ids = list(range(55))
+    if '/shorts' in url:
+        ids = [54,55]
+    if '/streams' in url:
+        ids = [56]
+    if 'chessfixture' in url:
+        ids = [100]
+    print(json.dumps({'title':'Fixture', 'entries':[
+        {'id':f'{n:011d}', 'title':'Chess fixture', 'duration':4} for n in ids[start-1:end]]}))
+elif '--write-subs' in args:
+    track = args[args.index('--sub-langs') + 1]
+    assert track == 'en' or (track == 'en-orig' and url.endswith('00000000005'))
+    if track == 'en' and url.endswith('00000000005') and not os.environ.get("LIMIT"):
+        Path(args[args.index('-o') + 1]+'.info.json').write_text(json.dumps({"automatic_captions":{"en-orig":[{}]}}))
+        sys.exit(0)
+    assert '--skip-download' in args
+    if os.environ.get('LIMIT') or url.endswith('00000000100'):
+        print('[youtube] extracting secret URL\nERROR: HTTP Error 429: Too Many Requests', file=sys.stderr)
+        sys.exit(1)
+    Path(args[args.index('-o')+1]+'.en.vtt').write_text('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nsecret captions\n')
+else:
+    assert '--max-filesize' in args and 'watch?v=00000000100' in url
+    shutil.copyfile(os.environ['MOVIE'],args[args.index('-o')+1])
+""")
+        downloader.chmod(0o700)
+        calls = root / "calls"
+        movie = root / "fixture.mkv"
+        env = environment(PATH="/usr/bin:/bin", HOME=str(root), CALLS=str(calls), MOVIE=str(movie))
+        env.pop("FIM_ASR_MODEL", None)
+        base = [str(binary), "--data-dir", str(root / "library"), "import-youtube"]
+        channel = "https://www.youtube.com/@fixture"
+
+        def run(*args, expected=0, **values):
+            proc = subprocess.run(base + list(args), env=env | values, text=True,
+                                  capture_output=True, timeout=110)
+            assert proc.returncode == expected, (proc.stdout, proc.stderr[-1400:])
+            return json.loads(proc.stdout)
+
+        first = run(channel, "--all", expected=1, LIMIT="1")
+        assert first["rate_limited"] and first["unfinished"] == 50, first
+        assert len(calls.read_text().splitlines()) == 2
+        report = run(channel, "--all", "--include-tabs")
+        assert report["completed"] == 57 and not report["unfinished"], report
+        calls.write_text("")
+        assert run(channel, "--all")["completed"] == 55
+        assert len(calls.read_text().splitlines()) == 2, "a re-run downloaded retained captions"
+        logs = (root / "library/logs/cli.jsonl").read_text()
+        assert all(word not in logs for word in ("secret", "fixture", "youtube.com", str(root)))
+        assert any(row["event"] == "caption_http" and row["result"] == 429
+                   for row in map(json.loads, logs.splitlines()))
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            return 77
+        video(shutil.which("ffmpeg"), movie, [("start-light.png", 2), ("endgame-arrow.png", 2)])
+        if len(sys.argv) > 2:
+            subprocess.run([sys.argv[2], "local_chess_import"], timeout=115, check=True,
+                           env=env | {"QT_QPA_PLATFORM": "offscreen", "FIM_TEST_LOCAL_VIDEO": str(movie)})
+        chess = run("https://www.youtube.com/@chessfixture", "--all", "--chess", expected=1)
+        if chess["chess_failed"]:
+            print([json.loads(j.read_text())["videos"] for j in (root / "library/chess-index-jobs").glob("*/batch.json")])
+        assert chess["unfinished"] == 1 and chess["chess_ready"] == 1 and not chess["chess_failed"], chess
+        catalog = json.loads(subprocess.check_output(base[:-1] + ["chess", "catalog", "--json"], env=env))
+        assert len(catalog["sources"]) == 1, catalog
+        with sqlite3.connect(root / "library/library.sqlite3") as db:
+            assert db.execute("select count(*) from media").fetchone()[0] == 57
+        print("57 unique videos imported. Caption rate limiting did not block native chess extraction.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

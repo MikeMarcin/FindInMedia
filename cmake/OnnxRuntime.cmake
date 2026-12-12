@@ -27,9 +27,9 @@ set(FIM_ONNXRUNTIME_LICENSE "${onnxruntime_root}/LICENSE")
 # Copy the binary under that name before Qt signs and deploys the bundle.
 if(APPLE)
     install(FILES "${FIM_ONNXRUNTIME_LIBRARY}"
-        DESTINATION "findinmedia.app/Contents/Frameworks"
+        DESTINATION "FindInMedia.app/Contents/Frameworks"
         RENAME libonnxruntime.1.dylib)
     install(FILES "${FIM_ONNXRUNTIME_LICENSE}"
-        DESTINATION "findinmedia.app/Contents/Resources/notices"
+        DESTINATION "FindInMedia.app/Contents/Resources/notices"
         RENAME ONNXRuntime-LICENSE)
 endif()

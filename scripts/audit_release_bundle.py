@@ -14,9 +14,9 @@ import subprocess
 import sys
 import tempfile
 
-APP = Path("findinmedia.app")
+APP = Path("FindInMedia.app")
 CONTENTS = APP / "Contents"
-GUI = CONTENTS / "MacOS/findinmedia"
+GUI = CONTENTS / "MacOS/FindInMedia"
 CLI = CONTENTS / "MacOS/fim"
 RESOURCES = CONTENTS / "Resources"
 FRAMEWORKS = ("QtCore", "QtDBus", "QtGui", "QtWidgets")
@@ -81,7 +81,7 @@ def resource_hashes(source: Path) -> dict[Path, str]:
         require(path.name in ("LICENSE", "COPYING", "COPYING-CMAKE-SCRIPTS", "LICENSE.chromium") or path.name == "qt_attribution.json"
                 or path.suffix in (".txt", ".md"), f"unexpected notice: {name}")
         files[NOTICES / path.relative_to("third_party/notices")] = path
-    for name in ("DEPENDENCIES.md", "fmt-LICENSE.txt", "SQLite.txt", "qtbase-6.8.3/LICENSES/LGPL-3.0-only.txt",
+    for name in ("DEPENDENCIES.md", "QUILL-LICENSE.txt", "fmt-LICENSE.txt", "SQLite.txt", "qtbase-6.8.3/LICENSES/LGPL-3.0-only.txt",
                  "qtbase-6.8.3/LICENSES/GPL-3.0-only.txt"):
         require(NOTICES / name in files, f"missing notice: {name}")
     hashes = {path: sha256(source / original) for path, original in files.items()}

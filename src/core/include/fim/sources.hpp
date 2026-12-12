@@ -71,6 +71,8 @@ namespace fim {
 		std::string  State{ "pending" };
 		media_id     Media{ };
 		std::string  Error;
+		// Transient desktop progress. Durable chess checkpoints belong to the native indexer.
+		std::string ChessState{ }, ChessError{ };
 	};
 	/// \brief A resumable caption import over selected videos of a source page.
 	struct caption_batch

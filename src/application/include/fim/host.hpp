@@ -21,7 +21,7 @@ namespace fim {
 		/// \brief Loads the transcript around a cue of a media item.
 		void show_context(media_id aMedia, int aOrdinal = 0);
 		/// \brief Imports caption files from local paths.
-		void import_files(std::vector<std::string> aPaths);
+		void import_files(std::vector<std::string> aPaths, bool aChess = false);
 		/// \brief Downloads and imports the captions of one YouTube video.
 		void import_youtube(std::string aUrl, std::string aLanguage = "en");
 		/// \brief Cancels a pending YouTube source resolution.
@@ -30,7 +30,7 @@ namespace fim {
 		void resolve_youtube(std::string aUrl, std::size_t aOffset = 0, bool aPlaylistScope = false);
 		/// \brief Starts a caption batch for selected videos of a source page.
 		void import_collection(source_page aPage, std::vector<std::string> aUrls, std::string aLanguage,
-							   bool aRefresh = false);
+							   bool aRefresh = false, bool aAll = false, bool aChess = false, bool aIncludeTabs = false);
 		/// \brief Resumes an interrupted caption batch.
 		void resume_youtube(std::string aBatchId);
 		/// \brief Loads a page of imported collections.

@@ -47,8 +47,8 @@ qt="$(cd "$sdk_config/../../.." && pwd -P)"
 (cd "$qt" && shasum -a 256 -c "$repo/cmake/MacReleaseQt.sha256")
 
 # Finder copies only the app. Keep both executables, libraries and notices inside.
-app="$stage/findinmedia.app"
-mv "$scratch/install/findinmedia.app" "$app"
+app="$stage/FindInMedia.app"
+mv "$scratch/install/FindInMedia.app" "$app"
 contents="$app/Contents"
 resources="$contents/Resources"
 mkdir -p "$resources"

@@ -1,0 +1,149 @@
+#include "fim/media_import.hpp"
+#include "fim/youtube_sources.hpp"
+#include <algorithm>
+#include <fmt/format.h>
+#include <set>
+
+namespace fim {
+	std::string media_report::summary() const
+	{
+		auto message = fmt::format("Captions · {} ready, {} unfinished", Completed, Failed);
+		if (ChessDone || ChessFailed) {
+			message += fmt::format("   Chess · {} ready, {} failed", ChessDone, ChessFailed);
+		}
+		if (Cancelled) {
+			message += ". Cancelled. Completed work is saved.";
+		}
+		if (Limited) {
+			message += ". YouTube rate limit (HTTP 429). Wait before resuming.";
+		}
+		return message;
+	}
+	namespace {
+		void analyze_page(const std::filesystem::path& aDirectory, caption_batch& aBatch, media_report& aTotal, std::stop_token aStop, const media_progress& aProgress)
+		{
+			auto selection = aBatch.Page;
+			selection.Entries.clear();
+			for (auto& item : aBatch.Items) {
+				selection.Entries.push_back(item.Entry);
+				item.ChessState = "queued";
+			}
+			auto update = [&](const std::string& aUrl, const std::string& aState, const std::string& aError) {
+				auto it = std::find_if(aBatch.Items.begin(), aBatch.Items.end(), [&](const auto& aItem) { return aItem.Entry.Source.Url == aUrl; });
+				if (it == aBatch.Items.end()) {
+					return;
+				}
+				it->ChessState = aState;
+				it->ChessError = aState == "failed" ? aError : "";
+				if (aState == "failed") {
+					++aTotal.ChessFailed;
+				}
+				if (aState == "done" || aState == "skipped") {
+					++aTotal.ChessDone;
+				}
+				aProgress(aBatch, fmt::format("Chess · {} ready, {} failed", aTotal.ChessDone, aTotal.ChessFailed));
+			};
+			try {
+				index_imported_media(aDirectory, selection.Source.Url, &selection, aStop, update);
+			} catch (const std::exception& failure) {
+				if (aStop.stop_requested()) {
+					return;
+				}
+				for (auto& item : aBatch.Items) {
+					if (item.ChessState != "done" && item.ChessState != "failed" && item.ChessState != "skipped") {
+						update(item.Entry.Source.Url, "failed", failure.what());
+					}
+				}
+			}
+		}
+	}
+	media_report import_media(const std::filesystem::path& aDirectory, source_catalog& aCatalog, library& aLibrary, media_request aRequest, std::stop_token aStop, const media_progress& aProgress)
+	{
+		media_report total;
+		const auto&  source = aRequest.Page.Source;
+		if (aRequest.All && (source.Kind == source_kind::channel_playlists || !aRequest.Selected.empty())) {
+			throw error("Open a channel or one playlist before importing all videos.");
+		}
+		std::vector<std::string> listings{ source.Url };
+		if (aRequest.All && aRequest.IncludeTabs && source.Kind == source_kind::channel && source.Url.ends_with("/videos")) {
+			const auto root = source.Url.substr(0, source.Url.size() - 7);
+			listings.push_back(root + "/shorts");
+			listings.push_back(root + "/streams");
+		}
+		std::set<std::string> seen;
+		for (const auto& listing : listings) {
+			if (aStop.stop_requested()) {
+				break;
+			}
+			std::vector<std::string> previous;
+			for (std::size_t offset = 0; !aStop.stop_requested(); offset += 50) {
+				source_page page;
+				if (!aRequest.All || (listing == source.Url && !offset && !aRequest.Page.Offset && !aRequest.Page.Snapshot.empty())) {
+					page = aRequest.Page;
+				} else {
+					try {
+						page = resolve_youtube_source(listing, offset, false, aStop, aRequest.Downloader);
+					} catch (const error& failure) {
+						if (aStop.stop_requested()) {
+							break;
+						}
+						if (listing != source.Url && std::string_view(failure.what()).starts_with("Channel does not have a ")) {
+							break;
+						}
+						throw;
+					}
+				}
+				const bool more     = aRequest.All && page.HasMore;
+				auto       selected = aRequest.Selected;
+				if (aRequest.All) {
+					std::vector<std::string> current;
+					for (const auto& entry : page.Entries) {
+						current.push_back(entry.Source.Id);
+						if (entry.Source.Kind == source_kind::video && seen.insert(entry.Source.Id).second) {
+							selected.push_back(entry.Source.Url);
+						}
+					}
+					if (more && current == previous) {
+						throw error("The source repeated a page. Completed imports are saved. Retry the source later.");
+					}
+					previous = std::move(current);
+				}
+				if (!selected.empty()) {
+					auto batch      = create_caption_batch(aCatalog, std::move(page), selected, aRequest.Language, aRequest.Refresh);
+					total.LastBatch = batch.Id;
+					if (!total.Limited) {
+						const auto onPage = [&](const caption_batch& aBatch) {
+							const auto done   = std::count_if(aBatch.Items.begin(), aBatch.Items.end(), [](const auto& aItem) { return aItem.State != "pending"; });
+							const auto queued = aBatch.Items.size() - static_cast<std::size_t>(done);
+							aProgress(aBatch, fmt::format("Captions · {} processed, {} queued on this page", total.Completed + total.Failed + done, queued));
+						};
+						batch = run_caption_batch(aCatalog, aLibrary, std::move(batch), aStop, onPage, aRequest.Downloader);
+					}
+					for (const auto& item : batch.Items) {
+						if (item.State == "imported" || item.State == "skipped") {
+							++total.Completed;
+						} else {
+							++total.Failed;
+						}
+						total.Limited |= item.Error.starts_with("HTTP Error 429");
+					}
+					if (aRequest.Chess && !aStop.stop_requested()) {
+						analyze_page(aDirectory, batch, total, aStop, aProgress);
+					}
+					aProgress(batch, total.summary());
+					if (total.Limited && !aRequest.Chess) {
+						return total;
+					}
+				}
+				if (!more) {
+					break;
+				}
+			}
+		}
+		total.Cancelled = aStop.stop_requested();
+		if (total.LastBatch.empty() && !total.Cancelled) {
+			throw error("No videos found to import.");
+		}
+		return total;
+	}
+}

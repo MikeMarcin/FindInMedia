@@ -17,3 +17,5 @@ notices/ONNXRuntime-ThirdPartyNotices.txt. The model file and provenance
 in models/square-cnn-v1.json describe the synthetic training data, individual
 piece sets, authors, licenses and checksums. No video, captions, personal
 index, transcription weights or external command-line tools are included.
+
+Quill 13.1.0 and its bundled fmt headers are MIT licensed. See third_party/notices/QUILL-LICENSE.txt.

@@ -60,6 +60,7 @@ LINKS = {
     (ROOT_CMAKE, "fim"): {"fim_library", "fim_host"},
     ("src/application/CMakeLists.txt", "fim_worker"): {"fim_core", "Threads::Threads"},
     ("src/application/CMakeLists.txt", "fim_host"): {
+        "fim_logging",
         "fim_core",
         "Qt6::Core",
         "Qt6::Gui",

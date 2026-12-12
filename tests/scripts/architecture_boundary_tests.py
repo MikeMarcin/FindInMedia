@@ -50,6 +50,13 @@ class ArchitectureContract(BoundaryContract):
     build = staticmethod(architecture.build)
     clean = CLEAN
 
+    def test_logging_adapter_boundary(self):
+        host = "src/application/CMakeLists.txt"
+        allowed = CLEAN[host] + "target_link_libraries(fim_host PUBLIC fim_logging)\n"
+        invalid = "target_link_libraries(fim_host PRIVATE quill::quill)\n"
+        self.assert_fires({host: allowed + invalid}, "cmake.link-ownership")
+        self.assert_quiet({host: allowed + "# " + invalid})
+
     def test_clean_tree_passes(self):
         self.assert_quiet({})
 

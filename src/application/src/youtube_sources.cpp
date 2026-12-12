@@ -1,4 +1,5 @@
 #include "fim/youtube_sources.hpp"
+#include "fim/diagnostics.hpp"
 #include "fim/local_asr.hpp"
 #include "fim/media_tools.hpp"
 #include "fim/process_control.hpp"
@@ -71,7 +72,7 @@ namespace fim {
 						 "--",
 						 q(aSource.Url) };
 			}
-			process.start(q(executable), args);
+			process.start(q(executable), youtube_arguments(std::move(args)));
 			if (!process.waitForStarted(3000)) {
 				throw error("yt-dlp could not start");
 			}
@@ -109,8 +110,9 @@ namespace fim {
 				throw error("YouTube metadata exceeds 1 MiB");
 			}
 			if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-				throw error("YouTube discovery failed: " + errors.toStdString());
+				throw error(youtube_failure(errors));
 			}
+			diagnostics::record(diagnostics::event::discovery);
 			aMetadataBudget -= static_cast<std::size_t>(observed);
 			return output;
 		}
@@ -396,8 +398,11 @@ namespace fim {
 			}
 			const auto actual = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - begin).count();
 			aBatch.ElapsedMs += actual - 90'000;
+			diagnostics::record(diagnostics::event::captions, item.State == "failed" ? 1 : item.State == "cancelled" ? 2
+									: item.State == "skipped"                                                        ? 3
+																													 : 0);
 			checkpoint();
-			if (aStop.stop_requested()) {
+			if (aStop.stop_requested() || item.Error.starts_with("HTTP Error 429")) {
 				break;
 			}
 		}

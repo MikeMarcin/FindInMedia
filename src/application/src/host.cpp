@@ -1,6 +1,8 @@
 #include "fim/host.hpp"
+#include "fim/diagnostics.hpp"
 #include "fim/library.hpp"
 #include "fim/local_asr.hpp"
+#include "fim/media_import.hpp"
 #include "fim/media_tools.hpp"
 #include "fim/settings_store.hpp"
 #include "fim/worker.hpp"
@@ -46,6 +48,7 @@ namespace fim {
 		struct import_summary
 		{
 			int                      Imported{ };
+			int                      Indexed{ };
 			int                      Warnings{ };
 			std::vector<std::string> Errors;
 		};
@@ -365,7 +368,7 @@ namespace fim {
 				emit aHost.context_changed(aContext);
 			});
 	}
-	void host::import_files(std::vector<std::string> aPaths)
+	void host::import_files(std::vector<std::string> aPaths, bool aChess)
 	{
 		if (aPaths.empty()) {
 			return;
@@ -374,11 +377,11 @@ namespace fim {
 			emit operation_changed({ false, true, "Import at most 32 files at a time" });
 			return;
 		}
-		emit  operation_changed({ true, false, "Importing captions…" });
+		emit  operation_changed({ true, false, aChess ? "Importing captions and indexing chess positions…" : "Importing captions…" });
 		auto* state = Impl.get();
 		Impl->enqueue<import_summary>(
 			Impl->Writes, channel::mutation,
-			[state, paths = std::move(aPaths)](std::stop_token aStop) {
+			[state, paths = std::move(aPaths), aChess](std::stop_token aStop) {
 				import_summary summary;
 				for (const auto& name : paths) {
 					if (aStop.stop_requested()) {
@@ -392,6 +395,26 @@ namespace fim {
 						auto        captions = input;
 						std::string playback;
 						const auto  extension = QString::fromStdString(input.extension().string()).toLower();
+						const bool  analyze   = aChess && (extension == ".mp4" || extension == ".webm" || extension == ".mov" || extension == ".mkv" || extension == ".m4v");
+						if (analyze) {
+							try {
+								index_imported_media(path(state->Directory), name, nullptr, aStop, [&](const auto&, const std::string& aState, const std::string& aFailure) {
+									if (aState == "done" || aState == "skipped") {
+										++summary.Indexed;
+									}
+									if (aState == "failed" && summary.Errors.size() < 5) {
+										summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + aFailure.substr(0, 160));
+									}
+								});
+							} catch (const std::exception& e) {
+								if (summary.Errors.size() < 5) {
+									summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + e.what());
+								}
+							}
+							if (aStop.stop_requested()) {
+								throw error("Cancelled");
+							}
+						}
 						if (extension != ".vtt" && extension != ".srt") {
 							playback = utf8(std::filesystem::weakly_canonical(input));
 							captions.replace_extension(".vtt");
@@ -399,6 +422,9 @@ namespace fim {
 								captions.replace_extension(".srt");
 							}
 							if (!std::filesystem::is_regular_file(captions)) {
+								if (analyze && !local_asr_configured()) {
+									continue;
+								}
 								if (!local_asr_configured()) {
 									throw error("No matching .vtt or .srt sidecar; add one or configure local ASR");
 								}
@@ -443,6 +469,15 @@ namespace fim {
 				std::string message = std::move(aError);
 				if (message.empty()) {
 					message = fmt::format("Imported {} {}", aSummary.Imported, aSummary.Imported == 1 ? "item" : "items");
+					if (aSummary.Indexed) {
+						if (!aSummary.Imported) {
+							message.clear();
+						}
+						if (!message.empty()) {
+							message += " · ";
+						}
+						message += fmt::format("{} chess {} indexed. Open Chess study to search positions.", aSummary.Indexed, aSummary.Indexed == 1 ? "video" : "videos");
+					}
 					if (aSummary.Warnings) {
 						fmt::format_to(std::back_inserter(message), "; skipped caption blocks: {}", aSummary.Warnings);
 					}
@@ -450,6 +485,7 @@ namespace fim {
 						message += "\n" + failure;
 					}
 				}
+				diagnostics::record(diagnostics::event::file_import, failed ? 1 : 0);
 				emit aHost.operation_changed({ false, failed, message });
 				aHost.Impl->refresh();
 			});
@@ -486,36 +522,29 @@ namespace fim {
 			});
 	}
 	void host::import_collection(source_page aPage, std::vector<std::string> aUrls, std::string aLanguage,
-								 bool aRefresh)
+								 bool aRefresh, bool aAll, bool aChess, bool aIncludeTabs)
 	{
-		emit                 operation_changed({ true, false, "Importing YouTube captions…" });
+		emit                 operation_changed({ true, false, "Preparing YouTube import…" });
 		auto*                state = Impl.get();
 		const QPointer<host> guard(this);
-		Impl->enqueue<caption_batch>(
-			Impl->Writes, channel::mutation,
-			[state, guard, page = std::move(aPage), urls = std::move(aUrls),
-			 language = std::move(aLanguage), aRefresh](std::stop_token aStop, ticket aTicket) mutable {
-				auto batch = create_caption_batch(state->sources(true), std::move(page), urls,
-												  std::move(language), aRefresh);
-				return run_caption_batch(state->sources(true), state->write(), std::move(batch), aStop,
-										 [guard, aTicket](const caption_batch& aB) {
-											 post(guard, [aTicket, aB](host& aHost) {
-												 if (aHost.Impl->Session.current(aTicket)) {
-													 emit        aHost.caption_batch_changed(aB);
-													 std::size_t done{ };
-													 for (const auto& i : aB.Items) {
-														 done += i.State != "pending";
-													 }
-													 emit aHost.operation_changed(
-														 { true, false,
-														   fmt::format("Importing captions {}/{}; batch {}", done, aB.Items.size(), aB.Id) });
-												 }
-											 });
-										 });
-			},
-			[](host& aHost, caption_batch aBatch, std::string aError) {
-				aHost.Impl->complete_batch(std::move(aBatch), std::move(aError));
-			});
+		media_request        request{ std::move(aPage), std::move(aUrls), std::move(aLanguage), aRefresh, aAll, aChess, aIncludeTabs };
+		auto                 run = [state, guard, request = std::move(request)](std::stop_token aStop, ticket aTicket) mutable {
+			const auto progress = [guard, aTicket](const caption_batch& aBatch, const std::string& aMessage) {
+				post(guard, [aTicket, aBatch, aMessage](host& aHost) {
+					if (aHost.Impl->Session.current(aTicket)) {
+						emit aHost.caption_batch_changed(aBatch);
+						emit aHost.operation_changed({ true, false, aMessage });
+					}
+				});
+			};
+			return import_media(path(state->Directory), state->sources(true), state->write(), std::move(request), aStop, progress);
+		};
+		const auto complete = [](host& aHost, media_report aReport, std::string aError) {
+			const bool failed = !aError.empty() || aReport.Failed || aReport.ChessFailed || aReport.Cancelled;
+			emit       aHost.operation_changed({ false, failed, aError.empty() ? aReport.summary() : aError });
+			aHost.Impl->refresh();
+		};
+		Impl->enqueue<media_report>(Impl->Writes, channel::mutation, std::move(run), complete);
 	}
 	void host::resume_youtube(std::string aBatchId)
 	{

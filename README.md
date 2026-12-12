@@ -55,7 +55,7 @@ preferences. No Rust settings are imported.
 
 ## Install on macOS
 
-Open the FindInMedia disk image and drag `findinmedia.app` onto the Applications
+Open the FindInMedia disk image and drag `FindInMedia.app` onto the Applications
 shortcut. Eject the image, then open the app from Applications.
 The installer targets macOS 14.4 or later on Apple silicon.
 Local builds are signed ad hoc. They have no Developer ID or notarization.
@@ -65,14 +65,14 @@ following directory to your shell's PATH. Keep the executable inside the
 app so it can find its runtime.
 
 ```sh
-export PATH="/Applications/findinmedia.app/Contents/MacOS:$PATH"
+export PATH="/Applications/FindInMedia.app/Contents/MacOS:$PATH"
 fim --help
 ```
 
 The installer includes the native chess classifier. Your media, captions,
 library and transcription models stay separate. When configuring ChessStudyBuddy,
-select `/Applications/findinmedia.app/Contents/MacOS/fim` and your library
-folder. Removing the app leaves your library intact.
+the bundled CLI is auto-detected under Applications. You can also set
+`/Applications/FindInMedia.app/Contents/MacOS/fim` and your library folder manually. Removing the app leaves your library intact.
 
 To build a disk image, run `scripts/package-macos-release.sh` from a clean
 checkout. See [release verification](docs/release.md), [license](LICENSE)
@@ -93,7 +93,7 @@ brew install cmake ninja
 cmake --preset dev
 cmake --build --preset dev
 ctest --preset dev
-open build/dev/src/app/findinmedia.app
+open build/dev/src/app/FindInMedia.app
 ```
 
 On Linux or Windows, make Qt discoverable through `CMAKE_PREFIX_PATH` when needed,
@@ -109,7 +109,7 @@ cmake --build --preset release
 cmake --install build/release --prefix "$PWD/build/package/release"
 ```
 
-On macOS, the installed `build/package/release/findinmedia.app` includes its Qt
+On macOS, the installed `build/package/release/FindInMedia.app` includes its Qt
 runtime and dependency notices. `scripts/build-macos-app.sh --release` performs
 these steps. The bundle is for local use; distribution signing and notarization
 are separate release work. Windows deployment uses Qt's deployment helper. On
@@ -141,12 +141,33 @@ Local playback seeks automatically when `ffplay` is on PATH. Otherwise the
 default player opens and the status shows the timestamp to seek to. YouTube
 results open in the browser at the matching time.
 
-Install `yt-dlp` on PATH, then choose File → Import YouTube. Enter a video,
-playlist, or channel URL (including a channel's `/videos` or `/playlists` page).
-Discover entries, browse a playlist, and select videos. Choose the caption
-language, import limit and optional refresh. Each video's outcome remains visible;
-completed imports survive a sibling failure or cancellation. Resume unfinished
-work using the displayed batch ID, including after restarting the app.
+Choose **YouTube…** in the library and paste a video, playlist or channel URL.
+Choose **Discover**, then check individual videos or **Import entire channel**.
+For a channel, Shorts and past live streams are included by default. Clear the
+checkbox to import the Videos tab alone. Open one playlist before importing
+from a channel’s Playlists tab. Choose **Import entire playlist** to include
+every page. The importer needs an external `yt-dlp` and looks for Deno or
+Node.js on PATH, in ~/.local/bin and in standard macOS Homebrew locations.
+
+For local videos choose **Import…**, select your files, then check **Chess
+content**. YouTube import offers the same option. This starts native board
+analysis on the first ten minutes of each selected video. It needs external
+`ffmpeg` and `ffprobe` and temporarily downloads video for YouTube sources.
+Only process media you are allowed to analyze. Open **Chess study…** in
+the library to search the indexed positions. Captions and board positions
+can succeed independently. Videos without captions can still appear in
+Chess study even if they have no transcript in the spoken-media library.
+
+Completed items survive failure or cancellation. When YouTube returns HTTP
+429, caption requests pause. Wait before choosing **Resume unfinished**.
+After a restart, repeat the source import with refresh off to skip retained
+captions and previously indexed videos. File → Resume YouTube import accepts
+an individual caption batch ID from the status tooltip.
+
+Private Quill logs under `logs/` in the library directory record UTC time,
+version, event codes and numeric results, including HTTP status. Desktop and
+import CLI each retain one 1 MiB file and one previous file. Logs exclude
+media paths, URLs, transcripts and raw external-tool output.
 
 Choose a retained source in the library to search its imported captions offline.
 Coverage reflects imported members, including earlier snapshots; discovery alone
@@ -157,6 +178,7 @@ collection imports; no old caption language is guessed or silently migrated.
 ```sh
 build/dev/fim --data-dir build/example-library source resolve --url 'https://www.youtube.com/@AlexBanzea/playlists' --json
 build/dev/fim --data-dir build/example-library import-youtube 'https://www.youtube.com/playlist?list=PLAYLIST_ID' --limit 5 --language en --json
+build/dev/fim --data-dir build/example-library import-youtube 'https://www.youtube.com/@AlexBanzea' --all --include-tabs --chess --json
 build/dev/fim --data-dir build/example-library import-youtube --resume BATCH_ID --json
 build/dev/fim --data-dir build/example-library collections --json
 build/dev/fim --data-dir build/example-library search 'development' --scope-playlist 'https://www.youtube.com/playlist?list=PLAYLIST_ID'
@@ -164,7 +186,8 @@ build/dev/fim --data-dir build/example-library search 'development' --scope-play
 
 Discovery shows at most 50 entries per page. CLI nested expansion admits at most
 200 observed entries, depth 3, 90 seconds and 1 MiB of metadata. Collection import
-requires an explicit selection or limit. A watch URL with a playlist defaults to
+requires an explicit selection, limit or `--all`. Whole-source imports stream
+successive 50-video batches, with a separate checkpoint for each batch. A watch URL with a playlist defaults to
 the video; choose the playlist checkbox or `--playlist` explicitly. Caption jobs
 retain the 90-second single-video limits; batches admit at most 200 selections and
 120 minutes of cumulative execution across resume. Availability depends on the
@@ -260,7 +283,7 @@ budgets return errors. The current baseline retains observations for review;
 automatic placement eligibility remains unavailable until independent calibration.
 See the [local extraction contract](scripts/chess_pilot/README.md).
 
-Choose File → Chess study (Cmd+Shift+K on macOS, Ctrl+Shift+K elsewhere) to
+Choose Chess study in the library or File → Chess study (Cmd+Shift+K on macOS, Ctrl+Shift+K elsewhere) to
 query retained positions, or enter a retained run UUID to review observations.
 Paste a six-field FEN from your game workflow; Placement also accepts the first
 FEN field alone. Exact legal state, six-field identity, placement and declared

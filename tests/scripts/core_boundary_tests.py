@@ -18,6 +18,12 @@ class CoreContract(BoundaryContract):
     build = staticmethod(core.build)
     clean = CLEAN
 
+    def test_logging_stays_outside_core(self):
+        for library in ("fim_logging", "quill::quill"):
+            line = f"target_link_libraries(fim_core PRIVATE {library})\n"
+            self.assert_fires({"CMakeLists.txt": CLEAN["CMakeLists.txt"] + line}, "core.cmake-links")
+            self.assert_quiet({"CMakeLists.txt": CLEAN["CMakeLists.txt"] + "# " + line})
+
     def test_clean_tree_passes(self):
         self.assert_quiet({})
 
