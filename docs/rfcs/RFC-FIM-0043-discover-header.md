@@ -20,4 +20,4 @@ The owner also asked for the entire video, an explanation for a failed analysis 
 - **AC03** Search finds positions beyond ten minutes with one catalog source. A shorter published prefix can be extended without duplicating positions. Retain cancellation, restart and decoder output bounds.
 - **AC04** Show active work, queued and completed work, failure reasons and caption throttling during an import. Distinguish the page from the entire source. Inspect the native running state.
 
-[Card](../issues/30-in-progress/FIM-0043-discover-header.md) · [Plan](plans/discover-header/milestone-plan.json)
+[Card](../issues/60-done/FIM-0043-discover-header.md) · [Plan](plans/discover-header/milestone-plan.json)
