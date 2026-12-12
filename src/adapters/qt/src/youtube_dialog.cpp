@@ -188,6 +188,7 @@ namespace fim::qt {
 				video.Bar    = new import_progress(Activity);
 				video.Bar->setTextVisible(false);
 				video.Bar->setObjectName("youtubeVideoProgress");
+				video.Bar->setToolTip(tr("Estimated progress across scanning and verification. Verification revisits earlier positions."));
 				progress->addWidget(video.Title, line, 0);
 				progress->addWidget(video.Bar, line, 1);
 				progress->addWidget(video.Detail, line, 2);

@@ -1597,11 +1597,11 @@ namespace fim {
 		{
 			chess_update update{ aRow.value("source").toString().toStdString(), aRow.value("state").toString().toStdString(), { } };
 			if (update.State == "extracting") {
-				const auto end   = aRow.value("duration_ms").toInteger();
-				const auto at    = aRow.value("position_ms").toInteger(aRow.value("scanned_ms").toInteger());
-				const auto phase = aRow.value("phase").toString() == "refining" ? "Verifying" : "Scanning";
-				update.Permille  = aRow.value("progress").toInt(end > 0 ? static_cast<int>(at * 1000 / end) : -1);
-				update.Detail    = fmt::format("{} {} / {}", phase, position_text(at), position_text(end));
+				const auto end      = aRow.value("duration_ms").toInteger();
+				const auto at       = aRow.value("position_ms").toInteger(aRow.value("scanned_ms").toInteger());
+				const bool refining = aRow.value("phase").toString() == "refining";
+				update.Permille     = aRow.value("progress").toInt(end > 0 ? static_cast<int>(at * 1000 / end) : -1);
+				update.Detail       = refining ? fmt::format("Verifying positions at {}", position_text(at)) : fmt::format("Scanning {} / {}", position_text(at), position_text(end));
 			} else if (update.State == "acquiring" && aRow.value("remote").toBool()) {
 				const auto bytes = aRow.value("received_bytes").toInteger();
 				update.Detail    = bytes > 0 ? fmt::format("Downloading · {} MiB", bytes / 1048576) : "Downloading";

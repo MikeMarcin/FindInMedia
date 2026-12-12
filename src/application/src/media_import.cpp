@@ -12,12 +12,12 @@ namespace fim {
 			message += fmt::format("   Chess · {} ready, {} failed", ChessDone, ChessFailed);
 		}
 		if (Cancelled) {
-			message += ". Cancelled. Completed work is saved.";
+			message += ". Cancelled. Completed work is saved";
 		}
 		if (Limited) {
-			message += ". YouTube rate limit (HTTP 429). Wait before resuming.";
+			message += ". YouTube rate limit (HTTP 429). Wait before resuming";
 		}
-		return message;
+		return message + ".";
 	}
 	namespace {
 		void analyze_page(const std::filesystem::path& aDirectory, caption_batch& aBatch, media_report& aTotal, std::stop_token aStop, const media_progress& aProgress)
