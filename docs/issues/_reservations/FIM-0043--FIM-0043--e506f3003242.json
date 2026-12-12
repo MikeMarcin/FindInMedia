@@ -1,0 +1,10 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0043"
+  ],
+  "reserve_for": "discover-header",
+  "purpose": "Select or clear the current page of YouTube videos from the title header",
+  "created": "2026-12-12T01:04:43.628763+00:00",
+  "base": "685c28412ee595e166d2f7454015f4aec2adddee"
+}
