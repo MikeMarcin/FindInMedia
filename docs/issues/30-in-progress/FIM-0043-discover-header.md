@@ -10,4 +10,4 @@ metadata: {"milestone_plan":{"id":"discover-header","path":"docs/rfcs/plans/disc
 
 # Add a page checkbox to the YouTube Discover header
 
-Cover both [header selection criteria](../../rfcs/RFC-FIM-0043-discover-header.md) in Qt and verify the updated local installer.
+Cover the [selection, progress and full video criteria](../../rfcs/RFC-FIM-0043-discover-header.md) and verify the updated local installer.

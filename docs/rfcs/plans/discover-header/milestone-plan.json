@@ -1,15 +1,41 @@
 {
   "schema": "implement-rfc.milestone-plan.v1",
   "id": "discover-header",
-  "scope": {"rfcs": ["RFC-FIM-0043"], "issues": ["FIM-0043"]},
-  "milestones": [{
-    "id": "select-page",
-    "outcome": "Select or clear discovered videos with one header checkbox",
-    "work": [{"issue": "FIM-0043"}, {"rfc": "RFC-FIM-0043", "criteria": ["AC01", "AC02"]}],
-    "depends_on": [],
-    "exit_criteria": ["Exercise page selection and whole-source behavior with native Qt input.", "Verify the rebuilt local disk image."],
-    "boundary": "YouTube dialog, tests and local macOS delivery."
-  }],
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0043"
+    ],
+    "issues": [
+      "FIM-0043"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "select-page",
+      "outcome": "Select videos, index their complete duration and follow progress in the import dialog",
+      "work": [
+        {
+          "issue": "FIM-0043"
+        },
+        {
+          "rfc": "RFC-FIM-0043",
+          "criteria": [
+            "AC01",
+            "AC02",
+            "AC03",
+            "AC04"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Exercise page selection and whole-source behavior with native Qt input.",
+        "Verify the rebuilt local disk image.",
+        "Verify coverage past ten minutes and inspect progress with a recoverable failure."
+      ],
+      "boundary": "YouTube and local file imports, native indexing, presentation, tests and local macOS delivery."
+    }
+  ],
   "coverage": "complete",
   "unplanned_work": []
 }
