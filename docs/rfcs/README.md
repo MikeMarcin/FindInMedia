@@ -16,3 +16,4 @@ Live RFCs describe bounded work. Immutable imported packs live in assets; adopte
 | [RFC-FIM-0022: Public packaging and release](RFC-FIM-0022-public-packaging-and-release.md) | Proposed | [Live plan](plans/findinmedia-v1-release/milestone-plan.json) |
 | [RFC-FIM-0039 macOS installer](RFC-FIM-0039-macos-installer.md) | Auto-Verified | [Plan](plans/macos-installer/milestone-plan.json), [import](macos-installer.LIVE_IMPORT.md), [verification](plans/macos-installer/verification.md) |
 | [RFC-FIM-0042 Desktop import](RFC-FIM-0042-import-tools.md) | Auto-Verified | [Plan](plans/import-tools/milestone-plan.json), [verification](plans/import-tools/verification.md) |
+| [RFC-FIM-0043 Video selection, full analysis and progress](RFC-FIM-0043-discover-header.md) | Auto-Verified | [Plan](plans/discover-header/milestone-plan.json), [verification](plans/discover-header/verification.md) |
