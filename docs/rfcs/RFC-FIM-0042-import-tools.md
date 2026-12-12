@@ -17,4 +17,4 @@ The existing YouTube dialog equates one display page with an import. Chess study
 
 ## Work
 
-[Import and installer](../issues/20-ready/FIM-0042-import-tools.md) and [plan](plans/import-tools/milestone-plan.json).
+[Import and installer](../issues/30-in-progress/FIM-0042-import-tools.md) and [plan](plans/import-tools/milestone-plan.json).
