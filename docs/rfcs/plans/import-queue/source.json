@@ -1,0 +1,9 @@
+{
+  "mapping": {
+    "DRAFT-0001": "FIM-0044",
+    "RFC-DRAFT-0001": "RFC-FIM-0044"
+  },
+  "plan_path": "docs/rfcs/plans/import-queue/milestone-plan.json",
+  "schema": "implement-rfc.plan-source.v1",
+  "source_sha256": "8872534beb83300468955b41e9afd1c80c7b4b0283401d592e94b35fd4e4c441"
+}

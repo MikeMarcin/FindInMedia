@@ -1,0 +1,10 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0044"
+  ],
+  "reserve_for": "import-queue",
+  "purpose": "",
+  "created": "2026-12-13T19:23:00.372148+00:00",
+  "base": "5a89d2238c1404819a10e6697d5c30679267f15d"
+}

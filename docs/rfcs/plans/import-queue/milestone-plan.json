@@ -1,0 +1,39 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "import-queue",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0044"
+    ],
+    "issues": [
+      "FIM-0044"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "background-imports",
+      "outcome": "Track, queue and recover desktop imports",
+      "work": [
+        {
+          "issue": "FIM-0044"
+        },
+        {
+          "rfc": "RFC-FIM-0044",
+          "criteria": [
+            "AC01",
+            "AC02",
+            "AC03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Exercise queueing, cancellation and restart with disposable data.",
+        "Inspect native progress and recovery and run the development and core regression checks."
+      ],
+      "boundary": "Desktop imports, supporting host and storage, tests and documentation."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}
