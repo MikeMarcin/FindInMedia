@@ -2,6 +2,7 @@
 #include "fim/accessibility.hpp"
 #include "fim/appearance.hpp"
 #include "fim/chess_study.hpp"
+#include "fim/imports_window.hpp"
 #include "fim/models.hpp"
 #include "fim/settings_window.hpp"
 #include "fim/ui_kit.hpp"
@@ -42,6 +43,7 @@
 #include <QTextLayout>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <map>
 
 namespace fim::qt {
@@ -498,6 +500,9 @@ namespace fim::qt {
 		QActionGroup*             ThemeActions{ };
 		QPointer<settings_window> SettingsWindow;
 		QPointer<chess_study>     ChessWindow;
+		QPointer<imports_window>  ImportsWindow;
+		quiet_button*             Imports;
+		quiet_button *            ReviewImports, *FirstImport;
 
 		impl(window* aW, host& aH)
 			: Window(aW)
@@ -679,21 +684,26 @@ namespace fim::qt {
 			Empty->setWordWrap(true);
 			emptyLayout->addWidget(Empty);
 			// An empty library offers the two ways in, right where the eye is.
-			EmptyActions        = new QWidget(emptyPage);
-			auto* emptyButtons  = new QHBoxLayout(EmptyActions);
-			auto* importFirst   = new quiet_button("Import files…", EmptyActions);
+			EmptyActions       = new QWidget(emptyPage);
+			auto* emptyButtons = new QHBoxLayout(EmptyActions);
+			FirstImport        = new quiet_button("Import files…", EmptyActions);
+			ReviewImports      = new quiet_button(tr("View imports"), EmptyActions);
+			ReviewImports->setObjectName("emptyViewImports");
+			ReviewImports->set_emphasized(true);
+			ReviewImports->hide();
 			auto* importYoutube = new quiet_button("Import from YouTube…", EmptyActions);
-			importFirst->setObjectName("emptyImportFiles");
+			FirstImport->setObjectName("emptyImportFiles");
 			importYoutube->setObjectName("emptyImportYoutube");
-			importFirst->set_emphasized(true);
+			FirstImport->set_emphasized(true);
 			emptyButtons->addStretch(1);
-			emptyButtons->addWidget(importFirst);
+			emptyButtons->addWidget(ReviewImports);
+			emptyButtons->addWidget(FirstImport);
 			emptyButtons->addWidget(importYoutube);
 			emptyButtons->addStretch(1);
 			emptyLayout->addWidget(EmptyActions);
 			EmptyActions->hide();
 			emptyLayout->addStretch(1);
-			QObject::connect(importFirst, &QPushButton::clicked, Window, [this] { import_files(); });
+			QObject::connect(FirstImport, &QPushButton::clicked, Window, [this] { import_files(); });
 			QObject::connect(importYoutube, &QPushButton::clicked, Window, [this] { import_youtube(); });
 			ResultStack->addWidget(emptyPage);
 			Results = new QListView(center);
@@ -804,11 +814,14 @@ namespace fim::qt {
 			splitter->setCollapsible(1, false);
 			Window->setCentralWidget(root);
 
-			Status = label("Opening library…", Window);
+			Status = make_elided_label(tr("Opening library…"), Window);
 			Status->setObjectName("status");
 			Status->setAccessibleName("Application status");
-			Status->setContentsMargins(12, 0, 0, 0);
-			Window->statusBar()->addWidget(Status, 1);
+			auto* statusPane = new QWidget(Window);
+			auto* statusRow  = new QHBoxLayout(statusPane);
+			statusRow->setContentsMargins(kPaneMargin, 0, 0, 0);
+			statusRow->addWidget(Status);
+			Window->statusBar()->addWidget(statusPane, 1);
 			Progress = new QProgressBar(Window);
 			Progress->setRange(0, 0);
 			Progress->setMaximumWidth(90);
@@ -816,6 +829,10 @@ namespace fim::qt {
 			Cancel->setObjectName("cancelOperation");
 			Window->statusBar()->addPermanentWidget(Progress);
 			Window->statusBar()->addPermanentWidget(Cancel);
+			Imports = new quiet_button(tr("Imports"), Window);
+			Imports->setObjectName("showImports");
+			Imports->setAccessibleName(tr("View background imports"));
+			Window->statusBar()->addPermanentWidget(Imports);
 			Progress->hide();
 			Cancel->hide();
 			auto* file  = Window->menuBar()->addMenu("&File");
@@ -839,7 +856,24 @@ namespace fim::qt {
 			QObject::connect(youtubeButton, &QPushButton::clicked, YoutubeAction, &QAction::trigger);
 			QObject::connect(YoutubeAction, &QAction::enabledChanged, youtubeButton, &QPushButton::setEnabled);
 			QObject::connect(ImportAction, &QAction::enabledChanged, add, &QPushButton::setEnabled);
-			auto* resumeYoutube = file->addAction("Resume YouTube import…");
+			auto* showQueue = file->addAction(tr("Show &Imports"));
+			showQueue->setShortcut(QKeySequence("Ctrl+Shift+I"));
+			showQueue->setObjectName("showImportsAction");
+			QObject::connect(Imports, &QPushButton::clicked, showQueue, &QAction::trigger);
+			QObject::connect(ReviewImports, &QPushButton::clicked, showQueue, &QAction::trigger);
+			auto* storage = new QAction(Window);
+			QObject::connect(showQueue, &QAction::triggered, Window, [this, storage] {
+				if (!ImportsWindow) {
+					ImportsWindow = new imports_window(Host, ImportAction, YoutubeAction, storage, Window);
+					ImportsWindow->setAttribute(Qt::WA_DeleteOnClose);
+				}
+				ImportsWindow->show();
+				ImportsWindow->raise();
+				ImportsWindow->activateWindow();
+			});
+			QObject::connect(&Host, &host::imports_changed, Window, [this] { show_imports(); });
+			show_imports();
+			auto* resumeYoutube = file->addAction(tr("Resume captions by batch ID…"));
 			QObject::connect(resumeYoutube, &QAction::triggered, Window, [this] {
 				bool ok{ };
 				auto id = QInputDialog::getText(Window, "Resume YouTube import", "Batch ID",
@@ -917,6 +951,12 @@ namespace fim::qt {
 				SettingsWindow->show();
 				SettingsWindow->raise();
 				SettingsWindow->activateWindow();
+			});
+			QObject::connect(storage, &QAction::triggered, Window, [this, settings] {
+				settings->trigger();
+				if (SettingsWindow) {
+					SettingsWindow->focus_chess_limit();
+				}
 			});
 			QObject::connect(ImportAction, &QAction::triggered, Window, [this] { import_files(); });
 			QObject::connect(add, &QPushButton::clicked, Window, [this] { import_files(); });
@@ -1095,10 +1135,11 @@ namespace fim::qt {
 								 if (aP.Permille >= 0) {
 									 Progress->setValue(aP.Permille);
 								 }
-								 Progress->setVisible(aP.Busy);
-								 Cancel->setVisible(aP.Busy);
-								 ImportAction->setEnabled(!aP.Busy);
-								 YoutubeAction->setEnabled(!aP.Busy);
+
+								 const bool importing = std::ranges::any_of(Host.imports().Jobs, [](const auto& aJob) { return aJob.State == import_state::running || aJob.State == import_state::stopping; });
+								 Cancel->setVisible(aP.Busy && !importing);
+								 Progress->setVisible(aP.Busy && !importing);
+
 								 ExportButton->setEnabled(!aP.Busy && Context.Media.Id);
 								 ExportAction->setEnabled(!aP.Busy && Context.Media.Id);
 								 OperationError = aP.Error;
@@ -1176,6 +1217,20 @@ namespace fim::qt {
 							   ? "Search for a word or phrase.\n\nOr choose an item in the library to read its transcript."
 							   : "Your library starts with a transcript.\n\nImport VTT or SRT captions, a media file with its "
 								 "captions beside it, or a captioned YouTube video.");
+			const auto& jobs       = Host.imports().Jobs;
+			const bool  unfinished = !LibraryTotal && std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.State != import_state::complete; });
+			if (unfinished) {
+				const bool limited = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Limited; });
+				const bool chess   = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Request.Chess; });
+				auto       text    = limited ? tr("YouTube paused caption requests (HTTP 429).") : tr("No transcripts are ready yet.");
+				text += "\n\n" + (limited ? tr("Wait before resuming. Open Imports to review affected videos.") : tr("Open Imports to check progress or resume unfinished work."));
+				if (chess) {
+					text += "\n" + tr("Saved positions are available in Chess study.");
+				}
+				Empty->setText(text);
+			}
+			ReviewImports->setVisible(unfinished);
+			FirstImport->setVisible(!unfinished);
 			EmptyActions->setVisible(LibraryTotal == 0);
 		}
 		void show_context(const context_projection& aP)
@@ -1289,12 +1344,40 @@ namespace fim::qt {
 				Host.load_previews(std::move(wanted));
 			}
 		}
+		void show_imports()
+		{
+			int running{ }, queued{ }, attention{ };
+			for (const auto& job : Host.imports().Jobs) {
+				running += job.State == import_state::running || job.State == import_state::stopping;
+				queued += job.State == import_state::queued;
+				attention += job.resumable();
+			}
+			QStringList parts{ tr("Imports") };
+			if (running) {
+				parts << tr("1 running");
+			}
+			if (queued) {
+				parts << tr("%1 queued").arg(queued);
+			}
+			if (attention) {
+				parts << tr("%1 to review").arg(attention);
+			}
+			if (!Host.imports().Warning.empty()) {
+				parts << tr("History warning");
+			}
+			if (!LibraryTotal && Query->text().isEmpty() && !EmptyActions->isHidden()) {
+				show_idle();
+			}
+			Imports->setText(parts.join("  ·  "));
+			Imports->set_emphasized(running || queued || attention || !Host.imports().Warning.empty());
+			Imports->setToolTip(tr("View progress, review problems or resume unfinished imports"));
+		}
 		void show_status(const std::string& aMessage)
 		{
 			auto full   = q(aMessage);
 			auto single = full;
 			single.replace('\n', " · ");
-			if (Status->toolTip() == full) {
+			if (Status->text() == single.left(350)) {
 				return;
 			}
 			Status->setText(single.left(350));

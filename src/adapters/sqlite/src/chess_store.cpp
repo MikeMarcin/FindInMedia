@@ -1,5 +1,6 @@
 #include "fim/chess_store.hpp"
 #include "db_support.hpp"
+#include "fim/core.hpp"
 #include <algorithm>
 #include <fmt/format.h>
 #include <thread>
@@ -376,7 +377,7 @@ ORDER BY t.start_ms,t.end_ms
 	void store::limit_storage(std::uintmax_t aBytes)
 	{
 		Impl->check_owner();
-		if (aBytes < 4096 || aBytes > 4ULL * 1024 * 1024 * 1024 || storage_bytes() > aBytes) {
+		if (aBytes < 4096 || aBytes > settings::MaxChessIndexGiB * 1024ULL * 1024 * 1024 || storage_bytes() > aBytes) {
 			throw error("budget_exceeded:sidecar");
 		}
 		Impl->StorageLimit = aBytes;
@@ -419,7 +420,7 @@ ORDER BY t.start_ms,t.end_ms
 		bounded(aFingerprint, 64);
 		bounded(aPayload, 256 * 1024);
 		std::uintmax_t estimate = aPayload.size() * 2 + 16 * 1024;
-		if (aRecords.size() > 50 || aStorageLimit > 4ULL * 1024 * 1024 * 1024) {
+		if (aRecords.size() > 50 || aStorageLimit > Impl->StorageLimit) {
 			throw error("budget_exceeded");
 		}
 		for (const auto& record : aRecords) {

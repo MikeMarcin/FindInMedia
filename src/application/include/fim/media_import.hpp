@@ -4,32 +4,50 @@
 #include <filesystem>
 #include <functional>
 #include <stop_token>
+#include <string_view>
 namespace fim {
 	class source_catalog;
 	class library;
+	/// \brief An exhausted interval needs a new attempt with a fresh budget.
+	inline constexpr std::string_view chess_time_limit = "Chess analysis reached its two-hour limit. Start a new import for the affected videos to continue from their last published intervals.";
 	/// \brief Live extraction progress. A negative value means the duration is still unknown.
 	struct chess_update
 	{
 		std::string Source, State, Detail;
 		int         Permille{ -1 };
+		std::string BatchId{ };
+		bool        StorageFull{ };
 	};
 	using chess_progress = std::function<void(const chess_update&)>;
 	/// \brief Index a local file or the exact selected videos on a frozen page, on the mutation worker.
-	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress);
+	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress, const std::string& aResume = { });
+	/// \brief Match a native checkpoint to an exact frozen page and recover per-video outcomes.
+	bool restore_chess_page(const std::filesystem::path& aDirectory, const std::string& aId, caption_batch& aBatch);
+	/// \brief Reclaim unused chess samples, preserving retained observations.
+	std::string compact_chess_index(const std::filesystem::path& aDirectory, std::stop_token aStop);
+	/// \brief References to durable batches for one listing page.
+	struct import_checkpoint
+	{
+		std::string Url;
+		std::size_t Offset{ };
+		std::string Captions, Chess;
+	};
 	/// \brief Whole-source requests enumerate all pages. A manual selection never expands implicitly.
 	struct media_request
 	{
-		source_page              Page;
-		std::vector<std::string> Selected;
-		std::string              Language;
-		bool                     Refresh{ }, All{ }, Chess{ }, IncludeTabs{ };
-		std::string              Downloader{ };
+		source_page                    Page;
+		std::vector<std::string>       Selected;
+		std::string                    Language;
+		bool                           Refresh{ }, All{ }, Chess{ }, IncludeTabs{ };
+		std::string                    Downloader{ };
+		std::vector<import_checkpoint> Checkpoints{ };
+		bool                           CaptionsOnly{ };
 	};
 	/// \brief Aggregate counts across all bounded pages of a single user request.
 	struct media_report
 	{
-		int         Completed{ }, Failed{ }, ChessDone{ }, ChessFailed{ };
-		bool        Limited{ }, Cancelled{ };
+		int         Completed{ }, Failed{ }, ChessDone{ }, ChessFailed{ }, ChessPending{ };
+		bool        Limited{ }, Cancelled{ }, StorageFull{ };
 		std::string LastBatch;
 		/// \brief Summarize completed and outstanding work across the source.
 		std::string summary() const;

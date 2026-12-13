@@ -94,6 +94,9 @@ namespace fim {
 				}
 				values.YoutubeThumbnails = object.value("youtube_thumbnails").toBool();
 			}
+			if (object.contains("chess_index_gib")) {
+				values.ChessIndexGiB = integer(object, "chess_index_gib");
+			}
 			validate_settings(values);
 			result.Values = std::move(values);
 		} catch (const std::exception& failure) {
@@ -128,6 +131,7 @@ namespace fim {
 								  { "caption_language", q(aSettings.CaptionLanguage) },
 								  { "export_format", q(aSettings.ExportFormat) },
 								  { "theme", q(aSettings.Theme) },
+								  { "chess_index_gib", aSettings.ChessIndexGiB },
 								  { "youtube_thumbnails", aSettings.YoutubeThumbnails } };
 		const auto        bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
 		const auto        name  = q(aFilename);

@@ -37,8 +37,12 @@ namespace {
 } // namespace
 int main()
 {
-	auto  file = std::filesystem::temp_directory_path() / ("fim-chess-store-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sqlite");
-	store chessStore(file);
+	auto           file = std::filesystem::temp_directory_path() / ("fim-chess-store-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sqlite");
+	store          chessStore(file);
+	constexpr auto gib = 1024ULL * 1024 * 1024;
+	chessStore.limit_storage(8 * gib);
+	CHECK(rejects([&] { chessStore.limit_storage(65 * gib); }));
+	chessStore.limit_storage(4 * gib);
 	import in;
 	in.Source     = source;
 	in.Asset      = asset;

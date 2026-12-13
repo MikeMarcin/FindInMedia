@@ -9,50 +9,32 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QStyle>
-#include <QTextDocument>
+#include <QTabBar>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
-#include <array>
+#include <set>
 namespace fim::qt {
 	namespace {
-		// Native Cocoa progress layers can disappear when the dialog is composited.
-		// Keep the accessible QProgressBar range and draw the track with the active palette.
-		class import_progress final : public QProgressBar
+		// Keep the selected scope visible even in inactive native windows.
+		class scope_tabs final : public QTabBar
 		{
 		public:
-			using QProgressBar::QProgressBar;
+			using QTabBar::QTabBar;
 
 		protected:
-			void paintEvent(QPaintEvent*) override
+			void paintEvent(QPaintEvent* aEvent) override
 			{
+				QTabBar::paintEvent(aEvent);
 				QPainter painter(this);
-				painter.setRenderHint(QPainter::Antialiasing);
-				const auto   thickness = std::max(4, fontMetrics().height() / 2);
-				const QRectF track(0, (height() - thickness) / 2.0, width(), thickness);
-				QPainterPath clip;
-				clip.addRoundedRect(track, thickness / 2.0, thickness / 2.0);
-				painter.setClipPath(clip);
-				painter.fillRect(track, palette().mid());
-				if (maximum() == minimum()) {
-					painter.fillRect(track, QBrush(palette().color(QPalette::Accent), Qt::BDiagPattern));
-					return;
-				}
-				const auto fraction = static_cast<double>(value() - minimum()) / (maximum() - minimum());
-				if (fraction > 0) {
-					auto fill = track;
-					fill.setWidth(fraction * track.width());
-					if (isRightToLeft()) {
-						fill.moveRight(track.right());
-					}
-					painter.fillRect(fill, palette().brush(QPalette::Accent));
-				}
+				auto     tab = tabRect(currentIndex());
+				tab.setTop(tab.bottom() - 1);
+				painter.fillRect(tab, palette().brush(QPalette::Accent));
 			}
 		};
 		QString q(std::string_view aS)
@@ -71,32 +53,24 @@ namespace fim::qt {
 		you_tube_dialog&                 Dialog;
 		host&                            Host;
 		source_page                      Page;
-		std::string                      BatchId;
-		bool                             Importing{ }, Discovering{ }, Retry{ };
-		std::string                      Displayed;
+		bool                             Discovering{ };
 		std::function<void(std::size_t)> DiscoverPage;
 		QVBoxLayout*                     Form;
-		QWidget *                        Options, *Activity;
-		QLabel *                         Heading, *Counts, *Warning;
+		QWidget *                        Options, *Address;
+		QPlainTextEdit*                  Channels;
+		QTabBar*                         Scope;
+		std::vector<you_tube_source>     ChannelSources;
+		QLabel*                          Heading;
 		QProgressBar*                    PageProgress;
-		struct active_video
-		{
-			QLabel*       Title;
-			QLabel*       Detail;
-			QProgressBar* Bar;
-		};
-		std::array<active_video, 2> Active{ };
-		QPushButton*                Issues;
-		QStringList                 Problems;
-		QLineEdit *                 Url, *Language;
-		QCheckBox *                 Playlist, *Refresh;
-		QCheckBox *                 All, *Chess, *Tabs, *SelectPage;
-		QLabel*                     ChessHint;
-		QHBoxLayout*                Navigation;
-		QPushButton *               Discover, *Previous, *Next, *Browse, *Import, *Stop, *Resume;
-		QTreeWidget*                Entries;
-		QLabel*                     Explanation;
-		QDialogButtonBox*           Buttons;
+		QLineEdit *                      Url, *Language;
+		QCheckBox *                      Playlist, *Refresh;
+		QCheckBox *                      All, *Chess, *Tabs, *SelectPage;
+		QLabel*                          ChessHint;
+		QHBoxLayout*                     Navigation;
+		QPushButton *                    Discover, *Previous, *Next, *Browse, *Import, *Stop;
+		QTreeWidget*                     Entries;
+		QLabel*                          Explanation;
+		QDialogButtonBox*                Buttons;
 		impl(you_tube_dialog& aD, host& aH, std::string aLanguageValue)
 			: Dialog(aD)
 			, Host(aH)
@@ -104,8 +78,16 @@ namespace fim::qt {
 			Dialog.setObjectName("youtubeImport");
 			Dialog.setWindowTitle("Import from YouTube");
 			Dialog.resize(900, 630);
-			Form = new QVBoxLayout(&Dialog);
-			Url  = new QLineEdit(&Dialog);
+			Form  = new QVBoxLayout(&Dialog);
+			Scope = new scope_tabs(&Dialog);
+			Scope->setObjectName("youtubeScope");
+			Scope->setAccessibleName(tr("YouTube import type"));
+			Scope->addTab(tr("Discover videos"));
+			Scope->addTab(tr("Queue channels"));
+			Scope->setExpanding(false);
+			Scope->setDrawBase(false);
+			Form->addWidget(Scope, 0, Qt::AlignHCenter);
+			Url = new QLineEdit(&Dialog);
 			Url->setObjectName("youtubeUrl");
 			Url->setPlaceholderText("YouTube video, playlist or channel URL");
 			Url->setMaxLength(4096);
@@ -129,15 +111,17 @@ namespace fim::qt {
 			ChessHint->setWordWrap(true);
 			ChessHint->hide();
 			Chess->setToolTip(tr("Only analyze videos you have permission to process. Captions are optional."));
-			auto* address = new QHBoxLayout;
-			Discover      = new QPushButton(tr("Discover"), &Dialog);
+			Address       = new QWidget(&Dialog);
+			auto* address = new QHBoxLayout(Address);
+			address->setContentsMargins(0, 0, 0, 0);
+			Discover = new QPushButton(tr("Discover"), &Dialog);
 			Discover->setObjectName("youtubeDiscover");
 			auto* sourceLabel = label(tr("Source URL"), &Dialog);
 			sourceLabel->setBuddy(Url);
 			address->addWidget(sourceLabel);
 			address->addWidget(Url, 1);
 			address->addWidget(Discover);
-			Form->addLayout(address);
+			Form->addWidget(Address);
 			Options       = new QWidget(&Dialog);
 			auto* options = new QGridLayout(Options);
 			options->setContentsMargins(0, 0, 0, 0);
@@ -153,8 +137,11 @@ namespace fim::qt {
 			options->addLayout(captions, 0, 0, 1, 2);
 			options->addWidget(Chess, 1, 0);
 			options->addWidget(ChessHint, 1, 1);
-			options->addWidget(All, 2, 0);
-			options->addWidget(Tabs, 2, 1);
+			auto* coverage = new QHBoxLayout;
+			coverage->addWidget(All);
+			coverage->addWidget(Tabs);
+			coverage->addStretch();
+			options->addLayout(coverage, 2, 0, 1, 2);
 			options->setColumnStretch(1, 1);
 			Form->addWidget(Options);
 			Navigation = new QHBoxLayout;
@@ -169,43 +156,14 @@ namespace fim::qt {
 			Navigation->addWidget(Previous);
 			Navigation->addWidget(Next);
 			Form->addLayout(Navigation);
-			Activity       = new QWidget(&Dialog);
-			auto* progress = new QGridLayout(Activity);
-			progress->setContentsMargins(0, 0, 0, 0);
-			Counts = label({ }, Activity);
-			Counts->setObjectName("youtubeCounts");
-			PageProgress = new import_progress(Activity);
-			PageProgress->setAccessibleName(tr("Current page progress"));
-			PageProgress->setObjectName("youtubeProgress");
-			PageProgress->setTextVisible(false);
-			progress->addWidget(Counts, 0, 0, 1, 3);
-			progress->addWidget(PageProgress, 1, 0, 1, 3);
-			int line = 2;
-			for (auto& video : Active) {
-				video.Title = make_elided_label({ }, Activity);
-				video.Title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-				video.Detail = label({ }, Activity);
-				video.Bar    = new import_progress(Activity);
-				video.Bar->setTextVisible(false);
-				video.Bar->setObjectName("youtubeVideoProgress");
-				video.Bar->setToolTip(tr("Estimated progress across scanning and verification. Verification revisits earlier positions."));
-				progress->addWidget(video.Title, line, 0);
-				progress->addWidget(video.Bar, line, 1);
-				progress->addWidget(video.Detail, line, 2);
-				++line;
-			}
-			progress->setColumnStretch(0, 3);
-			progress->setColumnStretch(1, 2);
-			Form->addWidget(Activity);
-			Warning = label({ }, &Dialog);
-			Warning->setObjectName("youtubeWarning");
-			Warning->setWordWrap(true);
-			Warning->hide();
-			Form->addWidget(Warning);
+			PageProgress = new QProgressBar(&Dialog);
+			PageProgress->setAccessibleName(tr("Discovering videos"));
+			PageProgress->setRange(0, 0);
+			Form->addWidget(PageProgress);
 			Entries = new QTreeWidget(&Dialog);
 			Entries->setObjectName("youtubeEntries");
 			Entries->setAccessibleName("Discovered videos and playlists");
-			Entries->setHeaderLabels({ "", "Type", "Availability / import outcome" });
+			Entries->setHeaderLabels({ "", "Type", "Availability" });
 			auto* header = Entries->header();
 			header->setSectionsMovable(false);
 			SelectPage = new QCheckBox(header->viewport());
@@ -230,6 +188,28 @@ namespace fim::qt {
 			Entries->setUniformRowHeights(true);
 			Entries->setWordWrap(false);
 			Form->addWidget(Entries, 1);
+			Channels = new QPlainTextEdit(&Dialog);
+			Channels->setObjectName("youtubeChannels");
+			Channels->setAccessibleName(tr("YouTube channel URLs or handles, one per line"));
+			Channels->setPlaceholderText(tr("https://www.youtube.com/@channel\n@anotherchannel"));
+			Channels->hide();
+			Form->addWidget(Channels, 1);
+			QObject::connect(Scope, &QTabBar::currentChanged, &Dialog, [this](int aIndex) {
+				const bool bulk = aIndex == 1;
+				Address->setVisible(!bulk);
+				Entries->setVisible(!bulk);
+				Channels->setVisible(bulk);
+				Playlist->setVisible(!bulk);
+				refresh();
+				if (bulk) {
+					Channels->setFocus();
+				} else {
+					Url->setFocus();
+
+					Explanation->setText(Page.Entries.empty() ? tr("Enter a video, playlist or channel URL, then choose Discover.") : tr("Choose videos or import the entire source."));
+				}
+			});
+			QObject::connect(Channels, &QPlainTextEdit::textChanged, &Dialog, [this] { check_channels(); });
 			Explanation = label("Discover a source to choose videos or import an entire channel or playlist.", &Dialog);
 			Explanation->setObjectName("youtubeStatus");
 			Explanation->setWordWrap(true);
@@ -239,35 +219,16 @@ namespace fim::qt {
 			Import->setText("Import selected");
 			Import->setEnabled(false);
 			Buttons->button(QDialogButtonBox::Cancel)->setText("Close");
-			Stop = new QPushButton("Cancel import", &Dialog);
-			Stop->setEnabled(false);
-			Resume = new QPushButton("Resume unfinished", &Dialog);
-			Resume->setEnabled(false);
+			Stop = new QPushButton(tr("Cancel discovery"), &Dialog);
 			Buttons->addButton(Stop, QDialogButtonBox::ActionRole);
-			Buttons->addButton(Resume, QDialogButtonBox::ActionRole);
-			Issues = new QPushButton(tr("Review issues…"), &Dialog);
-			Issues->setObjectName("youtubeIssues");
-			Issues->hide();
-			Buttons->addButton(Issues, QDialogButtonBox::ActionRole);
-			QObject::connect(Issues, &QPushButton::clicked, &Dialog, [this] {
-				QDialog details(&Dialog);
-				details.setWindowTitle(tr("Import issues"));
-				auto* layout = new QVBoxLayout(&details);
-				auto* text   = new QPlainTextEdit(&details);
-				text->setReadOnly(true);
-				text->setPlainText(Problems.join("\n\n"));
-				text->setAccessibleName(tr("Videos and recovery steps"));
-				auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &details);
-				QObject::connect(close, &QDialogButtonBox::rejected, &details, &QDialog::reject);
-				layout->addWidget(text);
-				layout->addWidget(close);
-				details.resize(570, 320);
-				details.exec();
-			});
+			auto* background = label(tr("Imports run in the background. Follow progress or add another source in Imports."), &Dialog);
+			background->setWordWrap(true);
+			style_muted(background);
+			Form->addWidget(background);
 			Form->addWidget(Buttons);
 
 			DiscoverPage = [this](std::size_t aOffset) {
-				if (!Importing && !Discovering) {
+				if (!Discovering) {
 					Host.resolve_youtube(Url->text().trimmed().toStdString(), aOffset, Playlist->isChecked());
 				}
 			};
@@ -275,8 +236,6 @@ namespace fim::qt {
 			QObject::connect(Previous, &QPushButton::clicked, &Dialog, [this] { DiscoverPage(Page.Offset >= 50 ? Page.Offset - 50 : 0); });
 			QObject::connect(Next, &QPushButton::clicked, &Dialog, [this] { DiscoverPage(Page.Offset + 50); });
 			const auto reset = [this] {
-				Retry = false;
-				BatchId.clear();
 				All->setChecked(false);
 				Host.cancel_source_discovery();
 			};
@@ -300,9 +259,6 @@ namespace fim::qt {
 			});
 			QObject::connect(All, &QCheckBox::toggled, &Dialog, [this] {
 				const QSignalBlocker blocker(Entries);
-				if (!All->isChecked() && Displayed != Page.Snapshot) {
-					show_page(Page);
-				}
 				for (int n = 0; n < Entries->topLevelItemCount(); ++n) {
 					auto* row = Entries->topLevelItem(n);
 					if (!row->data(0, Qt::CheckStateRole).isValid()) {
@@ -329,10 +285,7 @@ namespace fim::qt {
 					refresh();
 					return;
 				}
-				reset_activity();
-				Page  = aP.Page;
-				Retry = false;
-				BatchId.clear();
+				Page = aP.Page;
 				All->setChecked(false);
 				show_page(Page);
 				if (!aP.Error.empty()) {
@@ -348,7 +301,7 @@ namespace fim::qt {
 			});
 			QObject::connect(
 				Entries, &QTreeWidget::itemActivated, &Dialog, [this](QTreeWidgetItem* aRow, int) {
-					if (Importing || Discovering) {
+					if (Discovering) {
 						return;
 					}
 					auto target = aRow->data(0, Qt::UserRole).toString();
@@ -366,195 +319,17 @@ namespace fim::qt {
 					emit Entries->itemActivated(row, 0);
 				}
 			});
-			QObject::connect(Buttons, &QDialogButtonBox::accepted, &Dialog, [this] { start(false); });
-			QObject::connect(&Host, &host::caption_batch_changed, &Dialog, [this](const caption_batch& aBatch) {
-				if (aBatch.Id.empty()) {
-					return;
-				}
-				BatchId = aBatch.Id;
-				if (Displayed != aBatch.Page.Snapshot) {
-					show_page(aBatch.Page);
-					refresh();
-				}
-				show_progress(aBatch);
-				Explanation->setToolTip("Caption batch " + q(aBatch.Id));
-			});
-			QObject::connect(&Host, &host::operation_changed, &Dialog, [this](const operation_projection& aP) {
-				const bool changed = Importing != aP.Busy;
-				Importing          = aP.Busy;
-				if (!Importing) {
-					Retry = aP.Error && !BatchId.empty();
-				}
-				if (!Importing && Warning->isVisible()) {
-					Warning->hide();
-				}
-				if (changed || !Importing || BatchId.empty()) {
-					Explanation->setText(q(aP.Message).simplified().left(320));
-					refresh();
-				}
-			});
-			QObject::connect(Stop, &QPushButton::clicked, &Dialog, [this] {
-				if (Discovering) {
-					Host.cancel_source_discovery();
-				}
-				if (Importing) {
-					Host.cancel_operation();
-				}
-			});
-			QObject::connect(Resume, &QPushButton::clicked, &Dialog, [this] {
-				if (All->isChecked() || Chess->isChecked()) {
-					start(true);
-				} else {
-					reset_activity();
-					Host.resume_youtube(BatchId);
-				}
-			});
+			QObject::connect(Buttons, &QDialogButtonBox::accepted, &Dialog, [this] { start(); });
+			QObject::connect(Stop, &QPushButton::clicked, &Host, &host::cancel_source_discovery);
 			QObject::connect(Buttons, &QDialogButtonBox::rejected, &Dialog, &QDialog::reject);
 			QObject::connect(&Dialog, &QDialog::finished, &Dialog,
 							 [this] { if (Discovering) { Host.cancel_source_discovery(); } });
 			refresh();
 		}
-		void reset_activity()
-		{
-			Problems.clear();
-			Issues->hide();
-			Warning->hide();
-			Counts->clear();
-			PageProgress->setRange(0, 0);
-			for (auto& video : Active) {
-				video.Title->hide();
-				video.Detail->hide();
-				video.Bar->hide();
-			}
-		}
-		void add_issue(const QString& aTitle, const QString& aProblem)
-		{
-			const auto message = aTitle + "\n" + aProblem.simplified().left(360);
-			if (!Problems.contains(message) && Problems.size() < 100) {
-				Problems.append(message);
-				Issues->setText(tr("Review issues (%1)…").arg(Problems.size()));
-				Issues->show();
-			}
-		}
-		static QString caption_status(const batch_item& aItem, bool aPaused)
-		{
-			if (aPaused && (aItem.State == "pending" || aItem.Error.starts_with("HTTP Error 429"))) {
-				return tr("Paused");
-			}
-			if (aItem.State == "imported") {
-				return tr("Ready");
-			}
-			if (aItem.State == "skipped") {
-				return tr("Saved");
-			}
-			if (aItem.State == "pending") {
-				return tr("Queued");
-			}
-			return aItem.State == "failed" ? tr("Failed") : tr("Cancelled");
-		}
-		void show_progress(const caption_batch& aBatch)
-		{
-			const bool chess  = !aBatch.Items.empty() && !aBatch.Items.front().ChessState.empty();
-			const bool paused = aBatch.CaptionsPaused || std::any_of(aBatch.Items.begin(), aBatch.Items.end(), [](const auto& aItem) {
-									return aItem.Error.starts_with("HTTP Error 429");
-								});
-			Warning->setVisible(paused);
-			if (paused) {
-				Warning->setText(chess ? tr("YouTube paused captions (HTTP 429). Chess analysis continues. Retry captions later.") : tr("YouTube paused captions (HTTP 429). Wait before resuming."));
-			}
-			Entries->headerItem()->setText(1, chess ? tr("Captions") : tr("Type"));
-			Entries->headerItem()->setText(2, chess ? tr("Chess analysis") : tr("Caption status"));
-			int       ready{ }, failed{ }, queued{ }, active{ }, amount{ };
-			const int count = static_cast<int>(aBatch.Items.size());
-			for (const auto& item : aBatch.Items) {
-				const auto  title    = q(item.Entry.Title).simplified();
-				const bool  fetching = !chess && !aBatch.ActiveCaption.empty() && aBatch.ActiveCaption == item.Entry.Source.Url;
-				const auto& state    = chess ? item.ChessState : item.State;
-				const auto  captions = caption_status(item, paused);
-				auto        status   = chess ? q(item.ChessDetail) : captions;
-				if (fetching) {
-					status = tr("Fetching captions");
-				}
-				if (state == "done" || state == "skipped" || state == "imported") {
-					++ready;
-					amount += 1000;
-				} else if (state == "failed") {
-					++failed;
-					amount += 1000;
-					const auto reason = q(chess ? item.ChessError : item.Error).simplified().section(". ", 0, 0);
-					status            = tr("Failed · %1").arg(reason);
-				} else if (!fetching && (state == "queued" || state == "pending" || state == "cancelled")) {
-					++queued;
-					if (chess && status.isEmpty()) {
-						status = tr("Queued");
-					}
-				} else if (active < static_cast<int>(Active.size())) {
-					auto&      video = Active[static_cast<std::size_t>(active++)];
-					const auto value = item.ChessProgress;
-					video.Title->setText(title);
-					video.Title->setToolTip(Qt::convertFromPlainText(title));
-					video.Bar->setAccessibleName(title);
-					video.Bar->setRange(0, value < 0 ? 0 : 1000);
-					if (value >= 0) {
-						amount += value;
-						video.Bar->setValue(value);
-						status += tr(" · %1%").arg(value / 10);
-					}
-					video.Detail->setText(status);
-				}
-				if (!item.Error.empty() && item.State == "failed") {
-					add_issue(title, tr("Captions · %1").arg(q(item.Error)));
-				}
-				if (!item.ChessError.empty()) {
-					add_issue(title, tr("Chess · %1").arg(q(item.ChessError)));
-				}
-				for (int n = 0; n < Entries->topLevelItemCount(); ++n) {
-					auto* row = Entries->topLevelItem(n);
-					if (row->data(0, Qt::UserRole).toString() != q(item.Entry.Source.Url)) {
-						continue;
-					}
-					if (chess) {
-						row->setText(1, captions);
-						row->setToolTip(1, Qt::convertFromPlainText(q(item.Error)));
-					}
-					row->setText(2, status);
-					row->setToolTip(2, Qt::convertFromPlainText(status));
-					break;
-				}
-			}
-			for (std::size_t i = 0; i < Active.size(); ++i) {
-				const bool visible = i < static_cast<std::size_t>(active);
-				Active[i].Title->setVisible(visible);
-				Active[i].Bar->setVisible(visible);
-				Active[i].Detail->setVisible(visible);
-			}
-			const auto stage = chess ? tr("Indexing chess positions") : tr("Importing captions");
-			if (All->isChecked() && Page.Source.Kind == source_kind::channel) {
-				const auto tab = aBatch.Page.Source.Url.ends_with("/shorts") ? tr("Shorts") : aBatch.Page.Source.Url.ends_with("/streams") ? tr("Live streams")
-																																		   : tr("Videos");
-				Heading->setText(stage + "  ·  " + tab);
-			} else {
-				Heading->setText(stage);
-			}
-			Counts->setText(tr("Page %1    ·    %2 of %3 finished    ·    %4 ready    ·    %5 failed    ·    %6 active    ·    %7 queued")
-								.arg(aBatch.Page.Offset / 50 + 1)
-								.arg(ready + failed)
-								.arg(count)
-								.arg(ready)
-								.arg(failed)
-								.arg(active)
-								.arg(queued));
-			PageProgress->setRange(0, count * 1000);
-			PageProgress->setValue(amount);
-			if (Importing) {
-				Explanation->setText(tr("Completed work is saved. You can cancel and resume later."));
-			}
-		}
 		void show_page(const source_page& aPage)
 		{
 			const QSignalBlocker blocker(Entries);
 			Entries->clear();
-			Displayed = aPage.Snapshot;
 			Entries->headerItem()->setText(1, tr("Type"));
 			Entries->headerItem()->setText(2, tr("Availability"));
 			int videos{ };
@@ -583,7 +358,7 @@ namespace fim::qt {
 			const bool mixed = checked > 0 && checked < videos;
 			SelectPage->setTristate(mixed);
 			SelectPage->setCheckState(mixed ? Qt::PartiallyChecked : (checked ? Qt::Checked : Qt::Unchecked));
-			const bool idle = !Discovering && !Importing;
+			const bool idle = !Discovering;
 			SelectPage->setEnabled(idle && videos > 0 && !All->isChecked());
 			if (idle) {
 				Heading->setText(videos ? tr("Page %1   ·   %2 of %3 selected").arg(Page.Offset / 50 + 1).arg(checked).arg(videos) : tr("Discover videos"));
@@ -595,9 +370,70 @@ namespace fim::qt {
 				Explanation->setText(checked ? tr("Choose Import selected to import the checked videos.") : tr("Check at least one video to import."));
 			}
 		}
+		void check_channels()
+		{
+			ChannelSources.clear();
+			Import->setEnabled(false);
+			Import->setText(tr("Queue channels"));
+			Import->setToolTip({ });
+			Heading->setText(tr("One channel URL or @handle per line"));
+			Explanation->setText(tr("Each channel imports in full, in the order listed. Duplicate addresses are skipped."));
+			if (Channels->document()->characterCount() > 410000) {
+				Explanation->setText(tr("Paste up to 100 channel addresses."));
+				return;
+			}
+			std::set<std::string> seen;
+			int                   duplicates{ };
+			int                   line = 0;
+			for (const auto& text : Channels->toPlainText().split('\n')) {
+				++line;
+				auto url = text.trimmed().toStdString();
+				if (url.empty()) {
+					continue;
+				}
+				if (url.starts_with('@')) {
+					url.insert(0, "https://www.youtube.com/");
+				}
+				try {
+					auto source = plan_youtube_source(url);
+					if (source.Kind != source_kind::channel || !source.Url.ends_with("/videos")) {
+						throw error("invalid_channel");
+					}
+					if (seen.insert(source.Url).second) {
+						ChannelSources.push_back(std::move(source));
+					} else {
+						++duplicates;
+					}
+				} catch (const error&) {
+					Explanation->setText(tr("Line %1 needs a channel URL or @handle. Use Discover videos for a playlist or video.").arg(line));
+					return;
+				}
+			}
+			if (ChannelSources.size() > import_queue::Capacity) {
+				Explanation->setText(tr("Add up to 100 channels at a time."));
+				return;
+			}
+			if (duplicates) {
+				Explanation->setText(duplicates == 1 ? tr("One duplicate skipped. Each channel imports in full, in the order listed.") : tr("%1 duplicates skipped. Each channel imports in full, in the order listed.").arg(duplicates));
+			}
+			if (!ChannelSources.empty()) {
+				Import->setEnabled(true);
+				Import->setText(ChannelSources.size() == 1 ? tr("Queue 1 channel") : tr("Queue %1 channels").arg(ChannelSources.size()));
+			}
+		}
 		void refresh()
 		{
-			const bool idle       = !Discovering && !Importing;
+			Scope->setEnabled(!Discovering);
+			if (Scope->currentIndex() == 1) {
+				All->hide();
+				Tabs->show();
+				Previous->hide();
+				Next->hide();
+				Browse->hide();
+				check_channels();
+				return;
+			}
+			const bool idle       = !Discovering;
 			const bool collection = Page.Source.Kind == source_kind::channel || Page.Source.Kind == source_kind::playlist;
 			const bool whole      = collection && All->isChecked();
 			const bool channel    = Page.Source.Kind == source_kind::channel;
@@ -607,29 +443,16 @@ namespace fim::qt {
 			Tabs->setVisible(whole && channel && Page.Source.Url.ends_with("/videos"));
 			Tabs->setEnabled(idle);
 			Chess->setEnabled(idle);
-			Url->setReadOnly(Importing);
-			if (Importing && Url->hasFocus()) {
-				Url->clearFocus();
-			}
 			Language->setEnabled(idle);
 			Playlist->setEnabled(idle);
 			Refresh->setEnabled(idle);
-			Options->setVisible(!Importing);
-			Activity->setVisible(!idle);
-			Discover->setVisible(!Importing);
-			if (Discovering || (Importing && BatchId.empty())) {
-				Heading->setText(Discovering ? tr("Discovering videos…") : tr("Preparing import…"));
-				PageProgress->setRange(0, 0);
+			PageProgress->setVisible(Discovering);
+			if (Discovering) {
+				Heading->setText(tr("Discovering videos…"));
 			}
-			Stop->setText(Discovering ? tr("Cancel discovery") : tr("Cancel import"));
-			Stop->setVisible(!idle);
-			Stop->setEnabled(!idle);
-			Buttons->button(QDialogButtonBox::Cancel)->setText(Importing ? tr("Run in background") : tr("Close"));
-			Resume->setVisible(idle && Retry);
-			Import->setVisible(idle);
-			Previous->setVisible(!Importing && (Page.Offset || Page.HasMore));
-			Next->setVisible(!Importing && (Page.Offset || Page.HasMore));
-			Resume->setEnabled(idle && Retry);
+			Stop->setVisible(Discovering);
+			Previous->setVisible(Page.Offset || Page.HasMore);
+			Next->setVisible(Page.Offset || Page.HasMore);
 			Discover->setEnabled(idle && !Url->text().trimmed().isEmpty());
 			Previous->setEnabled(idle && !whole && Page.Offset > 0);
 			Next->setEnabled(idle && !whole && Page.HasMore);
@@ -646,9 +469,23 @@ namespace fim::qt {
 			}
 			update_selection(false);
 		}
-		void start(bool aRetry)
+		void start()
 		{
-			if (Importing || Discovering) {
+			if (Discovering) {
+				return;
+			}
+			const auto language = Language->text().trimmed().toStdString();
+			if (!valid_caption_language(language)) {
+				Explanation->setText(tr("Enter a caption language such as en or zh-Hant."));
+				Language->setFocus();
+				return;
+			}
+			if (Scope->currentIndex() == 1) {
+				if (Import->isEnabled() && Host.import_channels(ChannelSources, language, Refresh->isChecked(), Chess->isChecked(), Tabs->isChecked())) {
+					Dialog.accept();
+				} else {
+					Explanation->setText(tr("Too many imports. Remove paused entries in Imports or add fewer channels."));
+				}
 				return;
 			}
 			std::vector<std::string> selected;
@@ -665,10 +502,11 @@ namespace fim::qt {
 					return;
 				}
 			}
-			Retry = false;
-			BatchId.clear();
-			reset_activity();
-			Host.import_collection(Page, std::move(selected), Language->text().trimmed().toStdString(), !aRetry && Refresh->isChecked(), all, Chess->isChecked(), Tabs->isVisible() && Tabs->isChecked());
+			if (Host.import_collection(Page, std::move(selected), language, Refresh->isChecked(), all, Chess->isChecked(), Tabs->isVisible() && Tabs->isChecked())) {
+				Dialog.accept();
+			} else {
+				Explanation->setText(tr("The queue is full. Remove a paused entry in Imports and try again."));
+			}
 		}
 	};
 	you_tube_dialog::you_tube_dialog(host& aHost, std::string aLanguage, QWidget* aParent)

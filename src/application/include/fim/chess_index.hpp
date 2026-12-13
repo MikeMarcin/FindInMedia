@@ -2,6 +2,7 @@
 #define FIM_SRC_APPLICATION_INCLUDE_FIM_CHESS_INDEX_HPP
 
 #include "fim/chess_store.hpp"
+#include <QJsonObject>
 #include <filesystem>
 #include <functional>
 #include <stop_token>
@@ -11,6 +12,10 @@
 
 namespace fim {
 	struct source_page;
+	/// \brief When storage is exhausted, stop before staging additional video downloads.
+	bool index_storage_exhausted(std::string_view aReason);
+	/// \brief Only resume a desktop page when source, snapshot and every video still match.
+	bool matches_index_selection(const QJsonObject& aBatch, const std::string& aId, const source_page& aPage);
 	/// \brief Provenance for a video discovered in a collection.
 	struct index_membership
 	{

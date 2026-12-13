@@ -86,6 +86,11 @@ if '--dump-single-json' in args or '--print' in args:
                  'entries': sequence[start-1:end]}
     print(json.dumps(value))
 else:
+    if os.environ.get('FIM_FIXTURE_HOLD'):
+        time.sleep(120)
+    if os.environ.get('FIM_FIXTURE_429'):
+        print('HTTP Error 429: Too Many Requests', file=sys.stderr)
+        sys.exit(1)
     vid = url.split('v=')[1]
     if vid == 'missing0001':
         print('Captions unavailable', file=sys.stderr)

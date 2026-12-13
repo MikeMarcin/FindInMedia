@@ -102,6 +102,12 @@ int main()
 	CHECK(fim::playback_start(8500, 3) == 5500);
 	CHECK(fim::playback_start(1000, 3) == 0);
 	CHECK(fim::playback_start(-1000, 0) == 0);
+	CHECK(settings.ChessIndexGiB == 4);
+	settings.ChessIndexGiB = 3;
+	CHECK(rejects([&] { fim::validate_settings(settings); }));
+	settings.ChessIndexGiB = 65;
+	CHECK(rejects([&] { fim::validate_settings(settings); }));
+	settings             = { };
 	settings.ResultLimit = 101;
 	CHECK(rejects([&] { fim::validate_settings(settings); }));
 	settings            = { };

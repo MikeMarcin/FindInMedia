@@ -23,6 +23,8 @@ namespace fim {
 		void save_batch(const caption_batch& aBatch);
 		/// \brief Loads a caption batch; throws fim::error when absent.
 		caption_batch batch(std::string_view aId);
+		/// \brief Most recent caption checkpoints in this library, newest first.
+		std::vector<std::string> recent_batches();
 		/// \brief The media already imported for a video URL and language, if any.
 		std::optional<media_binding> imported(std::string_view aUrl, std::string_view aLanguage);
 		/// \brief Records that a source entry was imported as a media item.

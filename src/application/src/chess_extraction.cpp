@@ -1,6 +1,7 @@
 #include "fim/chess_extraction.hpp"
 #include "fim/chess_sampling.hpp"
 #include "fim/process_control.hpp"
+#include "fim/settings_store.hpp"
 #if FIM_CHESS_VISION
 	#include "fim/chess_vision.hpp"
 	#include "fim/onnx_square_classifier.hpp"
@@ -831,6 +832,12 @@ namespace fim {
 														 : bundled_model(aStop);
 		auto       fingerprint = digest(encode(manifest) + "\nmodel:" + model.Sha256);
 		auto       limit       = read_limits(manifest);
+		// The library quota is independent of the frozen analysis plan. Keep old
+		// checkpoints valid, and preserve stricter limits on standalone extracts.
+		constexpr qint64 gib = 1024LL * 1024 * 1024;
+		if (aIndexRequest && limit.Storage == 4 * gib) {
+			limit.Storage = read_settings((aDirectory / "settings.json").string()).Values.ChessIndexGiB * gib;
+		}
 		aStore.limit_storage(static_cast<std::uintmax_t>(limit.Storage));
 		auto runtime    = manifest.value("runtime").toObject();
 		auto selections = manifest.value("selections").toArray();

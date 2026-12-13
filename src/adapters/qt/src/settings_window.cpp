@@ -131,6 +131,7 @@ namespace fim::qt {
 		QCheckBox*                Thumbnails;
 		QSpinBox*                 Limit;
 		QSpinBox*                 LeadIn;
+		QSpinBox*                 ChessLimit;
 		QLineEdit*                Language;
 		QComboBox*                Format;
 		QLabel*                   Filename;
@@ -305,6 +306,12 @@ namespace fim::qt {
 			Filename = libraryCard->add_value_row("Preferences file", { }, nullptr,
 												  "Each Qt library keeps its own preferences; the Rust library stays separate.");
 			Filename->setObjectName("settingsFilename");
+			ChessLimit = new QSpinBox(libraryCard);
+			ChessLimit->setObjectName("chessIndexLimit");
+			ChessLimit->setAccessibleName("Chess index limit in GiB");
+			ChessLimit->setSuffix(" GiB");
+			ChessLimit->setRange(4, settings::MaxChessIndexGiB);
+			libraryCard->add_row("Chess index limit", ChessLimit, "Allow space for temporary downloads and keep at least 2 GiB free. Lowering the limit keeps saved positions.");
 			auto* toolsCard = new settings_card("toolsCard", "Tools", Window);
 			Refresh         = new quiet_button("Refresh", toolsCard);
 			Refresh->setObjectName("refreshTools");
@@ -416,6 +423,7 @@ namespace fim::qt {
 			QObject::connect(LiveSearch, &QCheckBox::toggled, Window, [this] { update_buttons(); });
 			QObject::connect(Thumbnails, &QCheckBox::toggled, Window, [this] { update_buttons(); });
 			QObject::connect(Limit, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
+			QObject::connect(ChessLimit, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
 			QObject::connect(LeadIn, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
 			QObject::connect(Language, &QLineEdit::textChanged, Window, [this] { update_buttons(); });
 			QObject::connect(Format, &QComboBox::currentIndexChanged, Window,
@@ -474,11 +482,12 @@ namespace fim::qt {
 					 Language->text().trimmed().toStdString(),
 					 Format->currentData().toString().toStdString(),
 					 Themes->selected().toStdString(),
-					 Thumbnails->isChecked() };
+					 Thumbnails->isChecked(), ChessLimit->value() };
 		}
 		void set_fields(const settings& aValues)
 		{
-			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format), t(Thumbnails);
+			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format), t(Thumbnails), b(ChessLimit);
+			ChessLimit->setValue(aValues.ChessIndexGiB);
 			Thumbnails->setChecked(aValues.YoutubeThumbnails);
 			Mode->setCurrentIndex(static_cast<int>(aValues.SearchMode));
 			LiveSearch->setChecked(aValues.SearchAsYouType);
@@ -508,7 +517,7 @@ namespace fim::qt {
 				set_fields(aP.Values);
 			}
 			const bool editable = aP.Ready && !aP.Busy && aP.Writable;
-			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format, Themes, Thumbnails };
+			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format, Themes, Thumbnails, ChessLimit };
 			for (auto* field : fields) {
 				field->setEnabled(editable);
 			}
@@ -572,4 +581,16 @@ namespace fim::qt {
 		, Impl(std::make_unique<impl>(this, aHost))
 	{ }
 	settings_window::~settings_window() = default;
+	void settings_window::focus_chess_limit()
+	{
+		Impl->SearchEdit->clear();
+		for (const auto& entry : Impl->SearchIndex) {
+			if (entry.Target == Impl->ChessLimit) {
+				Impl->PageList->setCurrentRow(entry.Page);
+				Impl->ChessLimit->setFocus(Qt::ShortcutFocusReason);
+				Impl->ChessLimit->selectAll();
+				break;
+			}
+		}
+	}
 } // namespace fim::qt

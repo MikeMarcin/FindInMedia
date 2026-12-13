@@ -12,6 +12,8 @@ namespace fim::qt {
 	public:
 		explicit settings_window(host& aHost, QWidget* aParent = nullptr);
 		~settings_window() override;
+		/// \brief Take the user directly to the library storage preference.
+		void focus_chess_limit();
 
 	private:
 		struct impl;

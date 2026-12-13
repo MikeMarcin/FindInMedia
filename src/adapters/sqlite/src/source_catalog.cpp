@@ -299,6 +299,15 @@ PRAGMA application_id=0x46494d53;PRAGMA user_version=1;
 		}
 		tx.commit();
 	}
+	std::vector<std::string> source_catalog::recent_batches()
+	{
+		statement                rows(Impl->Db, "SELECT id FROM batches ORDER BY rowid DESC LIMIT 100");
+		std::vector<std::string> ids;
+		while (rows.step()) {
+			ids.push_back(rows.text(0));
+		}
+		return ids;
+	}
 	caption_batch source_catalog::batch(std::string_view aId)
 	{
 		bounded(aId, 128);

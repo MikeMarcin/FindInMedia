@@ -1,6 +1,7 @@
 #include "fim/accessibility.hpp"
 #include "fim/appearance.hpp"
 #include "fim/host.hpp"
+#include "fim/imports_window.hpp"
 #include "fim/media_tools.hpp"
 #include "fim/models.hpp"
 #include "fim/settings_store.hpp"
@@ -20,6 +21,7 @@
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -30,13 +32,16 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QUuid>
 #include <QtTest>
 #include <chrono>
 #include <future>
@@ -162,8 +167,10 @@ private slots:
 		QVERIFY(fim::read_settings(name).Values.YoutubeThumbnails);
 		auto offline              = values;
 		offline.YoutubeThumbnails = false;
+		offline.ChessIndexGiB     = 8;
 		fim::write_settings(name, offline);
 		QVERIFY(!fim::read_settings(name).Values.YoutubeThumbnails);
+		QCOMPARE(fim::read_settings(name).Values.ChessIndexGiB, 8);
 		fim::write_settings(name, values);
 		auto bytes = [&] {
 			QFile file(filename);
@@ -193,7 +200,11 @@ private slots:
 		QVERIFY(unsupported.Error.find("Unsupported") != std::string::npos);
 		QVERIFY_THROWS_EXCEPTION(fim::error, fim::write_settings(name, values));
 		QCOMPARE(bytes(), future);
-		auto object            = QJsonDocument::fromJson(saved).object();
+		auto object = QJsonDocument::fromJson(saved).object();
+		object.remove("chess_index_gib");
+		QVERIFY(writeBytes(QJsonDocument(object).toJson()));
+		QCOMPARE(fim::read_settings(name).Values.ChessIndexGiB, 4);
+		QVERIFY(fim::read_settings(name).Error.empty());
 		object["result_limit"] = 0;
 		QVERIFY(writeBytes(QJsonDocument(object).toJson()));
 		const auto broken = fim::read_settings(name);
@@ -318,6 +329,10 @@ private slots:
 		mode->setCurrentIndex(1);
 		live->setChecked(false);
 		limit->setValue(25);
+		auto* storage = dialog->findChild<QSpinBox*>("chessIndexLimit");
+		QVERIFY(storage);
+		QCOMPARE(storage->value(), 4);
+		storage->setValue(8);
 		lead->setValue(3);
 		language->setText("en;bad");
 		buttons->button(QDialogButtonBox::Save)->click();
@@ -326,7 +341,7 @@ private slots:
 		QVERIFY(dialog->findChild<QLabel*>("settingsStatus")->text().contains("language code"));
 		language->setText("pt-BR");
 		format->setCurrentIndex(3);
-		const fim::settings values{ fim::search_mode::phrase, false, 25, 3, "pt-BR", "srt" };
+		const fim::settings values{ fim::search_mode::phrase, false, 25, 3, "pt-BR", "srt", "system", true, 8 };
 		buttons->button(QDialogButtonBox::Apply)->click();
 		QTRY_VERIFY_WITH_TIMEOUT(!host.settings().Busy, 5000);
 		QCOMPARE(host.settings().Values, values);
@@ -356,14 +371,19 @@ private slots:
 		QTRY_COMPARE_WITH_TIMEOUT(searches.count(), 2, 5000);
 		auto* exportAction = window.findChild<QAction*>("exportAction");
 		QTRY_VERIFY_WITH_TIMEOUT(exportAction->isEnabled(), 5000);
+		// The native macOS save sheet does not expose its filename through
+		// selectedFiles() before acceptance. Inspect the Qt dialog deterministically.
+		const bool original       = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+		const auto restoreDialogs = qScopeGuard([original] { QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, original); });
+		QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
 		bool inspectedExport{ };
 		QTimer::singleShot(0, &window, [&] {
 			auto* exportDialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
 			QVERIFY(exportDialog);
+			const auto dismiss = qScopeGuard([exportDialog] { exportDialog->reject(); });
 			QCOMPARE(exportDialog->selectedNameFilter(), QString("SubRip (*.srt)"));
 			QVERIFY(exportDialog->selectedFiles().front().endsWith("transcript.srt"));
 			inspectedExport = true;
-			exportDialog->reject();
 		});
 		exportAction->trigger();
 		QVERIFY(inspectedExport);
@@ -853,21 +873,344 @@ private slots:
 		QVERIFY(!page->isEnabled() && !importButton->isEnabled());
 		QVERIFY(!entries->topLevelItem(0)->flags().testFlag(Qt::ItemIsUserCheckable));
 	}
+	void bulk_channels()
+	{
+		QTemporaryDir directory;
+		const auto    data     = directory.filePath("data").toStdString();
+		const auto    previous = qgetenv("PATH");
+		const auto    restore  = qScopeGuard([&] {
+			qputenv("PATH", previous);
+			qunsetenv("FIM_FIXTURE_HOLD");
+		});
+		const auto    tool     = directory.filePath("yt-dlp");
+		QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/../cpp/youtube_fixture.py", tool));
+		QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+		qputenv("PATH", directory.path().toUtf8() + ":" + previous);
+		qputenv("FIM_FIXTURE_HOLD", "yes");
+		{
+			fim::host host(data);
+			QTRY_VERIFY(host.imports().Ready);
+			fim::qt::you_tube_dialog dialog(host, "en");
+			fim::qt::apply_theme(fim::qt::theme_mode::dark);
+			dialog.setAttribute(Qt::WA_DontShowOnScreen);
+			dialog.show();
+			auto* tabs   = dialog.findChild<QTabBar*>("youtubeScope");
+			auto* urls   = dialog.findChild<QPlainTextEdit*>("youtubeChannels");
+			auto* submit = dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+			tabs->setCurrentIndex(1);
+			QVERIFY(urls->isVisible() && !submit->isEnabled());
+			urls->setPlainText("@endgameworkshop\nhttps://youtu.be/abcdefghijk");
+			QVERIFY(dialog.findChild<QLabel*>("youtubeStatus")->text().contains("Line 2"));
+			QVERIFY(!submit->isEnabled() && host.imports().Jobs.empty());
+			urls->setPlainText("@endgameworkshop\nhttps://www.youtube.com/@endgameworkshop/videos\n@quietpositions\n@rooklessons");
+			QVERIFY(submit->isEnabled());
+			QVERIFY(submit->text().contains("3 channels"));
+			tabs->setCurrentIndex(0);
+			QVERIFY(!submit->isEnabled());
+			tabs->setCurrentIndex(1);
+			dialog.findChild<QCheckBox*>("youtubeChess")->setChecked(true);
+			if (qEnvironmentVariableIsSet("FIM_CAPTURE_BULK")) {
+				dialog.resize(800, 460);
+				QTest::qWait(100);
+				QVERIFY(dialog.grab().save(qEnvironmentVariable("FIM_CAPTURE_BULK")));
+			}
+			submit->click();
+			QVERIFY(!dialog.isVisible());
+			const auto& jobs = host.imports().Jobs;
+			QCOMPARE(jobs.size(), 3U);
+			QCOMPARE(jobs[0].Request.Page.Source, fim::plan_youtube_source("https://www.youtube.com/@endgameworkshop"));
+			QCOMPARE(jobs[1].Request.Page.Source, fim::plan_youtube_source("https://www.youtube.com/@quietpositions"));
+			QCOMPARE(jobs[2].Request.Page.Source, fim::plan_youtube_source("https://www.youtube.com/@rooklessons"));
+			QVERIFY(jobs[2].Request.All && jobs[2].Request.IncludeTabs && jobs[2].Request.Chess);
+			QTRY_VERIFY(!jobs[0].Current.ActiveCaption.empty());
+			QCOMPARE(jobs[0].State, fim::import_state::running);
+			QCOMPARE(jobs[1].State, fim::import_state::queued);
+			QCOMPARE(jobs[2].State, fim::import_state::queued);
+		}
+		fim::host host(data);
+		QTRY_VERIFY(host.imports().Ready);
+		QCOMPARE(host.imports().Jobs.size(), 3U);
+		for (const auto& job : host.imports().Jobs) {
+			QCOMPARE(job.State, fim::import_state::paused);
+			QVERIFY(job.Request.All && job.Request.Chess && job.Request.IncludeTabs);
+		}
+		QVERIFY(host.imports().Warning.empty());
+	}
+	void protected_import_history()
+	{
+		QTemporaryDir    directory;
+		QFile            file(directory.filePath("imports.json"));
+		const QByteArray future = R"({"schema":"future","jobs":[]})";
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		QCOMPARE(file.write(future), future.size());
+		file.close();
+		{
+			fim::host host(directory.path().toStdString());
+			QTRY_VERIFY(host.imports().Ready);
+			QVERIFY(!host.imports().Warning.empty());
+			host.import_files({ std::string(FIM_FIXTURES) + "/simple.vtt" });
+			QTRY_COMPARE(host.imports().Jobs.front().State, fim::import_state::complete);
+		}
+		QVERIFY(file.open(QIODevice::ReadOnly));
+		QCOMPARE(file.readAll(), future);
+	}
+	void background_queue()
+	{
+		QTemporaryDir directory;
+		const auto    data    = directory.filePath("data").toStdString();
+		const auto    oldPath = qgetenv("PATH");
+		const auto    restore = qScopeGuard([&] {qputenv("PATH",oldPath);qunsetenv("FIM_FIXTURE_HOLD");qunsetenv("FIM_FIXTURE_429"); });
+		const auto    tool    = directory.filePath("yt-dlp");
+		QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/../cpp/youtube_fixture.py", tool));
+		QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+		QVERIFY(write_picture_tool(directory.path(), "curl", Qt::darkCyan));
+		qputenv("PATH", directory.path().toUtf8() + ":" + oldPath);
+		auto one = fim::resolve_youtube_source("https://www.youtube.com/@first");
+		auto two = fim::resolve_youtube_source("https://www.youtube.com/@second");
+		one.Entries.resize(2);
+		two.Entries.resize(2);
+		std::string firstId, secondId;
+		{
+			fim::host       host(data);
+			fim::qt::window window(host);
+			window.show();
+			QTRY_VERIFY(host.imports().Ready);
+			qputenv("FIM_FIXTURE_HOLD", "yes");
+			QVERIFY(host.import_collection(one, { }, "en", false, true));
+			QVERIFY(host.import_collection(two, { }, "en", false, true));
+			host.import_files({ std::string(FIM_FIXTURES) + "/simple.vtt" });
+			const auto& jobs = host.imports().Jobs;
+			QCOMPARE(jobs.size(), 3U);
+			firstId  = jobs.front().Id;
+			secondId = jobs[1].Id;
+			QTRY_VERIFY(!jobs[0].Current.ActiveCaption.empty());
+			QCOMPARE(jobs[1].State, fim::import_state::queued);
+			QVERIFY(window.findChild<QAction*>("youtubeImportAction")->isEnabled());
+			auto* show = window.findChild<QPushButton*>("showImports");
+			QVERIFY(show->text().contains("2 queued"));
+			show->click();
+			QPointer<QDialog> dialog = window.findChild<QDialog*>("importsWindow");
+			QVERIFY(dialog && !dialog->isModal());
+			auto* list = dialog->findChild<QListView*>("importQueue");
+			QCOMPARE(list->model()->rowCount(), 3);
+			list->setFocus();
+			QTest::keyClick(list, Qt::Key_Down);
+			dialog->findChild<QPushButton*>("pauseImport")->click();
+			QCOMPARE(jobs[1].State, fim::import_state::paused);
+			QCOMPARE(jobs[0].State, fim::import_state::running);
+			dialog->close();
+			QTRY_VERIFY(dialog.isNull());
+			QVERIFY(!jobs[0].Current.ActiveCaption.empty());
+			QSignalSpy sources(&host, &fim::host::source_changed);
+			host.resolve_youtube("https://www.youtube.com/@another");
+			QTRY_COMPARE(sources.count(), 2);
+			QCOMPARE(jobs[0].Current.Page.Source, one.Source);
+			qunsetenv("FIM_FIXTURE_HOLD");
+			host.pause_import(firstId);
+			QTRY_COMPARE(jobs.front().State, fim::import_state::paused);
+			QTRY_COMPARE(jobs.back().State, fim::import_state::complete);
+		}
+		{
+			fim::host host(data);
+			QTRY_VERIFY(host.imports().Ready);
+			const auto& jobs = host.imports().Jobs;
+			QCOMPARE(jobs.size(), 3U);
+			QCOMPARE(jobs[0].State, fim::import_state::paused);
+			QCOMPARE(jobs[1].State, fim::import_state::paused);
+			const auto oldBatch = jobs.front().Current.Id;
+			QVERIFY(!oldBatch.empty());
+			qputenv("FIM_FIXTURE_429", "yes");
+			host.resume_import(firstId);
+			host.resume_import(secondId);
+			host.resume_import(secondId);
+			QTRY_VERIFY(host.imports().YouTubePaused);
+			QCOMPARE(jobs.size(), 3U);
+			QCOMPARE(jobs[1].State, fim::import_state::attention);
+			QCOMPARE(jobs[1].Current.Id, oldBatch);
+			QCOMPARE(jobs[1].issues().size(), 1U);
+			QCOMPARE(jobs[2].State, fim::import_state::queued);
+			host.import_files({ std::string(FIM_FIXTURES) + "/simple.vtt" });
+			QTRY_COMPARE(jobs.back().State, fim::import_state::complete);
+			QCOMPARE(jobs[2].State, fim::import_state::queued);
+			qunsetenv("FIM_FIXTURE_429");
+			host.continue_youtube_queue();
+			QTRY_COMPARE(jobs[2].State, fim::import_state::complete);
+			host.resume_import(firstId);
+			QTRY_COMPARE(jobs.back().State, fim::import_state::complete);
+			QCOMPARE(jobs.back().Id, firstId);
+			QCOMPARE(jobs.back().Current.Id, oldBatch);
+			QVERIFY(jobs.back().issues().empty());
+			QCOMPARE(jobs.back().Current.Items.front().State, std::string("skipped"));
+			host.dismiss_import(firstId);
+			QCOMPARE(jobs.size(), 3U);
+		}
+		fim::host host(data);
+		QTRY_VERIFY(host.imports().Ready);
+		QCOMPARE(host.imports().Jobs.size(), 3U);
+		QVERIFY(host.imports().Warning.empty());
+	}
+	void recovered_imports()
+	{
+		QTemporaryDir directory;
+		const auto    data = directory.path().toStdString();
+		{
+			fim::source_catalog catalog(data + "/youtube-sources.sqlite");
+			fim::source_page    page;
+			page.Source   = fim::plan_youtube_source("https://www.youtube.com/@endgameworkshop");
+			page.Title    = "The Endgame Workshop";
+			page.Snapshot = "frozen";
+			std::vector<std::string> selected;
+			QJsonArray               rows;
+			for (int i = 0; i < 50; ++i) {
+				fim::source_entry entry;
+				entry.Source = fim::plan_youtube_source(QString("https://youtu.be/%1").arg(i, 11, 10, QChar('0')).toStdString());
+				entry.Title  = QString("Lesson %1 · %2").arg(i + 1).arg(QStringList{ "Rook endings and the active king", "Finding a passed pawn", "Calculation in quiet positions", "Playing against an isolated pawn", "A practical guide to opposite-coloured bishops" }[i % 5]).toStdString();
+				page.Entries.push_back(entry);
+				selected.push_back(entry.Source.Url);
+				const auto reason = i < 16 ? "budget_exceeded:sidecar" : i < 22 ? "budget_exceeded:wall"
+					: i < 25                                                    ? "HTTP Error 403. YouTube denied access. Check availability and update yt-dlp."
+					: i == 25                                                   ? "source_changed"
+																				: "decoder_timeout";
+				rows.append(QJsonObject{ { "id", QUuid::createUuid().toString(QUuid::WithoutBraces) }, { "remote", true }, { "state", i < 27 ? "failed" : "skipped" }, { "error_code", "extracting-failed" }, { "error", i < 27 ? reason : "already_published" }, { "source", QString::fromStdString(entry.Source.Url) }, { "membership", QJsonObject{ { "kind", "channel" }, { "url", QString::fromStdString(page.Source.Url) }, { "snapshot", "frozen" } } } });
+			}
+			auto batch                = fim::create_caption_batch(catalog, page, selected, "en", false);
+			batch.Items.front().State = "failed";
+			batch.Items.front().Error = "HTTP Error 429. YouTube is rate limiting requests. Wait before resuming.";
+			catalog.save_batch(batch);
+			const auto id     = QUuid::createUuid().toString(QUuid::WithoutBraces);
+			const auto folder = directory.filePath("chess-index-jobs/" + id);
+			QVERIFY(QDir().mkpath(folder));
+			QFile file(folder + "/batch.json");
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write(QJsonDocument(QJsonObject{ { "schema", "findinmedia.chess-index-batch.v1" }, { "batch_id", id }, { "asr", "off" }, { "clip_ms", 604800000 }, { "workers", 2 }, { "continue_on_error", true }, { "videos", rows } }).toJson());
+			file.close();
+			auto mismatch          = batch;
+			mismatch.Page.Snapshot = "different";
+			QVERIFY(!fim::restore_chess_page(data, id.toStdString(), mismatch));
+			// Replay a full completed checkpoint. Its result exceeds the small progress event limit.
+			const auto finishedId  = QUuid::createUuid().toString(QUuid::WithoutBraces);
+			const auto finishedDir = directory.filePath("chess-index-jobs/" + finishedId);
+			QVERIFY(QDir().mkpath(finishedDir));
+			for (qsizetype i = 0; i < rows.size(); ++i) {
+				auto row = rows.at(i).toObject();
+				row.insert("state", "done");
+				row.insert("error", QJsonValue::Null);
+				row.insert("title", QString::fromStdString(page.Entries[static_cast<std::size_t>(i)].Title));
+				rows[i] = row;
+			}
+			QFile finished(finishedDir + "/batch.json");
+			QVERIFY(finished.open(QIODevice::WriteOnly));
+			finished.write(QJsonDocument(QJsonObject{ { "schema", "findinmedia.chess-index-batch.v1" }, { "batch_id", finishedId }, { "asr", "off" }, { "clip_ms", 604800000 }, { "workers", 2 }, { "continue_on_error", true }, { "videos", rows } }).toJson());
+			finished.close();
+			auto replay = std::async(std::launch::async, [&] {
+				int indexed{ };
+				fim::index_imported_media(data, page.Source.Url, &page, { }, [&](const auto& aUpdate) {
+					if (aUpdate.State == "done" && aUpdate.BatchId == finishedId.toStdString()) {
+						++indexed;
+					} }, finishedId.toStdString());
+				return indexed;
+			});
+			QCOMPARE(replay.get(), 50);
+			QVERIFY(QDir(finishedDir).removeRecursively());
+		}
+		fim::host       host(data);
+		fim::qt::window window(host);
+		window.setAttribute(Qt::WA_DontShowOnScreen);
+		window.show();
+		QTRY_VERIFY(host.imports().Ready && host.settings().Ready);
+		const auto& jobs = host.imports().Jobs;
+		QCOMPARE(jobs.size(), 1U);
+		QVERIFY(jobs.front().Limited && jobs.front().Request.Chess);
+		QCOMPARE(jobs.front().issues().size(), 6U);
+		QVERIFY(jobs.front().Message.find("23 ready, 27 failed") != std::string::npos);
+		fim::qt::apply_theme(fim::qt::theme_mode::dark);
+		auto* button = window.findChild<QPushButton*>("showImports");
+		QVERIFY(button->text().contains("1 to review"));
+		QVERIFY(window.findChild<QAction*>("showImportsAction")->shortcut() == QKeySequence("Ctrl+Shift+I"));
+		window.findChild<QAction*>("showImportsAction")->trigger();
+		auto* dialog = window.findChild<QDialog*>("importsWindow");
+		QVERIFY(dialog);
+		auto* issues = dialog->findChild<QTableView*>("importProblems");
+		QCOMPARE(issues->model()->rowCount(), 6);
+		QCOMPARE(issues->model()->index(0, 2).data().toString(), QString("50"));
+		QVERIFY(window.findChild<QLabel*>("emptyState")->text().contains("429"));
+		auto* advice = dialog->findChild<QLabel*>("importAdvice");
+		QVERIFY(advice->text().contains("Wait"));
+		issues->setCurrentIndex(issues->model()->index(1, 0));
+		QVERIFY(advice->text().contains("4 GiB"));
+		QVERIFY(dialog->findChild<QPushButton*>("compactChess")->isVisible());
+		QCOMPARE(issues->model()->index(1, 2).data().toString(), QString("16"));
+		QVERIFY(dialog->findChild<QPushButton*>("resumeCaptions")->isEnabled());
+		QVERIFY(dialog->findChild<QPushButton*>("resumeImport")->isVisible());
+		auto* affected = dialog->findChild<QPlainTextEdit*>("affectedVideos");
+		QCOMPARE(affected->document()->blockCount(), 16);
+		if (qEnvironmentVariableIsSet("FIM_CAPTURE_RECOVERY")) {
+			const auto prefix = qEnvironmentVariable("FIM_CAPTURE_RECOVERY");
+			QTest::qWait(100);
+			QVERIFY(window.grab().save(prefix + "-library.png"));
+			QVERIFY(dialog->grab().save(prefix + "-dark.png"));
+			fim::qt::apply_theme(fim::qt::theme_mode::light);
+			dialog->resize(760, 540);
+			QTest::qWait(100);
+			QVERIFY(dialog->grab().save(prefix + "-light.png"));
+		}
+		QCOMPARE(affected->horizontalScrollBar()->maximum(), 0);
+		QCOMPARE(issues->horizontalScrollBar()->maximum(), 0);
+		auto* settings = dialog->findChild<QPushButton*>("indexSettings");
+		QVERIFY(settings && settings->isVisible());
+		settings->click();
+		auto* preferences = window.findChild<QDialog*>("settingsWindow");
+		QVERIFY(preferences && preferences->isVisible());
+		auto* limit = preferences->findChild<QSpinBox*>("chessIndexLimit");
+		QVERIFY(limit && limit->isVisible() && limit->value() == 4);
+		preferences->reject();
+		const auto oldPath = qgetenv("PATH");
+		const auto restore = qScopeGuard([&] {
+			qputenv("PATH", oldPath);
+			qunsetenv("FIM_FIXTURE_429");
+		});
+		const auto tool    = directory.filePath("yt-dlp");
+		QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/../cpp/youtube_fixture.py", tool));
+		QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+		qputenv("PATH", directory.path().toUtf8() + ":" + oldPath);
+		qputenv("FIM_FIXTURE_429", "yes");
+		const auto saved = jobs.front().Current.ChessBatch;
+		QVERIFY(!saved.empty());
+		dialog->findChild<QPushButton*>("resumeCaptions")->click();
+		QCOMPARE(jobs.front().State, fim::import_state::running);
+		QTRY_COMPARE(jobs.front().State, fim::import_state::attention);
+		QCOMPARE(jobs.front().Current.ChessBatch, saved);
+		QCOMPARE(jobs.front().issues().size(), 6U);
+		QVERIFY(jobs.front().Message.find("23 ready, 27 failed") != std::string::npos);
+		QVERIFY(host.imports().YouTubePaused);
+		issues->setCurrentIndex(issues->model()->index(2, 0));
+		auto* retry = dialog->findChild<QPushButton*>("retryTimeLimit");
+		QVERIFY(retry && retry->isVisible() && retry->text().contains("6 videos"));
+		retry->click();
+		QCOMPARE(jobs.size(), 2U);
+		QCOMPARE(jobs.back().State, fim::import_state::queued);
+		const auto& next = jobs.back().Request;
+		QVERIFY(next.Chess && !next.All && !next.Refresh && next.Checkpoints.empty());
+		QCOMPARE(next.Selected.size(), 6U);
+		for (std::size_t i = 0; i < 6; ++i) {
+			QCOMPARE(next.Selected[i], jobs.front().Current.Items[16 + i].Entry.Source.Url);
+		}
+	}
 	void youtube_import_progress()
 	{
 		QTemporaryDir directory;
 		fim::host     host(directory.path().toStdString());
 		QTRY_VERIFY_WITH_TIMEOUT(host.settings().Ready, 5000);
-		fim::qt::you_tube_dialog dialog(host, "en");
+		QTRY_VERIFY(host.imports().Ready);
+		QAction                 files, youtube;
+		fim::qt::imports_window dialog(host, &files, &youtube);
+		fim::qt::apply_theme(fim::qt::theme_mode::dark);
+		dialog.setAttribute(Qt::WA_DontShowOnScreen);
 		dialog.show();
-		auto* url = dialog.findChild<QLineEdit*>("youtubeUrl");
-		url->setText("https://www.youtube.com/@chessfixture");
-		auto* chess = dialog.findChild<QCheckBox*>("youtubeChess");
-		chess->click();
 		fim::caption_batch batch;
 		batch.Id             = "fixture";
 		batch.CaptionsPaused = true;
-		batch.Page.Source    = fim::plan_youtube_source(url->text().toStdString());
+		batch.Page.Source    = fim::plan_youtube_source("https://www.youtube.com/@endgameworkshop");
 		batch.Page.Snapshot  = "page";
 		const QStringList names{ "Finding the best move in a rook endgame", "Five mistakes in the opening", "A complete guide to the Caro-Kann Defence for Black", "How to defend a difficult position", "The knight on the rim", "Trade queens or keep attacking?", "Playing against the London System", "A practical guide to pawn structure", "Why the bishop pair matters", "Converting an extra pawn", "Recognizing tactical patterns", "Three ways to play the Italian Game", "Studying classic games", "What makes a good outpost?" };
 		for (int i = 0; i < 50; ++i) {
@@ -878,9 +1221,6 @@ private slots:
 			batch.Page.Entries.push_back(item.Entry);
 			batch.Items.push_back(item);
 		}
-		host.source_changed({ batch.Page, false, { } });
-		auto* entries = dialog.findChild<QTreeWidget*>("youtubeEntries");
-		dialog.findChild<QCheckBox*>("youtubeSelectPage")->click();
 		batch.Items[0].State         = "failed";
 		batch.Items[0].Error         = "HTTP Error 429. Wait before resuming.";
 		batch.Items[0].ChessState    = "failed";
@@ -892,9 +1232,26 @@ private slots:
 		batch.Items[2].ChessProgress = 378;
 		batch.Items[3].ChessState    = "acquiring";
 		batch.Items[3].ChessDetail   = "Downloading · 18 MiB";
-		host.operation_changed({ true, false, "Preparing YouTube import…" });
-		host.caption_batch_changed(batch);
-		host.operation_changed({ true, false, "Chess progress" });
+		fim::import_queue queue;
+		queue.Ready = true;
+		fim::import_job job;
+		job.Id               = "one";
+		job.Title            = "The Endgame Workshop";
+		job.Request.Page     = batch.Page;
+		job.Request.Language = "en";
+		job.Request.All      = true;
+		job.Request.Chess    = true;
+		job.State            = fim::import_state::running;
+		job.update(batch);
+		queue.Jobs.push_back(job);
+		fim::import_job other;
+		other.Id    = "two";
+		other.Title = "Opening Ideas for Club Players";
+		queue.Jobs.push_back(other);
+		other.Id    = "three";
+		other.Title = "Tactics in Practice";
+		queue.Jobs.push_back(other);
+		dialog.present(queue);
 		auto* counts = dialog.findChild<QLabel*>("youtubeCounts");
 		QVERIFY(counts->text().contains("2 of 50 finished"));
 		QVERIFY(counts->text().contains("46 queued"));
@@ -902,32 +1259,29 @@ private slots:
 		auto* progress = dialog.findChild<QProgressBar*>("youtubeProgress");
 		QVERIFY(progress->isVisible());
 		QCOMPARE(progress->value(), 2378);
-		QVERIFY(dialog.findChild<QLabel*>("youtubeWarning")->text().contains("429"));
-		QCOMPARE(entries->topLevelItem(8)->text(1), QString("Paused"));
-		QVERIFY(entries->topLevelItem(2)->text(2).contains("37%"));
-		QVERIFY(!dialog.findChild<QCheckBox*>("youtubeSelectPage")->isEnabled());
-		auto* issues = dialog.findChild<QPushButton*>("youtubeIssues");
-		QVERIFY(issues->isVisible());
+		QVERIFY(dialog.findChild<QLabel*>("importSummary")->text().contains("429"));
+		auto* videos = dialog.findChild<QTableView*>("importVideos");
+		QCOMPARE(videos->model()->index(8, 1).data().toString(), QString("Paused"));
+		QVERIFY(videos->model()->index(2, 2).data().toString().contains("37%"));
+		auto* issues = dialog.findChild<QTableView*>("importProblems");
+		QCOMPARE(issues->model()->rowCount(), 2);
 		if (qEnvironmentVariableIsSet("FIM_CAPTURE_PROGRESS")) {
 			QTest::qWait(100);
 			QVERIFY(dialog.grab().save(qEnvironmentVariable("FIM_CAPTURE_PROGRESS")));
 		}
-		bool reviewed{ };
-		QTimer::singleShot(0, &dialog, [&] {
-			auto* detail = dialog.findChild<QPlainTextEdit*>();
-			if (detail) {
-				reviewed = detail->toPlainText().contains("FFmpeg") && detail->toPlainText().contains("429");
-				detail->window()->close();
-			}
-		});
-		issues->click();
-		QVERIFY(reviewed);
+		QPersistentModelIndex index  = videos->model()->index(2, 2);
 		batch.Items[2].ChessProgress = 530;
-		host.caption_batch_changed(batch);
+		queue.Jobs.front().update(batch);
+		dialog.present(queue);
+		QVERIFY(index.isValid() && index.data().toString().contains("53%"));
 		QCOMPARE(progress->value(), 2530);
-		host.operation_changed({ false, true, "Cancelled. Completed work is saved." });
+		queue.Jobs.front().State = fim::import_state::attention;
+		dialog.present(queue);
 		QVERIFY(!progress->isVisible());
 		QVERIFY(issues->isVisible());
+		issues->setCurrentIndex(issues->model()->index(1, 0));
+		QVERIFY(dialog.findChild<QLabel*>("importAdvice")->text().contains("FFmpeg"));
+		QVERIFY(dialog.findChild<QPlainTextEdit*>("affectedVideos")->toPlainText().contains("rook endgame"));
 	}
 	void youtube_collection_dialog()
 	{
@@ -975,22 +1329,34 @@ private slots:
 			page->click();
 			entries->topLevelItem(0)->setCheckState(0, Qt::Checked);
 			action->click();
-			QVERIFY(!page->isEnabled());
-			QTRY_VERIFY_WITH_TIMEOUT(action->isEnabled(), 8000);
-			QVERIFY(entries->topLevelItem(0)->text(2).contains("Ready"));
-			QCOMPARE(entries->topLevelItem(2)->text(2), QString("public"));
+			QVERIFY(!dialog->isVisible());
+			QCOMPARE(host.imports().Jobs.size(), 1U);
+			QVERIFY(window.findChild<QPushButton*>("libraryYouTube")->isEnabled());
+			QVERIFY(window.findChild<QPushButton*>("importFiles")->isEnabled());
+		});
+		window.findChild<QAction*>("youtubeImportAction")->trigger();
+		QTimer::singleShot(0, &window, [&] {
+			auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+			QVERIFY(dialog);
+			auto* url      = dialog->findChild<QLineEdit*>("youtubeUrl");
+			auto* discover = dialog->findChild<QPushButton*>("youtubeDiscover");
+			auto* entries  = dialog->findChild<QTreeWidget*>("youtubeEntries");
 			url->setText("https://www.youtube.com/playlist?list=PLoverlap");
 			discover->click();
 			QTRY_COMPARE_WITH_TIMEOUT(entries->topLevelItemCount(), 1, 5000);
 			QVERIFY(QAccessible::queryAccessibleInterface(entries));
 			auto* buttons = dialog->findChild<QDialogButtonBox*>();
 			buttons->button(QDialogButtonBox::Ok)->click();
-			QTRY_VERIFY_WITH_TIMEOUT(entries->topLevelItem(0)->text(2).contains("Saved"), 5000);
+			QVERIFY(!dialog->isVisible());
 			done = true;
-			dialog->reject();
 		});
 		window.findChild<QAction*>("youtubeImportAction")->trigger();
 		QVERIFY(done);
+		QCOMPARE(host.imports().Jobs.size(), 2U);
+		QTRY_VERIFY_WITH_TIMEOUT(host.imports().Jobs.back().State == fim::import_state::complete, 8000);
+		QCOMPARE(host.imports().Jobs.front().Current.Items.size(), 1U);
+		QCOMPARE(host.imports().Jobs.front().Current.Items.front().State, std::string("imported"));
+		QCOMPARE(host.imports().Jobs.back().Current.Items.front().State, std::string("skipped"));
 		auto* scopes = window.findChild<QComboBox*>("sourceScopes");
 		QVERIFY(scopes);
 		QTRY_VERIFY_WITH_TIMEOUT(scopes->count() > 1, 5000);

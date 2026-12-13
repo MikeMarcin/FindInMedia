@@ -11,6 +11,9 @@ namespace fim {
 		if (ChessDone || ChessFailed) {
 			message += fmt::format("   Chess · {} ready, {} failed", ChessDone, ChessFailed);
 		}
+		if (ChessPending) {
+			message += fmt::format(" · {} chess videos pending", ChessPending);
+		}
 		if (Cancelled) {
 			message += ". Cancelled. Completed work is saved";
 		}
@@ -35,11 +38,18 @@ namespace fim {
 				if (it == aBatch.Items.end()) {
 					return;
 				}
+				if (!aUpdate.BatchId.empty()) {
+					aBatch.ChessBatch = aUpdate.BatchId;
+				}
 				it->ChessState    = aUpdate.State;
 				it->ChessDetail   = aUpdate.Detail;
 				it->ChessProgress = aUpdate.Permille;
+				if (aUpdate.State == "pending") {
+					++aTotal.ChessPending;
+				}
 				if (aUpdate.State == "failed") {
 					it->ChessError = aUpdate.Detail;
+					aTotal.StorageFull |= aUpdate.StorageFull;
 					++aTotal.ChessFailed;
 				}
 				if (aUpdate.State == "done" || aUpdate.State == "skipped") {
@@ -52,7 +62,7 @@ namespace fim {
 				aProgress(aBatch, message);
 			};
 			try {
-				index_imported_media(aDirectory, selection.Source.Url, &selection, aStop, update);
+				index_imported_media(aDirectory, selection.Source.Url, &selection, aStop, update, aBatch.ChessBatch);
 			} catch (const std::exception& failure) {
 				if (aStop.stop_requested()) {
 					return;
@@ -85,8 +95,20 @@ namespace fim {
 			}
 			std::vector<std::string> previous;
 			for (std::size_t offset = 0; !aStop.stop_requested(); offset += 50) {
-				source_page page;
-				if (!aRequest.All || (listing == source.Url && !offset && !aRequest.Page.Offset && !aRequest.Page.Snapshot.empty())) {
+				source_page   page;
+				const auto    start = aRequest.All ? offset : aRequest.Page.Offset;
+				const auto    saved = std::ranges::find_if(aRequest.Checkpoints, [&](const auto& aPage) {
+					return aPage.Url == listing && aPage.Offset == start;
+				});
+				caption_batch frozen;
+				if (saved != aRequest.Checkpoints.end()) {
+					frozen = aCatalog.batch(saved->Captions);
+					if (frozen.Page.Source.Url != listing || frozen.Page.Offset != start || frozen.Language != aRequest.Language) {
+						throw error("The saved page no longer matches this import. Discover the source again.");
+					}
+					frozen.ChessBatch = saved->Chess;
+					page              = frozen.Page;
+				} else if (!aRequest.All || (listing == source.Url && !offset && !aRequest.Page.Offset && !aRequest.Page.Snapshot.empty())) {
 					page = aRequest.Page;
 				} else {
 					try {
@@ -117,7 +139,7 @@ namespace fim {
 					previous = std::move(current);
 				}
 				if (!selected.empty()) {
-					auto batch      = create_caption_batch(aCatalog, std::move(page), selected, aRequest.Language, aRequest.Refresh);
+					auto batch      = !frozen.Id.empty() ? std::move(frozen) : create_caption_batch(aCatalog, std::move(page), selected, aRequest.Language, aRequest.Refresh);
 					total.LastBatch = batch.Id;
 					if (!total.Limited) {
 						const auto onPage = [&](const caption_batch& aBatch) {
@@ -135,7 +157,20 @@ namespace fim {
 						}
 						total.Limited |= item.Error.starts_with("HTTP Error 429");
 					}
-					if (aRequest.Chess && !aStop.stop_requested()) {
+					if (aRequest.Chess && aRequest.CaptionsOnly) {
+						if (!batch.ChessBatch.empty()) {
+							restore_chess_page(aDirectory, batch.ChessBatch, batch);
+						}
+						for (const auto& item : batch.Items) {
+							if (item.ChessState == "done" || item.ChessState == "skipped") {
+								++total.ChessDone;
+							} else if (item.ChessState == "failed") {
+								++total.ChessFailed;
+							} else {
+								++total.ChessPending;
+							}
+						}
+					} else if (aRequest.Chess && !aStop.stop_requested()) {
 						analyze_page(aDirectory, batch, total, aStop, aProgress);
 					}
 					batch.CaptionsPaused = total.Limited;
@@ -148,7 +183,11 @@ namespace fim {
 						}
 					}
 					aProgress(batch, total.summary());
-					if (total.Limited && !aRequest.Chess) {
+					if ((total.StorageFull || total.ChessPending) && !aRequest.CaptionsOnly) {
+						return total;
+					}
+					if (total.Limited && (!aRequest.Chess || aRequest.CaptionsOnly)) {
+						total.Cancelled = aStop.stop_requested();
 						return total;
 					}
 				}

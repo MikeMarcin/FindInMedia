@@ -5,6 +5,7 @@
 #include "fim/library.hpp"
 #include "fim/local_asr.hpp"
 #include "fim/media_import.hpp"
+#include "fim/settings_store.hpp"
 #include "fim/sources.hpp"
 #include "fim/worker.hpp"
 #include <QCryptographicHash>
@@ -1575,13 +1576,31 @@ namespace fim {
 			if (aCode == "source_changed" || aCode == "source_changed:clock") {
 				return "This video changed since the previous scan. Restore the original to continue.";
 			}
-			if (aCode == "budget_exceeded:sidecar" || aCode == "disk_full") {
-				return "Chess storage is full. Check available space and the index size.";
+			if (aCode == "budget_exceeded:sidecar") {
+				return "The chess index is full. Check free space, then raise the limit in Settings → Library & tools or compact the index. Keep at least 2 GiB free.";
+			}
+			if (aCode == "database or disk is full") {
+				return "The chess index or disk is full. Free disk space and check the limit in Settings → Library & tools before resuming.";
+			}
+			if (aCode == "disk_full") {
+				return "Low disk space. Free space for downloads and keep at least 2 GiB available, then resume.";
+			}
+			if (aCode == "budget_exceeded:wall") {
+				return std::string(chess_time_limit);
+			}
+			if (aCode == "database is locked" || aCode == "index_batch_already_running") {
+				return "The chess index is busy. Wait for other indexing or maintenance to finish, then resume.";
+			}
+			if (aCode == "decoder_timeout") {
+				return "FFmpeg timed out while decoding the video. Resume to retry or check a local copy.";
+			}
+			if (aCode == "config_changed") {
+				return "The analysis settings or tools have changed. Start a new import of this video.";
 			}
 			if (aCode == "index_media_budget") {
 				return "The download exceeds the size limit. Try importing a local copy.";
 			}
-			if (aCode.starts_with("decoder_failure") || aCode == "decoder_timeout") {
+			if (aCode.starts_with("decoder_failure")) {
 				return "FFmpeg could not read this video. Check the file or retry the download.";
 			}
 			if (aCode.starts_with("missing_tool:")) {
@@ -1606,7 +1625,9 @@ namespace fim {
 				const auto bytes = aRow.value("received_bytes").toInteger();
 				update.Detail    = bytes > 0 ? fmt::format("Downloading · {} MiB", bytes / 1048576) : "Downloading";
 			} else if (update.State == "failed") {
-				update.Detail = import_problem(aRow.value("error").toString().toStdString());
+				const auto code    = aRow.value("error").toString().toStdString();
+				update.Detail      = import_problem(code);
+				update.StorageFull = index_storage_exhausted(code);
 			} else if (update.State == "done" || update.State == "skipped") {
 				update.Permille = 1000;
 				update.Detail   = update.State == "done" ? "Indexed" : "Already indexed";
@@ -1616,15 +1637,68 @@ namespace fim {
 			return update;
 		}
 	}
-	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress)
+	bool restore_chess_page(const std::filesystem::path& aDirectory, const std::string& aId, caption_batch& aBatch)
 	{
-		// Called on the import worker. ASR and sidecar import belong to the caption pass.
+		if (!chess::valid_uuid(aId)) {
+			return false;
+		}
+		const auto folder = aDirectory / "chess-index-jobs" / aId;
+		const auto file   = folder / "batch.json";
+		if (std::filesystem::is_symlink(folder) || std::filesystem::is_symlink(file)) {
+			return false;
+		}
+		constexpr auto limit     = 2 * 1024 * 1024;
+		const auto     batch     = object(file_json(file.string(), limit), limit);
+		auto           selection = aBatch.Page;
+		selection.Entries.clear();
+		for (const auto& item : aBatch.Items) {
+			selection.Entries.push_back(item.Entry);
+		}
+		if (!matches_index_selection(batch, aId, selection)) {
+			return false;
+		}
+		aBatch.ChessBatch = aId;
+		const auto rows   = batch.value("videos").toArray();
+		for (std::size_t i = 0; i < aBatch.Items.size(); ++i) {
+			auto&      item    = aBatch.Items[i];
+			const auto update  = import_update(rows.at(static_cast<qsizetype>(i)).toObject());
+			item.ChessState    = update.State;
+			item.ChessDetail   = update.Detail;
+			item.ChessProgress = update.Permille;
+			if (update.State == "failed") {
+				item.ChessError = update.Detail;
+			}
+		}
+		return true;
+	}
+	std::string compact_chess_index(const std::filesystem::path& aDirectory, std::stop_token aStop)
+	{
+		// A VACUUM can require two additional copies of the database.
+		const auto     size      = std::filesystem::file_size(aDirectory / "chess-pilot.sqlite");
+		constexpr auto gib       = 1024ULL * 1024 * 1024;
+		const auto     available = std::filesystem::space(aDirectory).available;
+		if (available < 2 * gib || (available - 2 * gib) / 2 < size) {
+			throw error(fmt::format("Free disk space before compacting. Allow {:.1f} GiB for temporary copies and the 2 GiB reserve.", 2.0 + 2.0 * static_cast<double>(size) / gib));
+		}
+		const auto result = object(execute(aDirectory, { "compact" }, aStop));
+		const auto after  = result.value("bytes_after").toInteger();
+		const auto freed  = std::max<qint64>(0, result.value("bytes_before").toInteger() - after);
+		const auto limit  = read_settings((aDirectory / "settings.json").string()).Values.ChessIndexGiB;
+		return fmt::format("Freed {} MiB. The chess index now uses {:.2f} of {} GiB. {}", freed / 1048576, static_cast<double>(after) / gib, limit, after >= limit * 1024LL * 1024 * 1024 - 1048576 ? "Check free space and raise the limit in Settings → Library & tools." : "Select the interrupted import to resume.");
+	}
+	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress, const std::string& aResume)
+	{
 		const auto report = [&](const std::string& aLine) {
-			const auto row = object(aLine).value("video").toObject();
-			aProgress(import_update(row));
+			const auto event  = object(aLine);
+			auto       update = import_update(event.value("video").toObject());
+			update.BatchId    = event.value("batch_id").toString().toStdString();
+			aProgress(update);
 		};
-		const std::vector<std::string> args{ "index", "--source", aSource, "--asr", "off", "--continue-on-error", "--limit-per-source", "50", "--max-videos", "50" };
-		const auto                     result = object(execute(aDirectory, args, aStop, report, false, aSelection));
+		std::vector<std::string> args{ "index", "--source", aSource, "--asr", "off", "--continue-on-error", "--limit-per-source", "50", "--max-videos", "50" };
+		if (!aResume.empty()) {
+			args = { "index", "--resume", aResume };
+		}
+		const auto result = object(execute(aDirectory, args, aStop, report, false, aSelection), 2 * 1024 * 1024);
 		if (!aStop.stop_requested() && result.value("videos").toArray().empty()) {
 			throw error("No supported chess videos found");
 		}

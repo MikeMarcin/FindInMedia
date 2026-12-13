@@ -579,6 +579,27 @@ namespace fim {
 
 	} // namespace
 
+	bool index_storage_exhausted(std::string_view aReason)
+	{
+		return aReason == "budget_exceeded:sidecar" || aReason == "disk_full" || aReason == "database or disk is full";
+	}
+
+	bool matches_index_selection(const QJsonObject& aBatch, const std::string& aId, const source_page& aPage)
+	{
+		const auto rows = aBatch.value("videos").toArray();
+		if (aBatch.value("schema") != q(batch_schema) || aBatch.value("batch_id") != q(aId) || aBatch.value("asr") != "off" || aBatch.value("compact").toBool() || !aBatch.value("continue_on_error").toBool() || aBatch.value("workers").toInt() < 1 || aBatch.value("workers").toInt() > 2 || aBatch.value("clip_ms").toInteger() != max_duration || aPage.Snapshot.empty() || rows.isEmpty() || rows.size() > 50 || !std::cmp_equal(rows.size(), aPage.Entries.size())) {
+			return false;
+		}
+		for (std::size_t i = 0; i < aPage.Entries.size(); ++i) {
+			const auto row        = rows.at(static_cast<qsizetype>(i)).toObject();
+			const auto membership = row.value("membership").toObject();
+			if (!row.value("remote").toBool() || row.value("source") != q(aPage.Entries[i].Source.Url) || membership.value("kind") != q(source_kind_name(aPage.Source.Kind)) || membership.value("url") != q(aPage.Source.Url) || membership.value("snapshot") != q(aPage.Snapshot) || !chess::valid_uuid(row.value("id").toString().toStdString()) || needs_discovery(row)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	std::string run_chess_index(const std::filesystem::path&    aDirectory,
 								const std::vector<std::string>& aArgs, std::stop_token aStop,
 								const std::function<void(const std::string&)>& aProgress,
@@ -600,8 +621,14 @@ namespace fim {
 		QJsonObject batch;
 		QJsonArray  rows;
 		if (!settings.Resume.empty()) {
+			if (std::filesystem::is_symlink(folder) || std::filesystem::is_symlink(file)) {
+				throw error("symbolic_index_checkpoint");
+			}
 			batch = load(file);
-			rows  = batch.value("videos").toArray();
+			if (aSelection && !matches_index_selection(batch, settings.Resume, *aSelection)) {
+				throw error("Chess checkpoint no longer matches this selection. Start a new import.");
+			}
+			rows = batch.value("videos").toArray();
 			if (batch.value("batch_id") != batchId || batch.value("schema") != q(batch_schema)
 				|| rows.size() > 200 || batch.value("workers").toInt() < 1 || batch.value("workers").toInt() > 2) {
 				throw error("invalid_index_checkpoint");
@@ -725,9 +752,10 @@ namespace fim {
 			}
 			return aRow;
 		};
-		bool      failed    = false;
-		bool      published = false;
-		qsizetype next      = 0;
+		bool      failed      = false;
+		bool      published   = false;
+		bool      storageFull = false;
+		qsizetype next        = 0;
 		while (next < rows.size() && !aStop.stop_requested() && (!failed || batch.value("continue_on_error").toBool())) {
 			std::vector<std::pair<qsizetype, std::future<QJsonObject>>> running;
 			while (next < rows.size() && std::cmp_less(running.size(), batch.value("workers").toInt()) && !aStop.stop_requested()) {
@@ -735,6 +763,9 @@ namespace fim {
 				auto       row   = rows[i].toObject();
 				const auto state = row.value("state").toString();
 				if (state == "done" || state == "skipped" || (state == "failed" && (settings.Resume.empty() || needs_discovery(row)))) {
+					if (aSelection) {
+						report(row);
+					}
 					failed |= state == "failed";
 					published |= state == "done";
 					if (failed && !batch.value("continue_on_error").toBool()) {
@@ -766,8 +797,10 @@ namespace fim {
 									 }));
 			}
 			for (auto& [i, future] : running) {
-				auto       row   = future.get();
-				const auto state = row.value("state").toString();
+				auto       row    = future.get();
+				const auto state  = row.value("state").toString();
+				const auto reason = row.value("error").toString();
+				storageFull |= aSelection && index_storage_exhausted(reason.toStdString());
 				failed |= state == "failed";
 				published |= state == "done";
 				rows[i] = row;
@@ -776,6 +809,17 @@ namespace fim {
 					std::error_code ignored;
 					std::filesystem::remove_all(folder / row.value("id").toString().toStdString(), ignored);
 				}
+			}
+			if (storageFull) {
+				// Do not stage more downloads when no video can publish to this index.
+				while (next < rows.size()) {
+					auto row = rows[next++].toObject();
+					if (row.value("state") != "done" && row.value("state") != "skipped" && row.value("state") != "failed") {
+						row.insert("state", "pending");
+					}
+					report(row);
+				}
+				break;
 			}
 		}
 		if (published && !aStop.stop_requested() && batch.value("compact").toBool() && !batch.value("compacted").toBool()) {

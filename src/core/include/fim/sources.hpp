@@ -86,6 +86,7 @@ namespace fim {
 		std::int64_t            ElapsedMs{ };
 		bool                    CaptionsPaused{ };
 		std::string             ActiveCaption{ };
+		std::string             ChessBatch{ };
 	};
 	/// \brief Recognises a YouTube URL or identifier; throws fim::error when it names no source.
 	you_tube_source plan_youtube_source(std::string_view aInput, bool aPlaylistScope = false);

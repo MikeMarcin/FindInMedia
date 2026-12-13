@@ -1,6 +1,7 @@
 #ifndef FIM_SRC_APPLICATION_INCLUDE_FIM_HOST_HPP
 #define FIM_SRC_APPLICATION_INCLUDE_FIM_HOST_HPP
 
+#include "fim/import_queue.hpp"
 #include "fim/presentation.hpp"
 #include <QObject>
 #include <memory>
@@ -29,10 +30,24 @@ namespace fim {
 		/// \brief Lists a page of the videos a YouTube source names.
 		void resolve_youtube(std::string aUrl, std::size_t aOffset = 0, bool aPlaylistScope = false);
 		/// \brief Starts a caption batch for selected videos of a source page.
-		void import_collection(source_page aPage, std::vector<std::string> aUrls, std::string aLanguage,
+		bool import_collection(source_page aPage, std::vector<std::string> aUrls, std::string aLanguage,
 							   bool aRefresh = false, bool aAll = false, bool aChess = false, bool aIncludeTabs = false);
+		/// \brief Queue a validated set of complete channels as one admission, preserving input order.
+		bool import_channels(const std::vector<you_tube_source>& aChannels, const std::string& aLanguage, bool aRefresh, bool aChess, bool aIncludeTabs);
 		/// \brief Resumes an interrupted caption batch.
 		void resume_youtube(std::string aBatchId);
+		/// \brief Current and previous desktop imports. Observe imports_changed for updates.
+		const import_queue& imports() const;
+		/// \brief Pause one queued or running request without affecting its neighbours.
+		void pause_import(const std::string& aId);
+		/// \brief Requeue unfinished work, optionally retrying only the caption pass.
+		void resume_import(const std::string& aId, bool aCaptionsOnly = false);
+		/// \brief Release the hold on queued YouTube work after waiting out a rate limit.
+		void continue_youtube_queue();
+		/// \brief Remove a finished or paused entry without deleting any library data.
+		void dismiss_import(const std::string& aId);
+		/// \brief Schedule chess maintenance through the same serial writer.
+		void compact_chess();
 		/// \brief Loads a page of imported collections.
 		void load_collections(std::size_t aOffset = 0);
 		/// \brief Exports a media transcript to a file.
@@ -66,6 +81,7 @@ namespace fim {
 		void operation_changed(const fim::operation_projection& aProjection);
 		void source_changed(const fim::source_projection& aProjection);
 		void collections_changed(const fim::collections_projection& aProjection);
+		void imports_changed();
 		void caption_batch_changed(const fim::caption_batch& aBatch);
 		void settings_changed(const fim::settings_projection& aProjection);
 		void preview_changed(const fim::preview_projection& aPreview);

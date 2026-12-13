@@ -535,6 +535,9 @@ namespace fim {
 		if (aSettings.SearchMode != search_mode::all_words && aSettings.SearchMode != search_mode::phrase && aSettings.SearchMode != search_mode::any_word) {
 			throw error("Choose a valid search mode");
 		}
+		if (aSettings.ChessIndexGiB < 4 || aSettings.ChessIndexGiB > settings::MaxChessIndexGiB) {
+			throw error("Chess index size must be between 4 and 64 GiB.");
+		}
 		if (aSettings.ResultLimit < 1 || aSettings.ResultLimit > 100) {
 			throw error("Search results must be between 1 and 100");
 		}

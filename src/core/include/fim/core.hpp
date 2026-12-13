@@ -60,7 +60,10 @@ namespace fim {
 		std::string Theme{ "system" };
 		/// Whether thumbnails of YouTube videos may be fetched; thumbnails already kept are shown either way.
 		bool YoutubeThumbnails{ true };
-		bool operator==(const settings&) const = default;
+		/// Library-wide chess storage ceiling. Changing it never discards saved positions.
+		static constexpr int MaxChessIndexGiB = 64;
+		int                  ChessIndexGiB{ 4 };
+		bool                 operator==(const settings&) const = default;
 	};
 
 	/// \brief Whether a caption language code is 2 to 16 letters, digits and inner hyphens.

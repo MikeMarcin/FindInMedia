@@ -160,17 +160,43 @@ the library to search the indexed positions. Captions and board positions
 can succeed independently. Videos without captions can still appear in
 Chess study even if they have no transcript in the spoken-media library.
 
-During import the dialog shows the current page, active titles, downloaded
-bytes, scan timestamps and progress for each video. Scanning samples the
-board and verification checks changes more closely. Percentages estimate
-work across both passes. **Review issues** lists the affected videos and
-reasons. **Run in background** keeps the job running in the library.
+### Background imports
 
-Completed items survive failure or cancellation. When YouTube returns HTTP
-429, caption requests pause. Wait before choosing **Resume unfinished**.
-After a restart, repeat the source import with refresh off to skip retained
-captions and previously indexed videos. File → Resume YouTube import accepts
-an individual caption batch ID from the status tooltip.
+Choose **YouTube… → Queue channels** to paste one channel URL or @handle per
+line. The app checks the list, skips duplicate addresses and queues each whole
+channel in order. The caption language, chess analysis and Shorts and streams
+options apply to the whole list. **Discover videos** lets you select individual
+videos or a playlist.
+
+Starting a file or YouTube import closes setup. The next waiting import starts
+automatically. You can keep searching, add more sources or open **Imports** in
+the status bar or **File → Show Imports** (Cmd+Shift+I on macOS, Ctrl+Shift+I
+elsewhere). Closing Imports leaves the queue running while the app is open.
+
+Select an import to see the current page, titles, download sizes and scan
+progress. Percentages estimate scanning and verification work. Select an
+**Issues** row for the affected titles and instructions. Caption and chess
+counts are separate. A rate limit can leave many captions waiting even if
+only one request failed.
+
+- **Pause import** saves completed work. **Resume unfinished** reuses saved
+  pages and continues the original selection. Quitting the app stops work.
+  After reopening, explicitly resume the paused requests you want to run.
+- If YouTube returns HTTP 429, wait before resuming. Further caption requests
+  and queued YouTube imports wait while the current chess pass and local files
+  can continue. **Continue queue** releases waiting sources. Use **Resume
+  captions only** to leave chess analysis alone.
+- For a full chess index, free disk space first. **Index settings…** takes you
+  to the size limit. **Compact chess index** can reclaim unused samples and
+  needs temporary space. It keeps published positions. For an exhausted
+  analysis time budget, start a fresh import of the affected videos. If they
+  are all on the displayed page, the issue offers this action directly.
+- **Remove from list** forgets the entry and keeps library data. The list holds
+  100 requests and removes the oldest completed entries first. The private
+  `imports.json` in the library directory stores request details and checkpoint
+  references. Earlier versions saved individual pages, so recovery shows
+  recent batches as exact selections. **File → Resume captions by batch ID…**
+  also accepts an older caption batch ID.
 
 Private Quill logs under `logs/` in the library directory record UTC time,
 version, event codes and numeric results, including HTTP status. Desktop and
@@ -220,7 +246,9 @@ video timeline, including the final partial interval. Reimporting a previous
 ten-minute scan continues from the published end if the video bytes match.
 An explicit CLI `--clip-ms` still restricts the requested duration. Native
 indexing allows inputs up to 5 GiB, reserves 2 GiB of free space and bounds
-the chess database at 4 GiB. Unavailable media or exhausted storage can
+the chess database at 4 GiB by default. In **Settings → Library & tools**,
+choose a **Chess index limit** from 4 to 64 GiB for this library. Temporary
+downloads need additional disk space. Unavailable media or exhausted storage can
 interrupt indexing. Completed intervals remain searchable.
 
 ```sh

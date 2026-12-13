@@ -7,6 +7,10 @@
 #include "fim/settings_store.hpp"
 #include "fim/worker.hpp"
 #include "fim/youtube_sources.hpp"
+#include "import_history.hpp"
+#include <QDateTime>
+#include <QScopeGuard>
+#include <QUuid>
 
 #include <QDesktopServices>
 #include <QMetaObject>
@@ -50,7 +54,7 @@ namespace fim {
 			int                      Imported{ };
 			int                      Indexed{ };
 			int                      Warnings{ };
-			std::vector<std::string> Errors;
+			std::vector<std::string> Errors, Remaining;
 		};
 	} // namespace
 	struct host::impl
@@ -67,6 +71,10 @@ namespace fim {
 		worker                          Writes;
 		worker                          Preferences;
 		worker                          Previews;
+		worker                          History;
+		import_queue                    Queue;
+		std::string                     Active;
+		bool                            HistoryWritable{ true }, Saving{ }, Dirty{ }, AwaitingPage{ };
 		settings_projection             Settings;
 		std::string                     LastQuery;
 		search_mode                     LastMode{ search_mode::all_words };
@@ -151,19 +159,179 @@ namespace fim {
 				aReceive(*Owner, T{ }, "Too many queued tasks; try again");
 			}
 		}
-		void complete_batch(caption_batch aBatch, std::string aError)
+		auto find_job(const std::string& aId)
 		{
-			emit        Owner->caption_batch_changed(aBatch);
-			std::size_t done{ }, unfinished{ };
-			for (const auto& item : aBatch.Items) {
-				done += item.State == "imported" || item.State == "skipped";
-				unfinished += item.State != "imported" && item.State != "skipped";
+			return std::ranges::find(Queue.Jobs, aId, &import_job::Id);
+		}
+		void save_history(bool aShutdown = false)
+		{
+			if (!HistoryWritable || !Queue.Ready || Queue.Jobs.size() > import_queue::Capacity) {
+				return;
 			}
-			const auto message = aError.empty()
-				? fmt::format("YouTube import: {} completed, {} unfinished; batch {}", done, unfinished, aBatch.Id)
-				: aError;
-			emit       Owner->operation_changed({ false, !aError.empty() || unfinished > 0, message });
+			if (Saving && !aShutdown) {
+				Dirty = true;
+				return;
+			}
+			Saving = true;
+			Dirty  = false;
+			// Coalesce updates while a save is in flight. The final snapshot is drained on shutdown.
+			History.submit(channel::mutation, [guard = QPointer<host>(Owner), directory = path(Directory), jobs = Queue.Jobs](std::stop_token) {
+				std::string warning;
+				try {
+					write_imports(directory, jobs);
+				} catch (const std::exception& failure) {
+					warning = failure.what();
+				}
+				post(guard, [warning](host& aHost) {
+					auto& state  = *aHost.Impl;
+					state.Saving = false;
+					if (state.Queue.Warning != warning) {
+						state.Queue.Warning = warning;
+						emit aHost.imports_changed();
+					}
+					if (state.Dirty) {
+						state.save_history();
+					}
+				});
+			});
+		}
+		void restore()
+		{
+			History.submit(channel::library, [guard = QPointer<host>(Owner), directory = path(Directory)](std::stop_token) {
+				std::vector<import_job> jobs;
+				std::string             warning;
+				try {
+					jobs = read_imports(directory);
+				} catch (const std::exception& failure) {
+					warning = std::string(failure.what()) + " Existing history is protected. New imports are visible only in this session.";
+				}
+				post(guard, [jobs = std::move(jobs), warning](host& aHost) mutable {
+					auto& state           = *aHost.Impl;
+					auto& queue           = state.Queue;
+					state.HistoryWritable = warning.empty();
+					queue.Warning         = warning;
+					queue.Ready           = true;
+					const bool received   = !queue.Jobs.empty();
+					const auto space      = import_queue::Capacity - queue.Jobs.size();
+					// New requests can arrive before the history worker finishes. Never
+					// discard unfinished work to make room for those early requests.
+					while (jobs.size() > space) {
+						const auto completed = std::ranges::find(jobs, import_state::complete, &import_job::State);
+						if (completed == jobs.end()) {
+							queue.Warning = "Over 100 imports. Remove old entries to save new imports across restarts.";
+							break;
+						}
+						jobs.erase(completed);
+					}
+					queue.Jobs.insert(queue.Jobs.begin(), std::make_move_iterator(jobs.begin()), std::make_move_iterator(jobs.end()));
+					if (received) {
+						state.save_history();
+					}
+					emit aHost.imports_changed();
+					state.drive();
+				});
+			});
+		}
+		bool add_many(std::vector<import_job> aJobs)
+		{
+			const auto active = std::ranges::count_if(Queue.Jobs, [](const auto& aJob) { return aJob.State != import_state::complete; });
+			if (aJobs.empty() || aJobs.size() + static_cast<std::size_t>(active) > import_queue::Capacity) {
+				emit Owner->operation_changed({ !Active.empty(), true, "The queue has room for 100 imports. Remove paused entries or add fewer sources." });
+				return false;
+			}
+			while (Queue.Jobs.size() + aJobs.size() > import_queue::Capacity) {
+				Queue.Jobs.erase(std::ranges::find(Queue.Jobs, import_state::complete, &import_job::State));
+			}
+			for (auto& job : aJobs) {
+				job.Id      = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+				job.Created = QDateTime::currentMSecsSinceEpoch();
+				Queue.Jobs.push_back(std::move(job));
+			}
+			save_history();
+			emit Owner->imports_changed();
+			drive();
+			return true;
+		}
+		bool add(import_job aJob)
+		{
+			std::vector<import_job> jobs;
+			jobs.push_back(std::move(aJob));
+			return add_many(std::move(jobs));
+		}
+		void progress(const std::string& aMessage, int aPermille = -1, const caption_batch* aPage = nullptr)
+		{
+			auto current = find_job(Active);
+			if (current == Queue.Jobs.end()) {
+				return;
+			}
+			current->Message  = aMessage;
+			current->Permille = aPermille;
+			if (aPage && !aPage->Page.Title.empty() && (current->Title == current->Request.Page.Source.Id || !current->BatchId.empty())) {
+				current->Title = aPage->Page.Title;
+			}
+			if (aPage && AwaitingPage) {
+				// Keep prior recovery details if cancelled before the first checkpoint.
+				current->EarlierIssues.clear();
+				current->Current = { };
+				AwaitingPage     = false;
+			}
+			if (aPage && current->update(*aPage)) {
+				save_history();
+			}
+			if (aPage) {
+				emit Owner->caption_batch_changed(*aPage);
+			}
+			emit Owner->imports_changed();
+			emit Owner->operation_changed({ true, false, aMessage, aPermille });
+		}
+		void finish(std::string aMessage, bool aError, bool aLimited = false)
+		{
+			auto current = find_job(Active);
+			if (current == Queue.Jobs.end()) {
+				return;
+			}
+			const bool paused = current->State == import_state::stopping && aError;
+			current->State    = paused ? import_state::paused : aError ? import_state::attention
+																	   : import_state::complete;
+			current->Message  = paused ? "Paused. Completed work is saved." : aMessage;
+			current->Limited  = aLimited || (aError && current->Limited);
+			Queue.YouTubePaused |= current->Limited;
+			Active.clear();
+			save_history();
+			emit Owner->imports_changed();
+			emit Owner->operation_changed({ false, aError, aMessage });
 			refresh();
+			drive();
+		}
+		void start_files(std::vector<std::string> aPaths, bool aChess);
+		void start_source(media_request aRequest, std::string aBatchId);
+		void drive()
+		{
+			if (!Queue.Ready || !Active.empty() || Session.pending(channel::mutation) || !Session.alive()) {
+				return;
+			}
+			auto job = std::ranges::find_if(Queue.Jobs, [this](const auto& aJob) {
+				return aJob.State == import_state::queued && !(Queue.YouTubePaused && aJob.youtube());
+			});
+			if (job == Queue.Jobs.end()) {
+				return;
+			}
+			Active        = job->Id;
+			job->State    = import_state::running;
+			job->Message  = job->Compact ? "Compacting chess index…" : job->youtube() ? "Preparing YouTube import…"
+																					  : "Importing files…";
+			job->Permille = -1;
+			AwaitingPage  = job->youtube();
+			if (job->Compact) {
+				enqueue<std::string>(Writes, channel::mutation, [directory = path(Directory)](std::stop_token aStop) { return compact_chess_index(directory, aStop); }, [](host& aHost, std::string aMessage, std::string aError) { aHost.Impl->finish(aError.empty() ? aMessage : aError, !aError.empty()); });
+			} else if (job->youtube()) {
+				start_source(job->Request, job->BatchId);
+			} else {
+				start_files(job->Files, job->Request.Chess);
+			}
+			const auto message = job->Message;
+			emit       Owner->imports_changed();
+			emit       Owner->operation_changed({ true, false, message });
 		}
 		void refresh()
 		{
@@ -180,6 +348,7 @@ namespace fim {
 		, Impl(std::make_unique<impl>(this, std::move(aDataDirectory)))
 	{
 		load_settings();
+		Impl->restore();
 	}
 	host::~host()
 	{
@@ -188,6 +357,10 @@ namespace fim {
 		Impl->Writes.shutdown();
 		Impl->Preferences.shutdown();
 		Impl->Previews.shutdown();
+		if (Impl->Dirty) {
+			Impl->save_history(true);
+		}
+		Impl->History.shutdown();
 	}
 	std::string host::data_directory() const
 	{
@@ -377,18 +550,35 @@ namespace fim {
 			emit operation_changed({ false, true, "Import at most 32 files at a time" });
 			return;
 		}
-		emit  operation_changed({ true, false, aChess ? "Importing captions and indexing chess positions…" : "Importing captions…" });
-		auto* state = Impl.get();
-		Impl->enqueue<import_summary>(
-			Impl->Writes, channel::mutation,
-			[state, guard = QPointer<host>(this), paths = std::move(aPaths), aChess](std::stop_token aStop, ticket aTicket) {
+		import_job job;
+		job.Title = utf8(path(aPaths.front()).filename());
+		if (aPaths.size() > 1) {
+			job.Title += fmt::format(" + {} more", aPaths.size() - 1);
+		}
+		job.Request.Chess = aChess;
+		job.Files         = std::move(aPaths);
+		Impl->add(std::move(job));
+	}
+	void host::impl::start_files(std::vector<std::string> aPaths, bool aChess)
+	{
+		auto* state = this;
+		enqueue<import_summary>(
+			Writes, channel::mutation,
+			[state, guard = QPointer<host>(Owner), paths = std::move(aPaths), aChess](std::stop_token aStop, ticket aTicket) {
 				import_summary summary;
+				summary.Remaining = paths;
 				for (const auto& name : paths) {
 					if (aStop.stop_requested()) {
-						throw error("Cancelled; any completed imports remain in the library");
+						break;
 					}
 					try {
-						const auto input = path(name);
+						const auto errors   = summary.Errors.size();
+						const auto complete = qScopeGuard([&] {
+							if (!aStop.stop_requested() && errors == summary.Errors.size()) {
+								std::erase(summary.Remaining, name);
+							}
+						});
+						const auto input    = path(name);
 						if (!std::filesystem::is_regular_file(input)) {
 							throw error("File is missing");
 						}
@@ -402,20 +592,18 @@ namespace fim {
 									if (aUpdate.State == "done" || aUpdate.State == "skipped") {
 										++summary.Indexed;
 									}
-									if (aUpdate.State == "failed" && summary.Errors.size() < 5) {
+									if (aUpdate.State == "failed") {
 										summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + aUpdate.Detail.substr(0, 160));
 									}
 									const auto message = fmt::format("{} · {}", aUpdate.Detail, utf8(input.filename()));
 									post(guard, [aTicket, message, amount = aUpdate.Permille](host& aHost) {
 										if (aHost.Impl->Session.current(aTicket)) {
-											emit aHost.operation_changed({ true, false, message, amount });
+											aHost.Impl->progress(message, amount);
 										}
 									});
 								});
 							} catch (const std::exception& e) {
-								if (summary.Errors.size() < 5) {
-									summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + e.what());
-								}
+								summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + e.what());
 							}
 							if (aStop.stop_requested()) {
 								throw error("Cancelled");
@@ -461,18 +649,19 @@ namespace fim {
 						summary.Warnings += static_cast<int>(track.Warnings.size());
 					} catch (const std::exception& e) {
 						if (aStop.stop_requested()) {
-							throw error("Cancelled; any completed imports remain in the library");
+							break;
 						}
-						if (summary.Errors.size() < 5) {
-							summary.Errors.push_back(utf8(path(name).filename()) + ": " + e.what());
-						}
+						summary.Errors.push_back(utf8(path(name).filename()) + " · " + e.what());
 					}
+				}
+				if (aStop.stop_requested()) {
+					summary.Errors.emplace_back("Cancelled. Completed work is saved.");
 				}
 				return summary;
 			},
 			[](host& aHost, import_summary aSummary, std::string aError) {
 				const bool  failed  = !aError.empty() || !aSummary.Errors.empty();
-				std::string message = std::move(aError);
+				std::string message = aError;
 				if (message.empty()) {
 					message = fmt::format("Imported {} {}", aSummary.Imported, aSummary.Imported == 1 ? "item" : "items");
 					if (aSummary.Indexed) {
@@ -492,8 +681,10 @@ namespace fim {
 					}
 				}
 				diagnostics::record(diagnostics::event::file_import, failed ? 1 : 0);
-				emit aHost.operation_changed({ false, failed, message });
-				aHost.Impl->refresh();
+				if (aError.empty()) {
+					aHost.Impl->find_job(aHost.Impl->Active)->Files = std::move(aSummary.Remaining);
+				}
+				aHost.Impl->finish(message, failed);
 			});
 	}
 	void host::cancel_source_discovery()
@@ -527,52 +718,144 @@ namespace fim {
 				emit aHost.collections_changed({ std::move(aValues), aOffset, std::move(aError) });
 			});
 	}
-	void host::import_collection(source_page aPage, std::vector<std::string> aUrls, std::string aLanguage,
+	bool host::import_collection(source_page aPage, std::vector<std::string> aUrls, std::string aLanguage,
 								 bool aRefresh, bool aAll, bool aChess, bool aIncludeTabs)
 	{
-		emit                 operation_changed({ true, false, "Preparing YouTube import…" });
-		auto*                state = Impl.get();
-		const QPointer<host> guard(this);
-		media_request        request{ std::move(aPage), std::move(aUrls), std::move(aLanguage), aRefresh, aAll, aChess, aIncludeTabs };
-		auto                 run = [state, guard, request = std::move(request)](std::stop_token aStop, ticket aTicket) mutable {
-			const auto progress = [guard, aTicket](const caption_batch& aBatch, const std::string& aMessage) {
+		if (!valid_caption_language(aLanguage) || (!aAll && aUrls.empty())) {
+			emit operation_changed({ !Impl->Active.empty(), true, "Choose videos and a valid caption language." });
+			return false;
+		}
+		import_job job;
+		job.Title   = aPage.Title.empty() ? aPage.Source.Id : aPage.Title;
+		job.Request = { std::move(aPage), std::move(aUrls), std::move(aLanguage), aRefresh, aAll, aChess, aIncludeTabs };
+		return Impl->add(std::move(job));
+	}
+	bool host::import_channels(const std::vector<you_tube_source>& aChannels, const std::string& aLanguage, bool aRefresh, bool aChess, bool aIncludeTabs)
+	{
+		if (!valid_caption_language(aLanguage) || aChannels.size() > import_queue::Capacity) {
+			return false;
+		}
+		std::vector<import_job> jobs;
+		for (const auto& source : aChannels) {
+			if (source.Kind != source_kind::channel || !source.Url.ends_with("/videos") || plan_youtube_source(source.Url) != source) {
+				return false;
+			}
+			auto& job               = jobs.emplace_back();
+			job.Title               = source.Id;
+			job.Request.Page.Source = source;
+			job.Request.Language    = aLanguage;
+			job.Request.All         = true;
+			job.Request.Refresh     = aRefresh;
+			job.Request.Chess       = aChess;
+			job.Request.IncludeTabs = aIncludeTabs;
+		}
+		return Impl->add_many(std::move(jobs));
+	}
+	void host::impl::start_source(media_request aRequest, std::string aBatchId)
+	{
+		const QPointer<host> guard(Owner);
+		auto                 run = [this, guard, request = std::move(aRequest), batchId = std::move(aBatchId)](std::stop_token aStop, ticket aTicket) mutable {
+			if (!batchId.empty()) {
+				const auto batch    = sources(true).batch(batchId);
+				request.Page        = batch.Page;
+				request.Language    = batch.Language;
+				request.Checkpoints = { { batch.Page.Source.Url, batch.Page.Offset, batchId, { } } };
+				for (const auto& item : batch.Items) {
+					request.Selected.push_back(item.Entry.Source.Url);
+				}
+			}
+			const auto update = [guard, aTicket](const caption_batch& aBatch, const std::string& aMessage) {
 				post(guard, [aTicket, aBatch, aMessage](host& aHost) {
 					if (aHost.Impl->Session.current(aTicket)) {
-						emit aHost.caption_batch_changed(aBatch);
-						emit aHost.operation_changed({ true, false, aMessage });
+						aHost.Impl->progress(aMessage, -1, &aBatch);
 					}
 				});
 			};
-			return import_media(path(state->Directory), state->sources(true), state->write(), std::move(request), aStop, progress);
+			return import_media(path(Directory), sources(true), write(), std::move(request), aStop, update);
 		};
-		const auto complete = [](host& aHost, media_report aReport, std::string aError) {
-			const bool failed = !aError.empty() || aReport.Failed || aReport.ChessFailed || aReport.Cancelled;
-			emit       aHost.operation_changed({ false, failed, aError.empty() ? aReport.summary() : aError });
-			aHost.Impl->refresh();
-		};
-		Impl->enqueue<media_report>(Impl->Writes, channel::mutation, std::move(run), complete);
+		enqueue<media_report>(Writes, channel::mutation, std::move(run), [](host& aHost, media_report aReport, std::string aError) {
+			const bool failed = !aError.empty() || aReport.Failed || aReport.ChessFailed || aReport.ChessPending || aReport.Cancelled;
+			aHost.Impl->finish(aError.empty() ? aReport.summary() : aError, failed, aReport.Limited || aError.find("HTTP Error 429") != std::string::npos);
+		});
 	}
 	void host::resume_youtube(std::string aBatchId)
 	{
-		emit                 operation_changed({ true, false, "Resuming YouTube captions…" });
-		auto*                state = Impl.get();
-		const QPointer<host> guard(this);
-		Impl->enqueue<caption_batch>(
-			Impl->Writes, channel::mutation,
-			[state, guard, batchId = std::move(aBatchId)](std::stop_token aStop, ticket aTicket) {
-				return run_caption_batch(state->sources(true), state->write(),
-										 state->sources(true).batch(batchId), aStop,
-										 [guard, aTicket](const caption_batch& aB) {
-											 post(guard, [aTicket, aB](host& aHost) {
-												 if (aHost.Impl->Session.current(aTicket)) {
-													 emit aHost.caption_batch_changed(aB);
-												 }
-											 });
-										 });
-			},
-			[](host& aHost, caption_batch aBatch, std::string aError) {
-				aHost.Impl->complete_batch(std::move(aBatch), std::move(aError));
-			});
+		if (aBatchId.empty()) {
+			return;
+		}
+		import_job job;
+		job.Title   = "YouTube caption batch";
+		job.BatchId = std::move(aBatchId);
+		Impl->add(std::move(job));
+	}
+	const import_queue& host::imports() const
+	{
+		return Impl->Queue;
+	}
+	void host::pause_import(const std::string& aId)
+	{
+		auto job = Impl->find_job(aId);
+		if (job == Impl->Queue.Jobs.end()) {
+			return;
+		}
+		if (job->State == import_state::running) {
+			job->State = import_state::stopping;
+			Impl->Writes.cancel(channel::mutation);
+		} else if (job->State == import_state::queued) {
+			job->State   = import_state::paused;
+			job->Message = "Removed from the queue. Resume to add it again.";
+		} else {
+			return;
+		}
+		Impl->save_history();
+		emit imports_changed();
+	}
+	void host::resume_import(const std::string& aId, bool aCaptionsOnly)
+	{
+		auto& jobs = Impl->Queue.Jobs;
+		auto  job  = Impl->find_job(aId);
+		if (job == jobs.end() || !job->resumable()) {
+			return;
+		}
+		const bool held = job->youtube() && Impl->Queue.YouTubePaused;
+		if (held) {
+			Impl->Queue.YouTubePaused = false;
+		}
+		job->Request.CaptionsOnly = aCaptionsOnly;
+		job->State                = import_state::queued;
+		if (held) {
+			// A deliberate retry after throttling gets the first YouTube request.
+			auto next = std::find_if(jobs.begin(), job, [](const auto& aJob) { return aJob.youtube() && aJob.State == import_state::queued; });
+			std::rotate(next, job, job + 1);
+		} else {
+			std::rotate(job, job + 1, jobs.end());
+		}
+		Impl->save_history();
+		emit imports_changed();
+		Impl->drive();
+	}
+	void host::continue_youtube_queue()
+	{
+		Impl->Queue.YouTubePaused = false;
+		emit imports_changed();
+		Impl->drive();
+	}
+	void host::dismiss_import(const std::string& aId)
+	{
+		auto& jobs = Impl->Queue.Jobs;
+		auto  job  = Impl->find_job(aId);
+		if (job != jobs.end() && (job->resumable() || job->State == import_state::complete)) {
+			jobs.erase(job);
+			Impl->save_history();
+			emit imports_changed();
+		}
+	}
+	void host::compact_chess()
+	{
+		import_job job;
+		job.Title   = "Compact chess index";
+		job.Compact = true;
+		Impl->add(std::move(job));
 	}
 	void host::import_youtube(std::string aUrl, std::string aLanguage)
 	{
@@ -593,6 +876,10 @@ namespace fim {
 
 	void host::export_media(media_id aMedia, std::string aOutput, std::string aFormat)
 	{
+		if (Impl->Session.pending(channel::mutation)) {
+			emit operation_changed({ true, true, "Wait for the current import to finish before exporting." });
+			return;
+		}
 		emit  operation_changed({ true, false, "Exporting transcript…" });
 		auto* state = Impl.get();
 		Impl->enqueue<std::string>(
@@ -622,6 +909,7 @@ namespace fim {
 				const bool failed = !aError.empty();
 				emit       aHost.operation_changed(
 					{ false, failed, failed ? aError : "Exported transcript to " + aOutput });
+				aHost.Impl->drive();
 			});
 	}
 	void host::open_media(media_id aMedia, milliseconds aTime)
@@ -676,6 +964,10 @@ namespace fim {
 	}
 	void host::cancel_operation()
 	{
+		if (!Impl->Active.empty()) {
+			pause_import(Impl->Active);
+			return;
+		}
 		Impl->Writes.cancel(channel::mutation);
 	}
 	void host::open_source(std::string aUri, milliseconds aTime)
