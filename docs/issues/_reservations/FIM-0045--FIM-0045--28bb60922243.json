@@ -1,0 +1,10 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0045"
+  ],
+  "reserve_for": "compact-index",
+  "purpose": "Keep searchable chess positions with optional frame evidence",
+  "created": "2026-12-13T21:22:49.322941+00:00",
+  "base": "694ed6590855ce1b1445b50550451abedb7518d5"
+}

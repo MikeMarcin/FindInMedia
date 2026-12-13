@@ -1,0 +1,39 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "compact-index",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0045"
+    ],
+    "issues": [
+      "FIM-0045"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "retain-positions",
+      "outcome": "Keep searchable positions with optional detailed evidence",
+      "work": [
+        {
+          "issue": "FIM-0045"
+        },
+        {
+          "rfc": "RFC-FIM-0045",
+          "criteria": [
+            "AC01",
+            "AC02",
+            "AC03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Prove search equivalence and safe retention on synthetic libraries.",
+        "Inspect the desktop controls and verify core and development builds."
+      ],
+      "boundary": "Chess storage, automatic indexing, maintenance, preferences, tests and documentation."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}
