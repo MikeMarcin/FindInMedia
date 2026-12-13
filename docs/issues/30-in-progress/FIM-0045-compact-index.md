@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0045"
 title: "Keep published positions and make recognition evidence optional"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0045"]
 depends_on: []
 closeout_for: ["RFC-FIM-0045"]
