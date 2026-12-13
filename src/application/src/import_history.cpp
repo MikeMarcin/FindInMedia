@@ -78,7 +78,7 @@ namespace fim {
 			for (const auto& issue : aJob.EarlierIssues) {
 				issues.append(QJsonObject{ { "stage", q(issue.Stage) }, { "reason", q(issue.Reason) }, { "count", static_cast<qint64>(issue.Count) }, { "titles", strings(issue.Titles) } });
 			}
-			QJsonObject value{ { "id", q(aJob.Id) }, { "title", q(aJob.Title) }, { "message", q(aJob.Message) }, { "created", static_cast<qint64>(aJob.Created) }, { "complete", aJob.State == import_state::complete }, { "attention", aJob.State == import_state::attention }, { "limited", aJob.Limited }, { "files", strings(aJob.Files) }, { "compact", aJob.Compact }, { "batch", q(aJob.BatchId) }, { "current", q(aJob.Current.Id) }, { "language", q(request.Language) }, { "all", request.All }, { "tabs", request.IncludeTabs }, { "chess", request.Chess }, { "refresh", request.Refresh }, { "selection", strings(request.Selected) }, { "pages", pages }, { "issues", issues } };
+			QJsonObject value{ { "id", q(aJob.Id) }, { "title", q(aJob.Title) }, { "message", q(aJob.Message) }, { "created", static_cast<qint64>(aJob.Created) }, { "complete", aJob.State == import_state::complete }, { "attention", aJob.State == import_state::attention }, { "limited", aJob.Limited }, { "files", strings(aJob.Files) }, { "compact", aJob.Compact }, { "discard_evidence", aJob.DiscardEvidence }, { "batch", q(aJob.BatchId) }, { "current", q(aJob.Current.Id) }, { "language", q(request.Language) }, { "all", request.All }, { "tabs", request.IncludeTabs }, { "chess", request.Chess }, { "refresh", request.Refresh }, { "selection", strings(request.Selected) }, { "pages", pages }, { "issues", issues } };
 			if (!request.Page.Source.Url.empty()) {
 				value.insert("page", QJsonDocument::fromJson(QByteArray::fromStdString(source_page_json(request.Page))).object());
 			}
@@ -114,17 +114,18 @@ namespace fim {
 		import_job decode(const QJsonObject& aValue)
 		{
 			import_job job;
-			job.Id         = str(aValue, "id");
-			job.Title      = str(aValue, "title");
-			job.Message    = str(aValue, "message");
-			job.Created    = aValue.value("created").toInteger();
-			job.Compact    = aValue.value("compact").toBool();
-			job.Limited    = aValue.value("limited").toBool();
-			job.Files      = strings(aValue.value("files"), 32);
-			job.BatchId    = str(aValue, "batch");
-			job.Current.Id = str(aValue, "current");
-			job.State      = aValue.value("complete").toBool() ? import_state::complete : aValue.value("attention").toBool() ? import_state::attention
-																															 : import_state::paused;
+			job.Id              = str(aValue, "id");
+			job.Title           = str(aValue, "title");
+			job.Message         = str(aValue, "message");
+			job.Created         = aValue.value("created").toInteger();
+			job.Compact         = aValue.value("compact").toBool();
+			job.DiscardEvidence = job.Compact && aValue.value("discard_evidence").toBool();
+			job.Limited         = aValue.value("limited").toBool();
+			job.Files           = strings(aValue.value("files"), 32);
+			job.BatchId         = str(aValue, "batch");
+			job.Current.Id      = str(aValue, "current");
+			job.State           = aValue.value("complete").toBool() ? import_state::complete : aValue.value("attention").toBool() ? import_state::attention
+																																  : import_state::paused;
 			if (job.State == import_state::paused) {
 				job.Message = "Paused. Resume when you are ready. Completed work is saved.";
 			}

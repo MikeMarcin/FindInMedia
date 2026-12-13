@@ -318,12 +318,25 @@ namespace fim {
 			}
 			Active        = job->Id;
 			job->State    = import_state::running;
-			job->Message  = job->Compact ? "Compacting chess index…" : job->youtube() ? "Preparing YouTube import…"
-																					  : "Importing files…";
+			job->Message  = job->DiscardEvidence ? "Reducing chess index…" : job->Compact ? "Compacting chess index…"
+				: job->youtube()                                                          ? "Preparing YouTube import…"
+																						  : "Importing files…";
 			job->Permille = -1;
 			AwaitingPage  = job->youtube();
 			if (job->Compact) {
-				enqueue<std::string>(Writes, channel::mutation, [directory = path(Directory)](std::stop_token aStop) { return compact_chess_index(directory, aStop); }, [](host& aHost, std::string aMessage, std::string aError) { aHost.Impl->finish(aError.empty() ? aMessage : aError, !aError.empty()); });
+				auto run = [directory = path(Directory), discard = job->DiscardEvidence, guard = QPointer<host>(Owner)](std::stop_token aStop, ticket aTicket) {
+					const auto report = [&](const std::string& aMessage, int aAmount) {
+						post(guard, [aTicket, aMessage, aAmount](host& aHost) {
+							if (aHost.Impl->Session.current(aTicket)) {
+								aHost.Impl->progress(aMessage, aAmount);
+							}
+						});
+					};
+					return compact_chess_index(directory, aStop, discard, report);
+				};
+				enqueue<std::string>(Writes, channel::mutation, std::move(run), [](host& aHost, std::string aMessage, std::string aError) {
+					aHost.Impl->finish(aError.empty() ? aMessage : aError, !aError.empty());
+				});
 			} else if (job->youtube()) {
 				start_source(job->Request, job->BatchId);
 			} else {
@@ -850,12 +863,13 @@ namespace fim {
 			emit imports_changed();
 		}
 	}
-	void host::compact_chess()
+	bool host::compact_chess(bool aDiscardEvidence)
 	{
 		import_job job;
-		job.Title   = "Compact chess index";
-		job.Compact = true;
-		Impl->add(std::move(job));
+		job.Title           = aDiscardEvidence ? "Reduce chess index" : "Compact chess index";
+		job.Compact         = true;
+		job.DiscardEvidence = aDiscardEvidence;
+		return Impl->add(std::move(job));
 	}
 	void host::import_youtube(std::string aUrl, std::string aLanguage)
 	{

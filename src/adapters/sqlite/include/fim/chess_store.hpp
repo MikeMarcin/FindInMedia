@@ -85,6 +85,7 @@ namespace fim::chess {
 		std::uintmax_t BytesAfter{ };
 		std::int64_t   PrunedSamples{ };
 		std::int64_t   PrunedObservations{ };
+		std::int64_t   ReducedRuns{ };
 	};
 	/// \brief Retained chess runs, published generations and extraction checkpoints.
 	class store
@@ -95,6 +96,8 @@ namespace fim::chess {
 		{
 			std::function<std::string(std::string_view)> Encode, Decode;
 			std::string                                  Capability;
+			/// Produce a self-contained search result without decoder references.
+			std::function<std::string(std::string_view, std::string_view)> PositionsOnly;
 		};
 		/// \brief Opens or creates a store; refuses an unrecognised or legacy database without modifying it.
 		explicit store(const std::filesystem::path& aDatabase, payload_codec aCodec = { });
@@ -155,7 +158,7 @@ namespace fim::chess {
 															 std::string_view                      aPayload,
 															 const std::vector<extraction_record>& aRecords,
 															 std::uintmax_t                        aStorageLimit = 256ULL * 1024 * 1024,
-															 std::stop_token                       aStop         = { });
+															 std::stop_token aStop = { }, bool aReduce = false);
 		std::vector<extraction_record> extraction_records(std::string_view aJob, std::string_view aSource);
 		extraction_record              find_extraction_record(std::string_view aJob, std::string_view aSource,
 															  std::string_view aTrack, std::int64_t aPts,
@@ -163,8 +166,9 @@ namespace fim::chess {
 		std::string                    observation_payload(std::string_view aObservation);
 		std::uintmax_t                 storage_bytes() const;
 		void                           limit_storage(std::uintmax_t aBytes);
-		/// \brief Prunes superseded rows and vacuums the database.
-		compact_result compact(std::stop_token aStop = { });
+		/// \brief Reclaims unused space, optionally dropping review evidence for finished automatic intervals.
+		compact_result compact(std::stop_token aStop = { }, bool aDiscardEvidence = false,
+							   const std::function<void(std::int64_t, std::int64_t)>& aProgress = { });
 
 	private:
 		struct impl;

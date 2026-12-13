@@ -186,10 +186,10 @@ only one request failed.
   and queued YouTube imports wait while the current chess pass and local files
   can continue. **Continue queue** releases waiting sources. Use **Resume
   captions only** to leave chess analysis alone.
-- For a full chess index, free disk space first. **Index settings…** takes you
-  to the size limit. **Compact chess index** can reclaim unused samples and
-  needs temporary space. It keeps published positions. For an exhausted
-  analysis time budget, start a fresh import of the affected videos. If they
+- For a full chess index, select **Free space…** in the storage issue or
+  **Index settings…** to raise the limit. After cleanup, select the original
+  import and choose **Resume unfinished**. For an exhausted analysis time
+  budget, start a fresh import of the affected videos. If they
   are all on the displayed page, the issue offers this action directly.
 - **Remove from list** forgets the entry and keeps library data. The list holds
   100 requests and removes the oldest completed entries first. The private
@@ -251,9 +251,47 @@ choose a **Chess index limit** from 4 to 64 GiB for this library. Temporary
 downloads need additional disk space. Unavailable media or exhausted storage can
 interrupt indexing. Completed intervals remain searchable.
 
+### Chess storage and frame review
+
+New automatic imports keep positions, source links, confidence, timing and
+episode order. After each interval publishes successfully, its recognition
+samples and individual board observations can be released. Unfinished intervals
+keep the checkpoints needed to resume. These records support reconstruction
+and manual review. FindInMedia does not train the model on your imports.
+
+For detailed frame review and corrections, enable **Settings → Library & tools
+→ Chess index → Keep detailed frame evidence** before importing, or use
+`chess index --keep-evidence`. This uses more disk space. Each native batch
+keeps its original choice across retries. Older batches, direct `chess extract`
+jobs and imported observations keep their detailed data by default.
+
+**Free space…** is available in the same settings section and on a full-index
+issue in **Imports**. Choose one of two actions.
+
+- **Compact Only** reclaims unused space and keeps the frame data needed for
+  review. The CLI equivalent is `chess compact`.
+- **Remove Frame Data** permanently removes samples and observations from
+  completed, unedited automatic intervals across this library, including
+  imports made with detailed evidence enabled. It preserves positions,
+  corrected runs and unfinished work. The CLI equivalent is
+  `chess compact --discard-evidence`.
+
+Both actions run in the background on desktop. Check **Imports** for progress
+and the space freed. Cleanup commits one interval at a time. If stopped, it
+keeps completed reductions. Retry to finish shrinking the file. Allow temporary
+disk space for compaction in addition to the 2 GiB reserve. New and compacted
+libraries return unused pages to disk as new intervals finish. Older libraries
+can reuse those pages until you compact them.
+
+A position marked `evidence_storage: positions` still opens at the original video
+time. Turning on detailed evidence later cannot recover removed frames.
+Reimporting the same video skips published intervals, so use a fresh library
+to analyze them again for review.
+
 ```sh
 fim --data-dir PATH chess index --source /path/to/video.mkv --compact --continue-on-error --json
 fim --data-dir PATH chess index --resume BATCH_ID --json
+fim --data-dir NEW_PATH chess index --source /path/to/video.mkv --keep-evidence --json
 fim --data-dir PATH chess info --json
 fim --data-dir PATH chess catalog --json
 ```
@@ -295,9 +333,9 @@ are literal text, limited to 512 bytes and 32 terms. The desktop displays up to
 100 results; the CLI allows up to 200. Refine broad queries when more matches are
 available. Transcript and library pages contain at most 100 rows in the desktop.
 
-The experimental retained chess index imports original observation values into
-`chess-pilot.sqlite`, separately from captions. It preserves explicit unknown
-fields, immutable raw observations and append-only corrections. Exact legal
+The experimental `chess import-observations` command imports original values
+into `chess-pilot.sqlite`, separately from captions. It preserves explicit
+unknown fields, immutable raw observations and append-only corrections. Exact legal
 state, six-field FEN identity, placement and declared related tags are separate
 query policies. Queries use retained membership and make no network requests.
 
@@ -341,8 +379,9 @@ unknowns, branch purpose/boundaries, timestamp uncertainty, partial coverage and
 up to eight nearby caption cues (1 KiB text). Captions remain an unverified context
 aid. Open at time uses the application playback capability and configured lead-in.
 
-Review selected loads the observation and current correction revision. Correct
-selected appends an explicit position correction with your reason, reviewer and
+For results with detailed frame evidence, **Review selected** loads the
+observation and its current correction revision. **Correct selected** appends
+an explicit position correction with your reason, reviewer and
 evidence reference. Use `?` for an unknown field, empty castling for known none,
 and literal `-` for known no en-passant target. Unedited unknown fields remain
 unknown. Republish run rebuilds retained state; cancellation and failed publication

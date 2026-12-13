@@ -47,7 +47,7 @@ namespace fim {
 		/// \brief Remove a finished or paused entry without deleting any library data.
 		void dismiss_import(const std::string& aId);
 		/// \brief Schedule chess maintenance through the same serial writer.
-		void compact_chess();
+		bool compact_chess(bool aDiscardEvidence = false);
 		/// \brief Loads a page of imported collections.
 		void load_collections(std::size_t aOffset = 0);
 		/// \brief Exports a media transcript to a file.

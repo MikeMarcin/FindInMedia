@@ -312,6 +312,9 @@ namespace fim::qt {
 			Previous->setEnabled(!aValue && Cursors.size() > 1);
 			Next->setEnabled(!aValue && !NextCursor.isEmpty());
 			Open->setEnabled(!aValue && !selected().isEmpty() && !selected().value("playback_uri").toString().isEmpty());
+			const bool compact = selected().value("evidence_storage").toString() == "positions";
+			Review->setEnabled(!aValue && !compact);
+			Review->setToolTip(compact ? "Frame data was not retained for this position." : "");
 			Correct->setEnabled(!aValue && Reviewing && CurrentReview && selected().contains("base_revision"));
 			Refresh->setEnabled(!aValue && !PageArgs.empty());
 		}
@@ -439,7 +442,7 @@ namespace fim::qt {
 			int chosen    = -1;
 			for (int i = 0; i < Model->rowCount(); ++i) {
 				const auto r = Model->at(i);
-				if (identity(r) == WantedId || r.value("representative_observation_id").toString() == WantedObservation) {
+				if (identity(r) == WantedId || (!WantedObservation.isEmpty() && r.value("representative_observation_id").toString() == WantedObservation)) {
 					chosen = i;
 					break;
 				}
@@ -479,7 +482,10 @@ namespace fim::qt {
 				set_busy(Busy);
 				return;
 			}
-			QString    text = r.value("match_class").toString("Review observation") + "\n" + r.value("reason").toString() + "\n";
+			QString text = r.value("match_class").toString("Review observation") + "\n" + r.value("reason").toString() + "\n";
+			if (r.value("evidence_storage").toString() == "positions") {
+				text += "Positions only. For frame review and corrections, index the source in a new library with detailed frame evidence enabled.\n";
+			}
 			const auto p = r.value("position").toObject(), state = p.value("state").toObject();
 			for (const auto* f : fields) {
 				const auto ev = p.value("evidence").toObject().value(f).toObject();

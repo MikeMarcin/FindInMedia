@@ -895,13 +895,13 @@ namespace fim {
 				throw error("budget_exceeded:wall");
 			}
 		};
-		auto save = [&](const std::vector<extraction_record>& aRows = { }) {
+		auto save = [&](const std::vector<extraction_record>& aRows = { }, bool aReduce = false) {
 			guard();
 			checkpoint.insert("elapsed_ms", elapsed + total.elapsed());
 			checkpoint.insert("peak_rss_bytes", peak);
 			checkpoint.insert("diagnostic_bytes", diagnostics);
 			aStore.extraction_checkpoint(job, fingerprint, encode(checkpoint), aRows,
-										 static_cast<std::uintmax_t>(limit.Storage), aStop);
+										 static_cast<std::uintmax_t>(limit.Storage), aStop, aReduce);
 		};
 		auto reserveEffect = [&] {
 			auto remaining = limit.Wall - elapsed - total.elapsed();
@@ -1282,7 +1282,8 @@ namespace fim {
 			checkpoint.insert("decoder_process_max", 1);
 			checkpoint.insert("coverage_status",
 							  allCalibrated ? "calibrated_pilot" : "development_review_only");
-			save();
+			// Only a newly completed automatic interval may release its restart data.
+			save({ }, aIndexRequest && !aStageOnly && !manifest.value("keep_evidence").toBool(true));
 			return encode(checkpoint);
 		} catch (const std::exception& failure) {
 			checkpoint.insert("state", aStop.stop_requested() ? "cancelled" : "failed");

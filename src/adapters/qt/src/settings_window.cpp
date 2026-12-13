@@ -1,6 +1,7 @@
 #include "fim/settings_window.hpp"
 #include "fim/accessibility.hpp"
 #include "fim/appearance.hpp"
+#include "fim/imports_window.hpp"
 #include "fim/models.hpp"
 #include "fim/ui_kit.hpp"
 
@@ -132,6 +133,7 @@ namespace fim::qt {
 		QSpinBox*                 Limit;
 		QSpinBox*                 LeadIn;
 		QSpinBox*                 ChessLimit;
+		QCheckBox*                KeepEvidence;
 		QLineEdit*                Language;
 		QComboBox*                Format;
 		QLabel*                   Filename;
@@ -306,12 +308,29 @@ namespace fim::qt {
 			Filename = libraryCard->add_value_row("Preferences file", { }, nullptr,
 												  "Each Qt library keeps its own preferences; the Rust library stays separate.");
 			Filename->setObjectName("settingsFilename");
-			ChessLimit = new QSpinBox(libraryCard);
+			auto* chessCard = new settings_card("chessCard", "Chess index", Window);
+			auto* cleanup   = new quiet_button("Free space…", chessCard);
+			cleanup->setObjectName("freeChessSpace");
+			cleanup->setAccessibleName("Free space in this chess index");
+			chessCard->add_header_button(cleanup);
+			QObject::connect(cleanup, &QPushButton::clicked, Window, [this] {
+				if (request_chess_cleanup(Window, Host)) {
+					show_status("Cleanup queued. Open Imports to see progress and space freed.");
+				}
+			});
+			ChessLimit = new QSpinBox(chessCard);
 			ChessLimit->setObjectName("chessIndexLimit");
 			ChessLimit->setAccessibleName("Chess index limit in GiB");
 			ChessLimit->setSuffix(" GiB");
 			ChessLimit->setRange(4, settings::MaxChessIndexGiB);
-			libraryCard->add_row("Chess index limit", ChessLimit, "Allow space for temporary downloads and keep at least 2 GiB free. Lowering the limit keeps saved positions.");
+			chessCard->add_row("Chess index limit", ChessLimit, "Allow space for temporary downloads and keep at least 2 GiB free. Lowering the limit keeps saved positions.");
+			KeepEvidence = new QCheckBox(chessCard);
+			KeepEvidence->setObjectName("keepChessEvidence");
+			chessCard->add_row("Keep detailed frame evidence", KeepEvidence, "Saves individual board observations and recognition samples for new chess imports. Uses more disk space.");
+			auto* retention = new QLabel("New imports keep searchable positions and timestamps. Turn this on before importing for frame review and corrections. Unfinished work is always saved.", chessCard);
+			retention->setWordWrap(true);
+			style_muted(retention);
+			chessCard->add_wide(retention);
 			auto* toolsCard = new settings_card("toolsCard", "Tools", Window);
 			Refresh         = new quiet_button("Refresh", toolsCard);
 			Refresh->setObjectName("refreshTools");
@@ -330,7 +349,7 @@ namespace fim::qt {
 			Fetcher = toolsCard->add_value_row("YouTube thumbnails (curl)", { }, nullptr,
 											   "With curl, YouTube videos show their thumbnail.");
 			Fetcher->setObjectName("fetcherPath");
-			add_page("Library & tools", { libraryCard, toolsCard });
+			add_page("Library & tools", { libraryCard, chessCard, toolsCard });
 
 			auto* themeCard = new settings_card("themeCard", "Theme", Window);
 			Themes          = new tile_strip("Theme", kThemeTile, themeCard);
@@ -423,6 +442,7 @@ namespace fim::qt {
 			QObject::connect(LiveSearch, &QCheckBox::toggled, Window, [this] { update_buttons(); });
 			QObject::connect(Thumbnails, &QCheckBox::toggled, Window, [this] { update_buttons(); });
 			QObject::connect(Limit, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
+			QObject::connect(KeepEvidence, &QCheckBox::toggled, Window, [this] { update_buttons(); });
 			QObject::connect(ChessLimit, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
 			QObject::connect(LeadIn, &QSpinBox::valueChanged, Window, [this] { update_buttons(); });
 			QObject::connect(Language, &QLineEdit::textChanged, Window, [this] { update_buttons(); });
@@ -482,11 +502,12 @@ namespace fim::qt {
 					 Language->text().trimmed().toStdString(),
 					 Format->currentData().toString().toStdString(),
 					 Themes->selected().toStdString(),
-					 Thumbnails->isChecked(), ChessLimit->value() };
+					 Thumbnails->isChecked(), ChessLimit->value(), KeepEvidence->isChecked() };
 		}
 		void set_fields(const settings& aValues)
 		{
-			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format), t(Thumbnails), b(ChessLimit);
+			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format), t(Thumbnails), b(ChessLimit), k(KeepEvidence);
+			KeepEvidence->setChecked(aValues.KeepChessEvidence);
 			ChessLimit->setValue(aValues.ChessIndexGiB);
 			Thumbnails->setChecked(aValues.YoutubeThumbnails);
 			Mode->setCurrentIndex(static_cast<int>(aValues.SearchMode));
@@ -517,7 +538,7 @@ namespace fim::qt {
 				set_fields(aP.Values);
 			}
 			const bool editable = aP.Ready && !aP.Busy && aP.Writable;
-			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format, Themes, Thumbnails, ChessLimit };
+			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format, Themes, Thumbnails, ChessLimit, KeepEvidence };
 			for (auto* field : fields) {
 				field->setEnabled(editable);
 			}

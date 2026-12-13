@@ -129,8 +129,9 @@ namespace {
 					 "fim [--data-dir PATH] transcribe MEDIA [--language LANG] --json\n"
 					 "fim [--data-dir PATH] transcript ID [--format txt|md|vtt|srt]\n"
 					 "fim [--data-dir PATH] doctor\n"
-					 "fim [--data-dir PATH] chess index --source PATH_OR_URL [--compact] [--continue-on-error] --json\n"
+					 "fim [--data-dir PATH] chess index --source PATH_OR_URL [--keep-evidence] [--compact] [--continue-on-error] --json\n"
 					 "fim [--data-dir PATH] chess index --resume BATCH_ID --json\n"
+					 "fim [--data-dir PATH] chess compact [--discard-evidence] --json\n"
 					 "fim [--data-dir PATH] source resolve --url URL [--offset N|--playlist] --json\n"
 					 "fim [--data-dir PATH] import-youtube URL [--selection FILE|--limit N|--all] [--chess] [--include-tabs] "
 					 "[--language en] [--refresh] --json\n"
@@ -169,7 +170,7 @@ int main(int argc, char** argv)
 		const auto command = args.front();
 		args.erase(args.begin());
 #ifdef FIM_YOUTUBE
-		const bool                writing = command == "import-youtube" || command == "import" || (command == "chess" && !args.empty() && args.front() == "index" && std::find(args.begin(), args.end(), "--capabilities") == args.end());
+		const bool                writing = command == "import-youtube" || command == "import" || (command == "chess" && !args.empty() && (args.front() == "index" || args.front() == "compact") && std::find(args.begin(), args.end(), "--capabilities") == args.end());
 		fim::diagnostics::session diagnostics(writing ? directory : std::filesystem::path{ }, true);
 		if (command == "chess") {
 			interrupt_scope interruption;

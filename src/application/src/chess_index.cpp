@@ -3,6 +3,7 @@
 #include "fim/diagnostics.hpp"
 #include "fim/local_asr.hpp"
 #include "fim/process_control.hpp"
+#include "fim/settings_store.hpp"
 #include "fim/youtube_sources.hpp"
 
 #include <QCoreApplication>
@@ -126,6 +127,7 @@ namespace fim {
 			std::int64_t             Workers{ 2 };
 			bool                     Shorts{ };
 			bool                     Compact{ };
+			bool                     KeepEvidence{ };
 			bool                     Continue{ };
 		};
 
@@ -171,6 +173,8 @@ namespace fim {
 					out.Shorts = true;
 				} else if (name == "--compact") {
 					out.Compact = true;
+				} else if (name == "--keep-evidence") {
+					out.KeepEvidence = true;
 				} else if (name == "--continue-on-error") {
 					out.Continue = true;
 				} else if (name != "--json") {
@@ -536,7 +540,7 @@ namespace fim {
 			const auto        crop    = std::min(stream.value("width").toInt(), stream.value("height").toInt());
 			const QString     version = QStringLiteral("index-autolocate-v1");
 			const auto        runId   = stable_id(itemId.toUtf8() + "-run");
-			const QJsonObject header{ { "schema", "findinmedia.chess-observations.v1" }, { "origin", "authorized-extractor" }, { "source", sourceRow }, { "asset", QJsonObject{ { "asset_id", assetId }, { "sha256", q(sha) }, { "original_duration_ms", duration }, { "reference", source }, { "access_basis", "explicit operator-selected source" }, { "analysis_basis", "chess index request" }, { "cache_basis", "disposable indexing input" }, { "evidence_ref", itemId }, { "retention_policy", "retain observations" }, { "time_map", QJsonObject{ { "kind", "affine" }, { "verified", true }, { "decoder_origin_ms", origin }, { "source_offset_ms", 0 } } } } }, { "run", QJsonObject{ { "run_id", runId }, { "tool_version", "native-chess-index" }, { "build_version", QStringLiteral(FIM_BINARY_VERSION) }, { "extractor_digest", q(digest(QCoreApplication::applicationFilePath().toStdString(), aStop)) }, { "config_digest", hash_value(encode({ { "layout", version }, { "clip_ms", end }, { "asr", model } })) }, { "rules_digest", hash_value("findinmedia.chess-observations.v1:index-autolocate-v1") }, { "checkpoint", "SQLite extraction checkpoint" }, { "budget", QJsonObject{ { "observations", 0 }, { "elapsed_ms", 0 }, { "source_bytes", static_cast<qint64>(std::filesystem::file_size(aMedia)) } } } } }, { "segments", QJsonArray{ QJsonObject{ { "segment_id", stable_id(itemId.toUtf8() + "-segment") }, { "run_id", runId }, { "start_ms", 0 }, { "end_ms", end }, { "layout", version }, { "layout_version", version }, { "split", "development" } } } }, { "memberships", remote ? QJsonArray{ aItem.value("membership") } : QJsonArray{ } } };
+			const QJsonObject header{ { "schema", "findinmedia.chess-observations.v1" }, { "origin", "authorized-extractor" }, { "source", sourceRow }, { "asset", QJsonObject{ { "asset_id", assetId }, { "sha256", q(sha) }, { "original_duration_ms", duration }, { "reference", source }, { "access_basis", "explicit operator-selected source" }, { "analysis_basis", "chess index request" }, { "cache_basis", "disposable indexing input" }, { "evidence_ref", itemId }, { "retention_policy", aBatch.value("keep_evidence").toBool(true) ? "retain observations" : "retain positions after publication" }, { "time_map", QJsonObject{ { "kind", "affine" }, { "verified", true }, { "decoder_origin_ms", origin }, { "source_offset_ms", 0 } } } } }, { "run", QJsonObject{ { "run_id", runId }, { "tool_version", "native-chess-index" }, { "build_version", QStringLiteral(FIM_BINARY_VERSION) }, { "extractor_digest", q(digest(QCoreApplication::applicationFilePath().toStdString(), aStop)) }, { "config_digest", hash_value(encode({ { "layout", version }, { "clip_ms", end }, { "asr", model } })) }, { "rules_digest", hash_value("findinmedia.chess-observations.v1:index-autolocate-v1") }, { "checkpoint", "SQLite extraction checkpoint" }, { "budget", QJsonObject{ { "observations", 0 }, { "elapsed_ms", 0 }, { "source_bytes", static_cast<qint64>(std::filesystem::file_size(aMedia)) } } } } }, { "segments", QJsonArray{ QJsonObject{ { "segment_id", stable_id(itemId.toUtf8() + "-segment") }, { "run_id", runId }, { "start_ms", 0 }, { "end_ms", end }, { "layout", version }, { "layout_version", version }, { "split", "development" } } } }, { "memberships", remote ? QJsonArray{ aItem.value("membership") } : QJsonArray{ } } };
 			// Native batch indexing only uses the digest-verified bundled model.
 			// The projector still requires stable observations and resolved orientation.
 
@@ -637,6 +641,9 @@ namespace fim {
 		} else {
 			std::filesystem::create_directories(folder);
 			batch = { { "schema", q(batch_schema) }, { "batch_id", batchId }, { "workers", settings.Workers }, { "clip_ms", settings.Clip }, { "min_duration", settings.MinDuration }, { "max_duration", settings.MaxDuration }, { "asr", q(settings.Asr) }, { "continue_on_error", settings.Continue }, { "compact", settings.Compact }, { "limit_per_source", settings.LimitPerSource }, { "max_videos", settings.MaxVideos }, { "include_shorts", settings.Shorts } };
+			// Freeze retention for this batch. Old batches keep their original manifest and evidence.
+			const auto preferences = read_settings((aDirectory / "settings.json").string());
+			batch.insert("keep_evidence", settings.KeepEvidence || !preferences.Error.empty() || preferences.Values.KeepChessEvidence);
 			std::vector<std::vector<QJsonObject>> queues;
 			queues.reserve(settings.Sources.size());
 			for (const auto& source : settings.Sources) {
@@ -726,8 +733,10 @@ namespace fim {
 						if (aStop.stop_requested()) {
 							throw error("cancelled");
 						}
-						const auto end = std::min<qint64>(begin + 600'000, target);
-						save(extraction, interval_manifest(plan, begin, end, aPrior));
+						const auto end      = std::min<qint64>(begin + 600'000, target);
+						auto       interval = interval_manifest(plan, begin, end, aPrior);
+						interval.insert("keep_evidence", batch.value("keep_evidence"));
+						save(extraction, interval);
 						aRow.insert("scanned_ms", begin);
 						report(aRow);
 						aExtract(extraction, aStop, [&](const std::string& aReading) {

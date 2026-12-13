@@ -7,6 +7,8 @@
 
 class QAction;
 namespace fim::qt {
+	/// \brief Explain the scope of index cleanup. Only the destructive choice removes evidence.
+	bool request_chess_cleanup(QWidget* aParent, host& aHost, const std::string& aRetry = { });
 	/// \brief Modeless, selection-preserving view of desktop imports and recovery actions.
 	class imports_window final : public QDialog
 	{

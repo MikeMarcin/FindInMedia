@@ -8,6 +8,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QListView>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
@@ -199,6 +200,32 @@ namespace fim::qt {
 			return aItem.State == "pending" ? tr("Queued") : tr("Paused");
 		}
 	}
+	bool request_chess_cleanup(QWidget* aParent, host& aHost, const std::string& aRetry)
+	{
+		QMessageBox prompt(QMessageBox::Warning, tr("Chess index"), tr("Remove frame data from completed chess imports?"), QMessageBox::Cancel, aParent);
+		prompt.setObjectName("chessCleanupPrompt");
+		QString      help    = tr("This permanently removes recognition samples and individual observations from completed, unedited intervals in this library. Searchable positions, timestamps, corrections and unfinished work stay saved.\n\nTo review frames later, index the video again in a new library with detailed frame evidence enabled.");
+		QPushButton* compact = nullptr;
+		if (aRetry.empty()) {
+			help += tr("\n\nCompact Only reclaims unused space and keeps all review data.");
+			compact = prompt.addButton(tr("Compact Only"), QMessageBox::ActionRole);
+		}
+		prompt.setInformativeText(help);
+		auto* remove = prompt.addButton(tr("Remove Frame Data"), QMessageBox::DestructiveRole);
+		remove->setObjectName("removeFrameData");
+		prompt.setDefaultButton(QMessageBox::Cancel);
+		prompt.setEscapeButton(QMessageBox::Cancel);
+		prompt.exec();
+		if (prompt.clickedButton() == remove) {
+			if (!aRetry.empty()) {
+				aHost.resume_import(aRetry);
+				return true;
+			}
+			return aHost.compact_chess(true);
+		}
+		return compact && prompt.clickedButton() == compact && aHost.compact_chess();
+	}
+
 	struct imports_window::impl
 	{
 		imports_window&     Dialog;
@@ -335,9 +362,9 @@ namespace fim::qt {
 			auto* recovery = new QHBoxLayout;
 			auto* subtitle = new QLabel(tr("How to fix it"), issuePage);
 			style_heading(subtitle);
-			Compact = new quiet_button(tr("Compact chess index"), issuePage);
+			Compact = new quiet_button(tr("Free space…"), issuePage);
 			Compact->setObjectName("compactChess");
-			Compact->setToolTip(tr("Reclaim unused samples. Retained observations and searchable positions are kept."));
+			Compact->setToolTip(tr("Compact the index or remove frame data from completed imports."));
 			recovery->addWidget(subtitle, 1);
 			Storage = new quiet_button(tr("Index settings…"), issuePage);
 			Storage->setObjectName("indexSettings");
@@ -394,11 +421,20 @@ namespace fim::qt {
 			right->addLayout(controls);
 			Split->setSizes({ 270, 660 });
 			QObject::connect(Pause, &QPushButton::clicked, &Dialog, [this] { Host.pause_import(Selected); });
-			QObject::connect(Resume, &QPushButton::clicked, &Dialog, [this] { Host.resume_import(Selected); });
+			QObject::connect(Resume, &QPushButton::clicked, &Dialog, [this] {
+				const auto& jobs = Host.imports().Jobs;
+				const auto  job  = std::ranges::find(jobs, Selected, &import_job::Id);
+				if (job != jobs.end() && job->DiscardEvidence) {
+					const auto id = Selected;
+					request_chess_cleanup(&Dialog, Host, id);
+				} else {
+					Host.resume_import(Selected);
+				}
+			});
 			QObject::connect(Captions, &QPushButton::clicked, &Dialog, [this] { Host.resume_import(Selected, true); });
 			QObject::connect(Remove, &QPushButton::clicked, &Dialog, [this] { Host.dismiss_import(Selected); });
 			QObject::connect(Continue, &QPushButton::clicked, &Host, &host::continue_youtube_queue);
-			QObject::connect(Compact, &QPushButton::clicked, &Host, &host::compact_chess);
+			QObject::connect(Compact, &QPushButton::clicked, &Dialog, [this] { request_chess_cleanup(&Dialog, Host); });
 			QObject::connect(List->selectionModel(), &QItemSelectionModel::currentChanged, &Dialog, [this](const QModelIndex& aCurrent) {
 				if (!Updating && aCurrent.isValid()) {
 					const auto& jobs = Host.imports().Jobs;
@@ -425,7 +461,7 @@ namespace fim::qt {
 			if (throttled) {
 				Advice->setText(tr("Wait before resuming. YouTube limited requests. The count includes videos still waiting for captions. Saved chess positions remain searchable."));
 			} else if (full) {
-				Advice->setText(tr("Current limit %1 GiB. Check disk space, then raise the limit in Settings → Library & tools or compact the index. Keep at least 2 GiB free.").arg(Host.settings().Values.ChessIndexGiB));
+				Advice->setText(tr("The index limit is %1 GiB. Free space by removing frame data or raise the limit in Index settings. Keep at least 2 GiB free, then resume this import.").arg(Host.settings().Values.ChessIndexGiB));
 			} else {
 				Advice->setText(reason);
 			}
@@ -543,7 +579,8 @@ namespace fim::qt {
 																			 : tr("Pause import"));
 			Pause->setEnabled(aJob.State != import_state::stopping);
 			Resume->setVisible(aJob.resumable());
-			Resume->setText(aJob.Compact ? tr("Retry compaction") : tr("Resume unfinished"));
+			Resume->setText(aJob.DiscardEvidence ? tr("Retry cleanup…") : aJob.Compact ? tr("Retry compaction")
+																					   : tr("Resume unfinished"));
 			Captions->setVisible(aJob.resumable() && aJob.youtube() && aJob.Request.Chess);
 			Remove->setEnabled(!running && !queued);
 			Remove->setToolTip(running || queued ? tr("Pause the import before removing it.") : tr("Keep all saved captions and positions and remove this entry from the list."));
@@ -585,8 +622,10 @@ namespace fim::qt {
 				for (const auto& file : aJob.Files) {
 					lines << q(file);
 				}
-				if (aJob.Compact) {
-					lines << tr("Compaction reclaims unused samples and keeps published positions.");
+				if (aJob.DiscardEvidence) {
+					lines << tr("Removes frame data from finished, unedited intervals. Searchable positions and unfinished work stay saved. Stopping leaves completed cleanup in place.");
+				} else if (aJob.Compact) {
+					lines << tr("Compaction reclaims unused space and keeps detailed frame data.");
 				}
 				if (lines.empty()) {
 					lines << tr("Completed files are available in the library.");

@@ -97,6 +97,12 @@ namespace fim {
 			if (object.contains("chess_index_gib")) {
 				values.ChessIndexGiB = integer(object, "chess_index_gib");
 			}
+			if (object.contains("keep_chess_evidence")) {
+				if (!object.value("keep_chess_evidence").isBool()) {
+					throw error("Invalid chess evidence setting");
+				}
+				values.KeepChessEvidence = object.value("keep_chess_evidence").toBool();
+			}
 			validate_settings(values);
 			result.Values = std::move(values);
 		} catch (const std::exception& failure) {
@@ -132,6 +138,7 @@ namespace fim {
 								  { "export_format", q(aSettings.ExportFormat) },
 								  { "theme", q(aSettings.Theme) },
 								  { "chess_index_gib", aSettings.ChessIndexGiB },
+								  { "keep_chess_evidence", aSettings.KeepChessEvidence },
 								  { "youtube_thumbnails", aSettings.YoutubeThumbnails } };
 		const auto        bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
 		const auto        name  = q(aFilename);

@@ -63,7 +63,9 @@ namespace fim {
 		/// Library-wide chess storage ceiling. Changing it never discards saved positions.
 		static constexpr int MaxChessIndexGiB = 64;
 		int                  ChessIndexGiB{ 4 };
-		bool                 operator==(const settings&) const = default;
+		/// Retain frame samples for detailed review after successful automatic indexing.
+		bool KeepChessEvidence{ };
+		bool operator==(const settings&) const = default;
 	};
 
 	/// \brief Whether a caption language code is 2 to 16 letters, digits and inner hyphens.

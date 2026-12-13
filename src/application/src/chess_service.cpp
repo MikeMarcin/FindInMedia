@@ -92,6 +92,24 @@ namespace fim {
 						  { "first_stable_ms", aO.value("first_stable_ms") },
 						  { "last_stable_ms", aO.value("last_stable_ms") } });
 		}
+		std::string position_summary(std::string_view aPayload, std::string_view aJob)
+		{
+			auto       hit      = object(aPayload);
+			auto       position = hit.value("position").toObject();
+			const auto ref      = position.value("raw_candidate_ref").toObject();
+			if (ref.value("job_id") != qs(aJob) || ref.value("run_id") != hit.value("run_id") || ref.value("source_id") != hit.value("source_id") || !hit.contains("anchor_ms") || !hit.contains("confidence_status") || !position.value("state").isObject()) {
+				throw error("candidate_reference_conflict");
+			}
+			for (const auto* key : { "raw_candidate_ref", "raw_candidates", "raw_square_candidates", "orientation_candidates", "unknown_candidate_allowed_each_square", "score_semantics" }) {
+				position.remove(key);
+			}
+			for (const auto* key : { "diagnostics", "representative_observation_id", "first_observation_id", "last_observation_id" }) {
+				hit.remove(key);
+			}
+			hit.insert("position", position);
+			hit.insert("evidence_storage", "positions");
+			return retained_json(hit);
+		}
 		QJsonObject preserve_measurement(const QJsonObject& aOriginal, QJsonObject aCorrected)
 		{
 			for (const char* key : { "raw_candidate_ref", "raw_candidates",
@@ -988,7 +1006,7 @@ namespace fim {
 				Cursor, Config, InlineValue, Observation, PositionValue, ModelOverride, Creator, Source;
 			std::size_t  Limit{ 50 };
 			milliseconds AfterMs{ -1 };
-			bool         StageOnly{ }, IncludeNext{ };
+			bool         StageOnly{ }, IncludeNext{ }, DiscardEvidence{ };
 		};
 		options parse_options(const std::vector<std::string>& aArgs)
 		{
@@ -1012,7 +1030,12 @@ namespace fim {
 					}
 					return aArgs[++i];
 				};
-				if (a == "--fen") {
+				if (o.Command == "compact" && a != "--json" && a != "--discard-evidence") {
+					throw error("Use chess compact [--discard-evidence] --json");
+				}
+				if (a == "--discard-evidence" && o.Command == "compact") {
+					o.DiscardEvidence = true;
+				} else if (a == "--fen") {
 					o.Fen = value();
 				} else if (a == "--position") {
 					o.PositionFile = value();
@@ -1110,7 +1133,7 @@ namespace fim {
 								  ? json(value)
 								  : std::string(aBytes);
 						  },
-						  "bounded-zlib-json-and-candidate-ref-v1" });
+						  "bounded-zlib-json-and-candidate-ref-v1", position_summary });
 			if (index) {
 				return run_chess_index(aDirectory, aArgs, aStop, aProgress, [&](const std::filesystem::path& aManifest, std::stop_token aBatchStop, const std::function<void(const std::string&)>& aScan) {
 						const auto output = object(execute(aDirectory, { "extract", aManifest.string() }, aBatchStop, aScan, true));
@@ -1495,10 +1518,15 @@ namespace fim {
 				return json(result);
 			}
 			if (o.Command == "compact") {
-				auto result = store.compact(aStop);
+				auto result = store.compact(aStop, o.DiscardEvidence, [&](std::int64_t aChecked, std::int64_t aTotal) {
+					if (aProgress) {
+						aProgress(json({ { "schema", "findinmedia.chess-compact-progress.v1" }, { "checked", static_cast<qint64>(aChecked) }, { "total", static_cast<qint64>(aTotal) } }));
+					}
+				});
 				return json({ { "schema", "findinmedia.chess-compact.v1" },
 							  { "bytes_before", static_cast<qint64>(result.BytesBefore) },
 							  { "bytes_after", static_cast<qint64>(result.BytesAfter) },
+							  { "reduced_intervals", static_cast<qint64>(result.ReducedRuns) },
 							  { "pruned_samples", static_cast<qint64>(result.PrunedSamples) },
 							  { "pruned_observations", static_cast<qint64>(result.PrunedObservations) } });
 			}
@@ -1671,20 +1699,34 @@ namespace fim {
 		}
 		return true;
 	}
-	std::string compact_chess_index(const std::filesystem::path& aDirectory, std::stop_token aStop)
+	std::string compact_chess_index(const std::filesystem::path& aDirectory, std::stop_token aStop, bool aDiscardEvidence,
+									const std::function<void(const std::string&, int)>& aProgress)
 	{
-		// A VACUUM can require two additional copies of the database.
-		const auto     size      = std::filesystem::file_size(aDirectory / "chess-pilot.sqlite");
-		constexpr auto gib       = 1024ULL * 1024 * 1024;
-		const auto     available = std::filesystem::space(aDirectory).available;
-		if (available < 2 * gib || (available - 2 * gib) / 2 < size) {
-			throw error(fmt::format("Free disk space before compacting. Allow {:.1f} GiB for temporary copies and the 2 GiB reserve.", 2.0 + 2.0 * static_cast<double>(size) / gib));
+		constexpr auto gib = 1024ULL * 1024 * 1024;
+		if (!std::filesystem::exists(aDirectory / "chess-pilot.sqlite")) {
+			return "There is no chess index in this library yet.";
 		}
-		const auto result = object(execute(aDirectory, { "compact" }, aStop));
-		const auto after  = result.value("bytes_after").toInteger();
-		const auto freed  = std::max<qint64>(0, result.value("bytes_before").toInteger() - after);
-		const auto limit  = read_settings((aDirectory / "settings.json").string()).Values.ChessIndexGiB;
-		return fmt::format("Freed {} MiB. The chess index now uses {:.2f} of {} GiB. {}", freed / 1048576, static_cast<double>(after) / gib, limit, after >= limit * 1024LL * 1024 * 1024 - 1048576 ? "Check free space and raise the limit in Settings → Library & tools." : "Select the interrupted import to resume.");
+		std::vector<std::string> args{ "compact" };
+		if (aDiscardEvidence) {
+			args.emplace_back("--discard-evidence");
+		}
+		const auto result  = object(execute(aDirectory, args, aStop, [&](const std::string& aLine) {
+			const auto progress = object(aLine);
+			const auto checked  = progress.value("checked").toInteger();
+			const auto total    = progress.value("total").toInteger();
+			if (checked < total) {
+				aProgress(fmt::format("Checking chess intervals · {} of {}", checked, total), static_cast<int>(1000 * checked / total));
+			} else {
+				aProgress("Reclaiming disk space…", -1);
+			}
+		}));
+		const auto after   = result.value("bytes_after").toInteger();
+		const auto freed   = std::max<qint64>(0, result.value("bytes_before").toInteger() - after);
+		const auto limit   = read_settings((aDirectory / "settings.json").string()).Values.ChessIndexGiB;
+		const auto reduced = result.value("reduced_intervals").toInteger();
+		const auto summary = aDiscardEvidence ? fmt::format("Reduced {} {}. ", reduced, reduced == 1 ? "interval" : "intervals") : std::string{ };
+		const auto space   = freed < 1048576 ? fmt::format("{} KiB", freed / 1024) : fmt::format("{} MiB", freed / 1048576);
+		return fmt::format("{}Freed {}. The chess index now uses {:.2f} of {} GiB. {}", summary, space, static_cast<double>(after) / gib, limit, after >= limit * 1024LL * 1024 * 1024 - 1048576 ? "Check free space and raise the limit in Settings → Library & tools." : "Select an interrupted import to resume.");
 	}
 	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress, const std::string& aResume)
 	{

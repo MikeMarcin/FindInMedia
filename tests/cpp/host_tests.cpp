@@ -27,6 +27,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressBar>
@@ -39,6 +41,7 @@
 #include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
+#include <QTextEdit>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QUuid>
@@ -168,9 +171,11 @@ private slots:
 		auto offline              = values;
 		offline.YoutubeThumbnails = false;
 		offline.ChessIndexGiB     = 8;
+		offline.KeepChessEvidence = true;
 		fim::write_settings(name, offline);
 		QVERIFY(!fim::read_settings(name).Values.YoutubeThumbnails);
 		QCOMPARE(fim::read_settings(name).Values.ChessIndexGiB, 8);
+		QVERIFY(fim::read_settings(name).Values.KeepChessEvidence);
 		fim::write_settings(name, values);
 		auto bytes = [&] {
 			QFile file(filename);
@@ -202,8 +207,10 @@ private slots:
 		QCOMPARE(bytes(), future);
 		auto object = QJsonDocument::fromJson(saved).object();
 		object.remove("chess_index_gib");
+		object.remove("keep_chess_evidence");
 		QVERIFY(writeBytes(QJsonDocument(object).toJson()));
 		QCOMPARE(fim::read_settings(name).Values.ChessIndexGiB, 4);
+		QVERIFY(!fim::read_settings(name).Values.KeepChessEvidence);
 		QVERIFY(fim::read_settings(name).Error.empty());
 		object["result_limit"] = 0;
 		QVERIFY(writeBytes(QJsonDocument(object).toJson()));
@@ -303,6 +310,82 @@ private slots:
 		QCOMPARE(file.readAll(), future);
 		dialog->reject();
 	}
+	void chess_cleanup()
+	{
+		QTemporaryDir directory;
+		const auto    fixture = qEnvironmentVariable("FIM_TEST_CHESS_DATABASE");
+		const auto    path    = directory.filePath("chess-pilot.sqlite");
+		if (!fixture.isEmpty()) {
+			QVERIFY(QFile::copy(fixture, path));
+		}
+		fim::host       host(directory.path().toStdString());
+		fim::qt::window window(host);
+		window.show();
+		QTRY_VERIFY(host.settings().Ready && host.imports().Ready);
+		window.findChild<QAction*>("settingsAction")->trigger();
+		auto* dialog = window.findChild<QDialog*>("settingsWindow");
+		QVERIFY(dialog);
+		auto* pages = dialog->findChild<QListWidget*>("settingsPages");
+		QVERIFY(pages);
+		pages->setCurrentRow(2);
+		auto* cleanup  = dialog->findChild<QPushButton*>("freeChessSpace");
+		auto* evidence = dialog->findChild<QCheckBox*>("keepChessEvidence");
+		QVERIFY(cleanup && cleanup->isVisible() && evidence && evidence->isVisible() && !evidence->isChecked());
+		const auto capture = qEnvironmentVariable("FIM_CAPTURE_STORAGE");
+		if (!capture.isEmpty()) {
+			fim::qt::apply_theme(fim::qt::theme_mode::dark);
+			QTest::qWait(100);
+			QVERIFY(dialog->grab().save(capture + "-dark.png"));
+			fim::qt::apply_theme(fim::qt::theme_mode::light);
+			dialog->resize(700, 440);
+			QTest::qWait(100);
+			QVERIFY(dialog->grab().save(capture + "-light.png"));
+		}
+		// Drive the standard QMessageBox controls deterministically, including on Cocoa.
+		const bool nativeDisabled = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+		const auto restore        = qScopeGuard([nativeDisabled] { QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled); });
+		QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+		for (bool confirmed : { false, true }) {
+			bool inspected{ };
+			QTimer::singleShot(10, dialog, [&] {
+				auto* prompt = dialog->findChild<QMessageBox*>("chessCleanupPrompt");
+				QVERIFY(prompt);
+				const auto dismiss = qScopeGuard([prompt] { prompt->reject(); });
+				QCOMPARE(prompt->defaultButton(), prompt->button(QMessageBox::Cancel));
+				QVERIFY(prompt->informativeText().contains("unfinished"));
+				auto* remove = prompt->findChild<QPushButton*>("removeFrameData");
+				QVERIFY(remove && prompt->buttonRole(remove) == QMessageBox::DestructiveRole);
+				if (!capture.isEmpty() && !confirmed) {
+					QVERIFY(prompt->grab().save(capture + "-prompt.png"));
+				}
+				inspected = true;
+				if (confirmed) {
+					remove->click();
+				} else {
+					QTest::keyClick(prompt, Qt::Key_Return);
+				}
+			});
+			cleanup->click();
+			QVERIFY(inspected);
+			QCOMPARE(host.imports().Jobs.size(), confirmed ? 1U : 0U);
+		}
+		QTRY_COMPARE(host.imports().Jobs.front().State, fim::import_state::complete);
+		QVERIFY(host.imports().Jobs.front().DiscardEvidence);
+		dialog->reject();
+		if (fixture.isEmpty()) {
+			QVERIFY(!QFileInfo::exists(path));
+			return;
+		}
+		const auto& result = host.imports().Jobs.front().Message;
+		QVERIFY2(result.starts_with("Reduced ") && !result.starts_with("Reduced 0 ") && result.find("Freed ") != std::string::npos, result.c_str());
+		window.findChild<QAction*>("chessStudyAction")->trigger();
+		window.findChild<QComboBox*>("chessMode")->setCurrentIndex(2);
+		window.findChild<QLineEdit*>("chessPosition")->setText("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+		window.findChild<QPushButton*>("chessFind")->click();
+		QTRY_VERIFY(window.findChild<QTextEdit*>("chessDetails")->toPlainText().contains("Positions only"));
+		QVERIFY(!window.findChild<QPushButton*>("chessReview")->isEnabled());
+		QVERIFY(window.findChild<QPushButton*>("chessOpen")->isEnabled());
+	}
 	void settings_presentation()
 	{
 		QTemporaryDir   directory;
@@ -333,6 +416,9 @@ private slots:
 		QVERIFY(storage);
 		QCOMPARE(storage->value(), 4);
 		storage->setValue(8);
+		auto* keep = dialog->findChild<QCheckBox*>("keepChessEvidence");
+		QVERIFY(keep && !keep->isChecked());
+		keep->setChecked(true);
 		lead->setValue(3);
 		language->setText("en;bad");
 		buttons->button(QDialogButtonBox::Save)->click();
@@ -341,7 +427,7 @@ private slots:
 		QVERIFY(dialog->findChild<QLabel*>("settingsStatus")->text().contains("language code"));
 		language->setText("pt-BR");
 		format->setCurrentIndex(3);
-		const fim::settings values{ fim::search_mode::phrase, false, 25, 3, "pt-BR", "srt", "system", true, 8 };
+		const fim::settings values{ fim::search_mode::phrase, false, 25, 3, "pt-BR", "srt", "system", true, 8, true };
 		buttons->button(QDialogButtonBox::Apply)->click();
 		QTRY_VERIFY_WITH_TIMEOUT(!host.settings().Busy, 5000);
 		QCOMPARE(host.settings().Values, values);

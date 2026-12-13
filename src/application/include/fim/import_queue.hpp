@@ -31,7 +31,7 @@ namespace fim {
 		caption_batch             Current;
 		std::vector<import_issue> EarlierIssues;
 		int                       Permille{ -1 };
-		bool                      Limited{ }, Compact{ };
+		bool                      Limited{ }, Compact{ }, DiscardEvidence{ };
 		std::int64_t              Created{ };
 
 		/// \brief Record a changed page, retaining its checkpoint and earlier failures.

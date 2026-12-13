@@ -74,6 +74,9 @@ namespace fim::chess {
 		{
 			return Codec.Decode ? Codec.Decode(aValue) : std::string(aValue);
 		}
+		// Called inside the checkpoint or maintenance write transaction. Recheck the
+		// active generation, corrections and sole ownership before dropping any data.
+		void                  reduce(std::string_view aJob, compact_result& aResult, std::stop_token aStop);
 		sqlite3*              Db{ };
 		std::filesystem::path File;
 		std::uintmax_t        StorageLimit{ 256ULL * 1024 * 1024 };
@@ -130,6 +133,7 @@ namespace fim::chess {
 							  nullptr),
 			  db);
 		sqlite3_busy_timeout(db, 1500);
+		bool fresh{ };
 		{
 			statement app(db, "PRAGMA application_id");
 			app.step();
@@ -144,6 +148,7 @@ namespace fim::chess {
 				throw error("Newer chess sidecar is protected");
 			}
 			if (appid == 0) {
+				fresh = true;
 				statement tables(db, "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'");
 				if (tables.step() || version != 0) {
 					throw error("Unrecognized chess sidecar is protected");
@@ -174,6 +179,9 @@ namespace fim::chess {
 				}
 			}
 		}
+		if (fresh) {
+			execute(db, "PRAGMA auto_vacuum=INCREMENTAL");
+		}
 		execute(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;");
 		transaction tx(db);
 		execute(db, R"sql(
@@ -187,7 +195,7 @@ CREATE TABLE IF NOT EXISTS corrections(correction_id TEXT PRIMARY KEY,run_id TEX
 CREATE TABLE IF NOT EXISTS generations(generation_id TEXT PRIMARY KEY,asset_id TEXT NOT NULL REFERENCES assets,run_id TEXT NOT NULL REFERENCES runs,watermark INTEGER NOT NULL,key_policy TEXT NOT NULL,state TEXT NOT NULL,coverage TEXT NOT NULL,lineage TEXT NOT NULL DEFAULT '{}',schema_version INTEGER NOT NULL DEFAULT 1);
 CREATE UNIQUE INDEX IF NOT EXISTS one_published ON generations(asset_id) WHERE state='published';
 CREATE TABLE IF NOT EXISTS active_generations(asset_id TEXT PRIMARY KEY REFERENCES assets,generation_id TEXT NOT NULL UNIQUE REFERENCES generations);
-CREATE TABLE IF NOT EXISTS occurrences(generation_id TEXT NOT NULL REFERENCES generations,occurrence_id TEXT NOT NULL,episode_id TEXT NOT NULL REFERENCES episodes,track TEXT NOT NULL,representative_id TEXT NOT NULL REFERENCES observations,anchor_ms INTEGER NOT NULL,exact_key TEXT,identity_key TEXT,placement_key TEXT,payload TEXT NOT NULL,PRIMARY KEY(generation_id,occurrence_id));
+CREATE TABLE IF NOT EXISTS occurrences(generation_id TEXT NOT NULL REFERENCES generations,occurrence_id TEXT NOT NULL,episode_id TEXT NOT NULL REFERENCES episodes,track TEXT NOT NULL,representative_id TEXT REFERENCES observations,anchor_ms INTEGER NOT NULL,exact_key TEXT,identity_key TEXT,placement_key TEXT,payload TEXT NOT NULL,PRIMARY KEY(generation_id,occurrence_id));
 CREATE TABLE IF NOT EXISTS occurrence_tags(generation_id TEXT NOT NULL,occurrence_id TEXT NOT NULL,tag TEXT NOT NULL,PRIMARY KEY(generation_id,occurrence_id,tag),FOREIGN KEY(generation_id,occurrence_id) REFERENCES occurrences);
 CREATE TABLE IF NOT EXISTS occurrence_evidence(generation_id TEXT NOT NULL,occurrence_id TEXT NOT NULL,observation_id TEXT NOT NULL REFERENCES observations,PRIMARY KEY(generation_id,observation_id),FOREIGN KEY(generation_id,occurrence_id) REFERENCES occurrences);
 CREATE TABLE IF NOT EXISTS memberships(source_id TEXT NOT NULL REFERENCES sources,kind TEXT NOT NULL,url TEXT NOT NULL,snapshot TEXT NOT NULL,PRIMARY KEY(source_id,kind,url,snapshot));
@@ -412,7 +420,7 @@ ORDER BY t.start_ms,t.end_ms
 	void store::extraction_checkpoint(std::string_view aJob, std::string_view aFingerprint,
 									  std::string_view                      aPayload,
 									  const std::vector<extraction_record>& aRecords,
-									  std::uintmax_t aStorageLimit, std::stop_token aStop)
+									  std::uintmax_t aStorageLimit, std::stop_token aStop, bool aReduce)
 	{
 		Impl->check_owner();
 		cancelled(aStop);
@@ -440,42 +448,57 @@ ORDER BY t.start_ms,t.end_ms
 		cancellation     cancellation(db, aStop);
 		{
 			transaction tx(db);
-			statement   existing(db, "SELECT fingerprint FROM extraction_jobs WHERE job_id=?1");
-			existing.bind(1, aJob);
-			if (existing.step() && existing.text(0) != aFingerprint) {
-				throw error("config_changed");
-			}
-			statement save(db, "INSERT INTO extraction_jobs VALUES(?1,?2,?3) ON CONFLICT(job_id) DO "
-							   "UPDATE SET payload=excluded.payload");
-			save.bind(1, aJob);
-			save.bind(2, aFingerprint);
-			save.bind(3, aPayload);
-			save.step();
-			for (const auto& record : aRecords) {
-				cancelled(aStop);
-				statement old(db, "SELECT payload FROM extraction_samples WHERE job_id=?1 AND "
-								  "source_id=?2 AND track=?3 AND pts=?4");
-				old.bind(1, aJob);
-				old.bind(2, record.Source);
-				old.bind(3, record.Track);
-				old.bind(4, record.Pts);
-				if (old.step() && old.text(0) != record.Payload) {
-					throw error("conflicting_duplicate_pts");
+			{
+				statement existing(db, "SELECT fingerprint,json_extract(payload,'$.evidence_storage') FROM extraction_jobs WHERE job_id=?1");
+				existing.bind(1, aJob);
+				if (existing.step()) {
+					if (existing.text(0) != aFingerprint) {
+						throw error("config_changed");
+					}
+					// A late cancellation or retry cannot revert a compacted checkpoint
+					// to an unfinished state after its samples have been released.
+					if (existing.text(1) == "positions") {
+						throw error("This interval is already indexed. Only positions were retained.");
+					}
 				}
-				statement add(db, "INSERT OR IGNORE INTO extraction_samples VALUES(?1,?2,?3,?4,?5,?6)");
-				add.bind(1, aJob);
-				add.bind(2, record.Source);
-				add.bind(3, record.Track);
-				add.bind(4, record.Pts);
-				add.bind(5, record.Time);
-				add.bind(6, record.Payload);
-				add.step();
+				statement save(db, "INSERT INTO extraction_jobs VALUES(?1,?2,?3) ON CONFLICT(job_id) DO "
+								   "UPDATE SET payload=excluded.payload");
+				save.bind(1, aJob);
+				save.bind(2, aFingerprint);
+				save.bind(3, aPayload);
+				save.step();
+				for (const auto& record : aRecords) {
+					cancelled(aStop);
+					statement old(db, "SELECT payload FROM extraction_samples WHERE job_id=?1 AND "
+									  "source_id=?2 AND track=?3 AND pts=?4");
+					old.bind(1, aJob);
+					old.bind(2, record.Source);
+					old.bind(3, record.Track);
+					old.bind(4, record.Pts);
+					if (old.step() && old.text(0) != record.Payload) {
+						throw error("conflicting_duplicate_pts");
+					}
+					statement add(db, "INSERT OR IGNORE INTO extraction_samples VALUES(?1,?2,?3,?4,?5,?6)");
+					add.bind(1, aJob);
+					add.bind(2, record.Source);
+					add.bind(3, record.Track);
+					add.bind(4, record.Pts);
+					add.bind(5, record.Time);
+					add.bind(6, record.Payload);
+					add.step();
+				}
+				statement count(db, "SELECT count(*) FROM extraction_samples WHERE job_id=?1");
+				count.bind(1, aJob);
+				count.step();
+				if (count.integer(0) > 20'000) {
+					throw error("sample_limit");
+				}
 			}
-			statement count(db, "SELECT count(*) FROM extraction_samples WHERE job_id=?1");
-			count.bind(1, aJob);
-			count.step();
-			if (count.integer(0) > 20'000) {
-				throw error("sample_limit");
+			if (aReduce) {
+				compact_result result;
+				Impl->reduce(aJob, result, aStop);
+				// New and explicitly compacted stores release pages without a whole-file copy.
+				execute(db, "PRAGMA incremental_vacuum");
 			}
 			cancelled(aStop);
 			tx.commit();
@@ -701,10 +724,13 @@ ORDER BY t.start_ms,t.end_ms
 		auto*     db = Impl->Db;
 		retained  r;
 		statement s(db, "SELECT header,state,coalesce((SELECT generation_id FROM active_generations "
-						"WHERE asset_id=runs.asset_id),'') FROM runs WHERE run_id=?1");
+						"WHERE asset_id=runs.asset_id),''),json_extract(header,'$.evidence_storage') FROM runs WHERE run_id=?1");
 		s.bind(1, aRun);
 		if (!s.step()) {
 			throw error("unknown_run");
+		}
+		if (s.text(3) == "positions") {
+			throw error("This interval keeps positions only. For frame review or corrections, index the video in a new library with detailed evidence enabled.");
 		}
 		r.Header     = s.text(0);
 		r.State      = s.text(1);
@@ -963,7 +989,114 @@ ORDER BY t.start_ms,t.end_ms
 		}
 		return out;
 	}
-	compact_result store::compact(std::stop_token aStop)
+	void store::impl::reduce(std::string_view aJob, compact_result& aResult, std::stop_token aStop)
+	{
+		std::string  run, generation;
+		std::int64_t occurrences{ };
+		{
+			statement eligible(Db, R"sql(
+SELECT r.run_id,g.generation_id,r.checkpoint FROM extraction_jobs j
+JOIN runs r ON r.run_id=json_extract(j.payload,'$.results[0].run_id')
+JOIN generations g ON g.run_id=r.run_id AND g.asset_id=r.asset_id
+JOIN active_generations a ON a.generation_id=g.generation_id AND a.asset_id=g.asset_id
+WHERE j.job_id=?1 AND json_extract(j.payload,'$.state')='complete'
+AND json_array_length(j.payload,'$.results')=1 AND json_extract(j.payload,'$.results[0].published')=1
+AND json_extract(j.payload,'$.results[0].generation_id')=g.generation_id
+AND json_extract(r.header,'$.extraction_job_id')=j.job_id AND json_extract(r.header,'$.extraction_fingerprint')=j.fingerprint
+AND json_extract(r.payload,'$.tool_version')='native-chess-index'
+AND json_extract(r.header,'$.evidence_storage') IS NULL
+AND r.state='published' AND g.state='published' AND g.watermark=0
+AND NOT EXISTS(SELECT 1 FROM corrections c WHERE c.run_id=r.run_id)
+AND NOT EXISTS(SELECT 1 FROM generations other WHERE other.run_id=r.run_id AND other.generation_id<>g.generation_id)
+AND NOT EXISTS(SELECT 1 FROM runs other WHERE other.run_id<>r.run_id AND json_extract(other.header,'$.extraction_job_id')=j.job_id)
+)sql");
+			eligible.bind(1, aJob);
+			if (!eligible.step()) {
+				return;
+			}
+			run         = eligible.text(0);
+			generation  = eligible.text(1);
+			occurrences = eligible.integer(2);
+		}
+		if (!Codec.PositionsOnly) {
+			throw error("unsupported_retained_capability");
+		}
+		// SQLite 3.53 can relax the original schema-1 constraint in place. Keep the
+		// foreign key for every full-detail occurrence, including other runs.
+		bool required{ };
+		{
+			statement column(Db, "SELECT [notnull] FROM pragma_table_info('occurrences') WHERE name='representative_id'");
+			required = column.step() && column.integer(0) != 0;
+		}
+		if (required) {
+			execute(Db, "ALTER TABLE occurrences ALTER COLUMN representative_id DROP NOT NULL");
+		}
+		// Bound foreign-key checks on deletion, including across large existing stores.
+		execute(Db, R"sql(
+CREATE INDEX IF NOT EXISTS evidence_observation ON occurrence_evidence(observation_id);
+CREATE INDEX IF NOT EXISTS representative_observation ON occurrences(representative_id) WHERE representative_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS corrected_observation ON corrections(observation_id);
+)sql");
+		std::string  after;
+		std::int64_t converted{ };
+		statement    page(Db, "SELECT occurrence_id,payload FROM occurrences WHERE generation_id=?1 AND occurrence_id>?2 ORDER BY occurrence_id LIMIT 128");
+		statement    update(Db, "UPDATE occurrences SET representative_id=NULL,payload=?3 WHERE generation_id=?1 AND occurrence_id=?2");
+		for (;;) {
+			cancelled(aStop);
+			page.bind(1, generation);
+			page.bind(2, after);
+			std::vector<std::pair<std::string, std::string>> rows;
+			while (page.step()) {
+				rows.emplace_back(page.text(0), page.text(1));
+			}
+			page.reset();
+			if (rows.empty()) {
+				break;
+			}
+			for (const auto& [key, payload] : rows) {
+				cancelled(aStop);
+				const auto summary = Codec.PositionsOnly(decode(payload), aJob);
+				bounded(summary);
+				update.bind(1, generation);
+				update.bind(2, key);
+				update.bind(3, summary);
+				update.step();
+				update.reset();
+				++converted;
+			}
+			after = rows.back().first;
+		}
+		if (converted != occurrences) {
+			throw error("publication_checkpoint_conflict");
+		}
+		auto change = [&](const char* aSql, std::string_view aKey) {
+			statement action(Db, aSql);
+			action.bind(1, aKey);
+			action.step();
+			return sqlite3_changes(Db);
+		};
+		change("DELETE FROM occurrence_evidence WHERE generation_id=?1", generation);
+		// The triggers and all three sets of evidence are restored together on rollback.
+		execute(Db, "DROP TRIGGER retained_observations; DROP TRIGGER retained_extraction_samples;");
+		aResult.PrunedObservations += change("DELETE FROM observations WHERE run_id=?1", run);
+		aResult.PrunedSamples += change("DELETE FROM extraction_samples WHERE job_id=?1", aJob);
+		execute(Db, R"sql(
+CREATE TRIGGER retained_observations BEFORE DELETE ON observations BEGIN SELECT RAISE(ABORT,'Raw observations are retained'); END;
+CREATE TRIGGER retained_extraction_samples BEFORE DELETE ON extraction_samples BEGIN SELECT RAISE(ABORT,'Extraction samples are retained'); END;
+CREATE TRIGGER IF NOT EXISTS protect_compact_corrections BEFORE INSERT ON corrections
+WHEN (SELECT json_extract(header,'$.evidence_storage') FROM runs WHERE run_id=NEW.run_id)='positions'
+BEGIN SELECT RAISE(ABORT,'Frame review requires detailed evidence'); END;
+CREATE TRIGGER IF NOT EXISTS protect_compact_generations BEFORE INSERT ON generations
+WHEN (SELECT json_extract(header,'$.evidence_storage') FROM runs WHERE run_id=NEW.run_id)='positions'
+BEGIN SELECT RAISE(ABORT,'Rebuilding requires detailed evidence'); END;
+)sql");
+		change("UPDATE runs SET header=json_set(header,'$.evidence_storage','positions') WHERE run_id=?1", run);
+		change("UPDATE extraction_jobs SET payload=json_set(payload,'$.evidence_storage','positions') WHERE job_id=?1", aJob);
+		++aResult.ReducedRuns;
+	}
+
+	compact_result store::compact(std::stop_token aStop, bool aDiscardEvidence,
+								  const std::function<void(std::int64_t, std::int64_t)>& aProgress)
 	{
 		Impl->check_owner();
 		cancelled(aStop);
@@ -972,7 +1105,44 @@ ORDER BY t.start_ms,t.end_ms
 		auto*            db = Impl->Db;
 		cancellable_lock lock(db, aStop);
 		cancellation     cancellation(db, aStop);
-		{
+		constexpr auto   gib = 1024ULL * 1024 * 1024;
+		if (aDiscardEvidence) {
+			// One transaction per bounded interval. Never let an old library produce
+			// a second database-sized WAL. A retry skips all finished intervals.
+			std::int64_t total{ }, checked{ };
+			{
+				statement count(db, "SELECT count(*) FROM extraction_jobs WHERE json_extract(payload,'$.state')='complete' AND json_extract(payload,'$.evidence_storage') IS NULL");
+				count.step();
+				total = count.integer(0);
+			}
+			std::string after;
+			for (;;) {
+				cancelled(aStop);
+				{
+					statement next(db, "SELECT job_id FROM extraction_jobs WHERE job_id>?1 AND json_extract(payload,'$.state')='complete' "
+									   "AND json_extract(payload,'$.evidence_storage') IS NULL ORDER BY job_id LIMIT 1");
+					next.bind(1, after);
+					if (!next.step()) {
+						break;
+					}
+					after = next.text(0);
+				}
+				if (std::filesystem::space(Impl->File).available < 2 * gib + gib / 4) {
+					throw error("Free at least 2.25 GiB and retry. Any intervals already reduced are saved.");
+				}
+				{
+					transaction tx(db);
+					Impl->reduce(after, res, aStop);
+					cancelled(aStop);
+					tx.commit();
+				}
+				execute(db, "PRAGMA wal_checkpoint(TRUNCATE)");
+				if (aProgress) {
+					++checked;
+					aProgress(checked, std::max(checked, total));
+				}
+			}
+		} else {
 			transaction tx(db);
 			// Publication, republishing and correction all depend on the full observation
 			// sequence. Reclaim only completed extraction samples unreferenced by it.
@@ -991,7 +1161,7 @@ ORDER BY t.start_ms,t.end_ms
 										 "AND NOT EXISTS (SELECT 1 FROM _fim_keep_samples keep WHERE keep.job_id=s.job_id "
 										 "AND keep.source_id=s.source_id AND keep.track=s.track AND keep.time_ms=s.time_ms)");
 				delSamples.step();
-				res.PrunedSamples = sqlite3_changes(db);
+				res.PrunedSamples += sqlite3_changes(db);
 			}
 			execute(db, "DROP TABLE _fim_keep_samples;");
 
@@ -1003,7 +1173,17 @@ ORDER BY t.start_ms,t.end_ms
 			tx.commit();
 		}
 		execute(db, "PRAGMA wal_checkpoint(TRUNCATE);");
-		execute(db, "VACUUM;");
+		// VACUUM rebuilds live pages only. A full pre-cleanup file can be much
+		// larger than the working space needed after releasing frame evidence.
+		{
+			statement size(db, "SELECT (page_count-freelist_count)*page_size FROM pragma_page_count,pragma_freelist_count,pragma_page_size");
+			size.step();
+			const auto required = 2 * gib + 2 * static_cast<std::uintmax_t>(size.integer(0));
+			if (std::filesystem::space(Impl->File).available < required) {
+				throw error(fmt::format("Any completed cleanup is saved. Free {:.2f} GiB in total, including the 2 GiB reserve, then retry compaction to shrink the file.", static_cast<double>(required) / gib));
+			}
+		}
+		execute(db, "PRAGMA auto_vacuum=INCREMENTAL; VACUUM;");
 		execute(db, "PRAGMA wal_checkpoint(TRUNCATE);");
 		res.BytesAfter = storage_bytes();
 		return res;

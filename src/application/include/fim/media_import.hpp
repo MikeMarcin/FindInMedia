@@ -23,8 +23,9 @@ namespace fim {
 	void index_imported_media(const std::filesystem::path& aDirectory, const std::string& aSource, const source_page* aSelection, std::stop_token aStop, const chess_progress& aProgress, const std::string& aResume = { });
 	/// \brief Match a native checkpoint to an exact frozen page and recover per-video outcomes.
 	bool restore_chess_page(const std::filesystem::path& aDirectory, const std::string& aId, caption_batch& aBatch);
-	/// \brief Reclaim unused chess samples, preserving retained observations.
-	std::string compact_chess_index(const std::filesystem::path& aDirectory, std::stop_token aStop);
+	/// \brief Reclaim space, dropping review evidence only after explicit confirmation.
+	std::string compact_chess_index(const std::filesystem::path& aDirectory, std::stop_token aStop, bool aDiscardEvidence,
+									const std::function<void(const std::string&, int)>& aProgress);
 	/// \brief References to durable batches for one listing page.
 	struct import_checkpoint
 	{
