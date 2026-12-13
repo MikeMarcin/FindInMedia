@@ -1133,7 +1133,8 @@ private slots:
 		auto* issues = dialog->findChild<QTableView*>("importProblems");
 		QCOMPARE(issues->model()->rowCount(), 6);
 		QCOMPARE(issues->model()->index(0, 2).data().toString(), QString("50"));
-		QVERIFY(window.findChild<QLabel*>("emptyState")->text().contains("429"));
+		// Library and import history are read by independent workers.
+		QTRY_VERIFY(window.findChild<QLabel*>("emptyState")->text().contains("429"));
 		auto* advice = dialog->findChild<QLabel*>("importAdvice");
 		QVERIFY(advice->text().contains("Wait"));
 		issues->setCurrentIndex(issues->model()->index(1, 0));
