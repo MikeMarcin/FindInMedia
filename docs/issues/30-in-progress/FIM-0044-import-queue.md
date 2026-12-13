@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0044"
 title: "Queue background imports and explain failures"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0044"]
 depends_on: []
 closeout_for: ["RFC-FIM-0044"]
