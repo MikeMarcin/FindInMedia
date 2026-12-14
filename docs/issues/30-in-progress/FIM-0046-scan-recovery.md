@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0046"
 title: "Let the import queue recover without supervision"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0046"]
 depends_on: []
 closeout_for: ["RFC-FIM-0046"]
