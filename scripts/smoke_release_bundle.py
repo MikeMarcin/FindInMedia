@@ -56,8 +56,9 @@ def smoke(payload: Path, work: Path) -> None:
     if result.returncode == 77:
         raise RuntimeError("Provide ffmpeg and ffprobe on PATH to verify the bundled model.")
     result.check_returncode()
+    # Includes a real overlong decoder step and recovery on a smaller window.
     subprocess.run([sys.executable, "-I", "-B", tests / "media_import_test.py", cli],
-                   cwd=work, env=env | {"PATH": os.environ["PATH"]}, check=True, timeout=200)
+                   cwd=work, env=env | {"PATH": os.environ["PATH"]}, check=True, timeout=300)
     print("Copied desktop, whole-channel caption import and native chess extraction passed.")
 
 

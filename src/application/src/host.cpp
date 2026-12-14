@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QSaveFile>
 #include <QThread>
+#include <QTimer>
 #include <QUrl>
 #include <algorithm>
 #include <filesystem>
@@ -73,6 +74,7 @@ namespace fim {
 		worker                          Previews;
 		worker                          History;
 		import_queue                    Queue;
+		QTimer                          RetryTimer;
 		std::string                     Active;
 		bool                            HistoryWritable{ true }, Saving{ }, Dirty{ }, AwaitingPage{ };
 		settings_projection             Settings;
@@ -96,6 +98,12 @@ namespace fim {
 			})
 		{
 			Settings.Filename = utf8(path(Directory) / "settings.json");
+			RetryTimer.setSingleShot(true);
+			QObject::connect(&RetryTimer, &QTimer::timeout, Owner, [this] {
+				update_cooldown();
+				emit Owner->imports_changed();
+				drive();
+			});
 		}
 		library& read()
 		{
@@ -224,6 +232,7 @@ namespace fim {
 						jobs.erase(completed);
 					}
 					queue.Jobs.insert(queue.Jobs.begin(), std::make_move_iterator(jobs.begin()), std::make_move_iterator(jobs.end()));
+					state.update_cooldown();
 					if (received) {
 						state.save_history();
 					}
@@ -258,6 +267,21 @@ namespace fim {
 			jobs.push_back(std::move(aJob));
 			return add_many(std::move(jobs));
 		}
+		void update_cooldown()
+		{
+			const auto now       = QDateTime::currentMSecsSinceEpoch();
+			Queue.CaptionRetryAt = 0;
+			for (const auto& job : Queue.Jobs) {
+				if (job.Request.Retry.At > now) {
+					Queue.CaptionRetryAt = std::max(Queue.CaptionRetryAt, job.Request.Retry.At);
+				}
+			}
+			RetryTimer.stop();
+			if (Queue.CaptionRetryAt) {
+				// Recheck the wall clock after sleep or a system clock change.
+				RetryTimer.start(static_cast<int>(std::min<qint64>(60'000, Queue.CaptionRetryAt - now)));
+			}
+		}
 		void progress(const std::string& aMessage, int aPermille = -1, const caption_batch* aPage = nullptr)
 		{
 			auto current = find_job(Active);
@@ -276,6 +300,7 @@ namespace fim {
 				AwaitingPage     = false;
 			}
 			if (aPage && current->update(*aPage)) {
+				update_cooldown();
 				save_history();
 			}
 			if (aPage) {
@@ -295,7 +320,18 @@ namespace fim {
 																	   : import_state::complete;
 			current->Message  = paused ? "Paused. Completed work is saved." : aMessage;
 			current->Limited  = aLimited || (aError && current->Limited);
-			Queue.YouTubePaused |= current->Limited;
+			if (aLimited && !paused) {
+				// Only the caption pass remains. Never re-run chess to retry subtitles.
+				if (current->Request.Retry.exhausted()) {
+					current->Message += " Automatic caption retries ended. Resume captions later.";
+				} else {
+					current->Request.CaptionsOnly = true;
+					current->State                = import_state::queued;
+					aMessage                      = current->Message + " Captions will retry automatically.";
+					aError                        = false;
+				}
+			}
+			update_cooldown();
 			Active.clear();
 			save_history();
 			emit Owner->imports_changed();
@@ -311,7 +347,7 @@ namespace fim {
 				return;
 			}
 			auto job = std::ranges::find_if(Queue.Jobs, [this](const auto& aJob) {
-				return aJob.State == import_state::queued && !(Queue.YouTubePaused && aJob.youtube());
+				return aJob.State == import_state::queued && !(Queue.CaptionRetryAt && aJob.waits_for_captions());
 			});
 			if (job == Queue.Jobs.end()) {
 				return;
@@ -338,7 +374,10 @@ namespace fim {
 					aHost.Impl->finish(aError.empty() ? aMessage : aError, !aError.empty());
 				});
 			} else if (job->youtube()) {
-				start_source(job->Request, job->BatchId);
+				auto request       = job->Request;
+				request.Background = true;
+				request.Retry.At   = Queue.CaptionRetryAt;
+				start_source(std::move(request), job->BatchId);
 			} else {
 				start_files(job->Files, job->Request.Chess);
 			}
@@ -788,7 +827,7 @@ namespace fim {
 		};
 		enqueue<media_report>(Writes, channel::mutation, std::move(run), [](host& aHost, media_report aReport, std::string aError) {
 			const bool failed = !aError.empty() || aReport.Failed || aReport.ChessFailed || aReport.ChessPending || aReport.Cancelled;
-			aHost.Impl->finish(aError.empty() ? aReport.summary() : aError, failed, aReport.Limited || aError.find("HTTP Error 429") != std::string::npos);
+			aHost.Impl->finish(aError.empty() ? aReport.summary() : aError, failed, aError.empty() && aReport.Limited);
 		});
 	}
 	void host::resume_youtube(std::string aBatchId)
@@ -830,26 +869,22 @@ namespace fim {
 		if (job == jobs.end() || !job->resumable()) {
 			return;
 		}
-		const bool held = job->youtube() && Impl->Queue.YouTubePaused;
-		if (held) {
-			Impl->Queue.YouTubePaused = false;
-		}
+		job->Request.Retry        = { };
 		job->Request.CaptionsOnly = aCaptionsOnly;
 		job->State                = import_state::queued;
-		if (held) {
-			// A deliberate retry after throttling gets the first YouTube request.
-			auto next = std::find_if(jobs.begin(), job, [](const auto& aJob) { return aJob.youtube() && aJob.State == import_state::queued; });
-			std::rotate(next, job, job + 1);
-		} else {
-			std::rotate(job, job + 1, jobs.end());
-		}
+		std::rotate(job, job + 1, jobs.end());
+		Impl->update_cooldown();
 		Impl->save_history();
 		emit imports_changed();
 		Impl->drive();
 	}
 	void host::continue_youtube_queue()
 	{
-		Impl->Queue.YouTubePaused = false;
+		for (auto& job : Impl->Queue.Jobs) {
+			job.Request.Retry.At = 0;
+		}
+		Impl->update_cooldown();
+		Impl->save_history();
 		emit imports_changed();
 		Impl->drive();
 	}

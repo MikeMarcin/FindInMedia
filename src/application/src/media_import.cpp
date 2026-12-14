@@ -1,7 +1,11 @@
 #include "fim/media_import.hpp"
 #include "fim/youtube_sources.hpp"
+#include <QDateTime>
 #include <algorithm>
+#include <chrono>
 #include <fmt/format.h>
+#include <future>
+#include <mutex>
 #include <set>
 
 namespace fim {
@@ -18,15 +22,14 @@ namespace fim {
 			message += ". Cancelled. Completed work is saved";
 		}
 		if (Limited) {
-			message += ". YouTube rate limit (HTTP 429). Wait before resuming";
+			message += ". YouTube limited caption requests (HTTP 429)";
 		}
 		return message + ".";
 	}
 	namespace {
 		void analyze_page(const std::filesystem::path& aDirectory, caption_batch& aBatch, media_report& aTotal, std::stop_token aStop, const media_progress& aProgress)
 		{
-			aBatch.CaptionsPaused = aTotal.Limited;
-			auto selection        = aBatch.Page;
+			auto selection = aBatch.Page;
 			selection.Entries.clear();
 			for (auto& item : aBatch.Items) {
 				selection.Entries.push_back(item.Entry);
@@ -74,6 +77,51 @@ namespace fim {
 				}
 			}
 		}
+
+		void copy_chess(const caption_batch& aFrom, caption_batch& aTo)
+		{
+			aTo.ChessBatch = aFrom.ChessBatch;
+			for (std::size_t i = 0; i < aTo.Items.size(); ++i) {
+				auto&       dest   = aTo.Items[i];
+				const auto& source = aFrom.Items[i];
+				dest.ChessState    = source.ChessState;
+				dest.ChessError    = source.ChessError;
+				dest.ChessDetail   = source.ChessDetail;
+				dest.ChessProgress = source.ChessProgress;
+			}
+		}
+
+		// Chess can occupy a page for hours. While it works on its own database,
+		// retry captions on the original catalog and library owner's thread.
+		void analyze_with_retries(const std::filesystem::path& aDirectory, caption_batch& aBatch, media_report& aTotal, std::stop_token aStop, const media_progress& aProgress,
+								  const std::function<void(const media_progress&)>& aFetch)
+		{
+			std::mutex lock;
+			auto       latest = aBatch;
+			auto       chess  = aBatch;
+			auto       scan   = std::async(std::launch::async, [&] {
+				analyze_page(aDirectory, chess, aTotal, aStop, [&](const caption_batch& aPage, const std::string& aMessage) {
+					const std::lock_guard guard(lock);
+					copy_chess(aPage, latest);
+					aProgress(latest, aMessage);
+				});
+			});
+			while (!aStop.stop_requested() && aBatch.CaptionsPaused && !aBatch.Retry.exhausted()
+				   && scan.wait_for(std::chrono::seconds(1)) != std::future_status::ready) {
+				if (aBatch.Retry.At > QDateTime::currentMSecsSinceEpoch()) {
+					continue;
+				}
+				aFetch([&](const caption_batch& aPage, const std::string& aMessage) {
+					const std::lock_guard guard(lock);
+					auto                  combined = aPage;
+					copy_chess(latest, combined);
+					latest = std::move(combined);
+					aProgress(latest, aMessage);
+				});
+			}
+			scan.get();
+			copy_chess(chess, aBatch);
+		}
 	}
 	media_report import_media(const std::filesystem::path& aDirectory, source_catalog& aCatalog, library& aLibrary, media_request aRequest, std::stop_token aStop, const media_progress& aProgress)
 	{
@@ -88,6 +136,9 @@ namespace fim {
 			listings.push_back(root + "/shorts");
 			listings.push_back(root + "/streams");
 		}
+		// A retry can traverse many already-complete pages before the blocked
+		// one. Those pages neither reset the backoff nor reopen permanent errors.
+		const bool            automaticRetry = aRequest.Background && aRequest.Retry.Attempts > 0;
 		std::set<std::string> seen;
 		for (const auto& listing : listings) {
 			if (aStop.stop_requested()) {
@@ -141,26 +192,58 @@ namespace fim {
 				if (!selected.empty()) {
 					auto batch      = !frozen.Id.empty() ? std::move(frozen) : create_caption_batch(aCatalog, std::move(page), selected, aRequest.Language, aRequest.Refresh);
 					total.LastBatch = batch.Id;
-					if (!total.Limited) {
-						const auto onPage = [&](const caption_batch& aBatch) {
+					auto& retry     = aRequest.Retry;
+					batch.Retry     = retry;
+					if (aRequest.Chess && aRequest.CaptionsOnly && !batch.ChessBatch.empty()) {
+						restore_chess_page(aDirectory, batch.ChessBatch, batch);
+					}
+					const auto processed = total.Completed + total.Failed;
+					const auto fetch     = [&](const media_progress& aNotify) {
+						bool       attempted = false;
+						const auto onPage    = [&](const caption_batch& aBatch) {
+							attempted |= !aBatch.ActiveCaption.empty();
 							const auto done   = std::count_if(aBatch.Items.begin(), aBatch.Items.end(), [](const auto& aItem) { return aItem.State != "pending"; });
 							const auto queued = aBatch.Items.size() - static_cast<std::size_t>(done);
-							aProgress(aBatch, fmt::format("Captions · {} processed, {} queued on this page", total.Completed + total.Failed + done, queued));
+							aNotify(aBatch, fmt::format("Captions · {} processed, {} queued on this page", processed + done, queued));
 						};
-						batch = run_caption_batch(aCatalog, aLibrary, std::move(batch), aStop, onPage, aRequest.Downloader);
+						batch.CaptionsPaused = false;
+						batch                = run_caption_batch(aCatalog, aLibrary, std::move(batch), aStop, onPage, aRequest.Downloader, automaticRetry || retry.Attempts > 0);
+						batch.CaptionsPaused = std::ranges::any_of(batch.Items, [](const auto& aItem) { return aItem.Error.starts_with("HTTP Error 429"); });
+						if (aRequest.Background && !aStop.stop_requested()) {
+							if (batch.CaptionsPaused) {
+								retry.throttle(QDateTime::currentMSecsSinceEpoch());
+							} else if (attempted) {
+								retry = { };
+							}
+							batch.Retry = retry;
+							onPage(batch);
+						}
+					};
+					const bool blocked = aRequest.Background ? retry.exhausted() || retry.At > QDateTime::currentMSecsSinceEpoch() : total.Limited;
+					if (!blocked) {
+						fetch(aProgress);
+					} else {
+						batch.CaptionsPaused = std::ranges::any_of(batch.Items, [](const auto& aItem) {
+							return aItem.State == "pending" || aItem.State == "cancelled" || aItem.Error.starts_with("HTTP Error 429");
+						});
+						aProgress(batch, "Waiting for YouTube captions");
 					}
+					if (aRequest.Chess && !aRequest.CaptionsOnly && !aStop.stop_requested()) {
+						if (aRequest.Background && batch.CaptionsPaused && !retry.exhausted()) {
+							analyze_with_retries(aDirectory, batch, total, aStop, aProgress, fetch);
+						} else {
+							analyze_page(aDirectory, batch, total, aStop, aProgress);
+						}
+					}
+					total.Limited |= batch.CaptionsPaused;
 					for (const auto& item : batch.Items) {
 						if (item.State == "imported" || item.State == "skipped") {
 							++total.Completed;
 						} else {
 							++total.Failed;
 						}
-						total.Limited |= item.Error.starts_with("HTTP Error 429");
 					}
 					if (aRequest.Chess && aRequest.CaptionsOnly) {
-						if (!batch.ChessBatch.empty()) {
-							restore_chess_page(aDirectory, batch.ChessBatch, batch);
-						}
 						for (const auto& item : batch.Items) {
 							if (item.ChessState == "done" || item.ChessState == "skipped") {
 								++total.ChessDone;
@@ -170,10 +253,7 @@ namespace fim {
 								++total.ChessPending;
 							}
 						}
-					} else if (aRequest.Chess && !aStop.stop_requested()) {
-						analyze_page(aDirectory, batch, total, aStop, aProgress);
 					}
-					batch.CaptionsPaused = total.Limited;
 					if (aStop.stop_requested()) {
 						for (auto& item : batch.Items) {
 							if (!item.ChessState.empty() && item.ChessState != "done" && item.ChessState != "skipped" && item.ChessState != "failed") {

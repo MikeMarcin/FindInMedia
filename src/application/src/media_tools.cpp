@@ -135,7 +135,7 @@ namespace fim {
 			QProcess process;
 			isolate_process(process);
 			process.setProcessChannelMode(QProcess::MergedChannels);
-			process.start(executable, youtube_arguments({ "--ignore-config", "--no-playlist", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", aTrack, "--sleep-subtitles", "1", "--sub-format", "vtt", "--write-info-json", "--no-progress", "--socket-timeout", "10", "--retries", "1", "--fragment-retries", "1", "-o", directory.path() + "/captions", "--", q(canonical) }));
+			process.start(executable, youtube_arguments({ "--ignore-config", "--no-playlist", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", aTrack, "--sleep-subtitles", "5", "--sub-format", "vtt", "--write-info-json", "--no-progress", "--socket-timeout", "10", "--retries", "1", "--fragment-retries", "1", "-o", directory.path() + "/captions", "--", q(canonical) }));
 			if (!process.waitForStarted(3000)) {
 				throw error("yt-dlp could not start: " + process.errorString().toStdString());
 			}

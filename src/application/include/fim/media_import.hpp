@@ -9,7 +9,7 @@ namespace fim {
 	class source_catalog;
 	class library;
 	/// \brief An exhausted interval needs a new attempt with a fresh budget.
-	inline constexpr std::string_view chess_time_limit = "Chess analysis reached its two-hour limit. Start a new import for the affected videos to continue from their last published intervals.";
+	inline constexpr std::string_view chess_time_limit = "Chess analysis used its two-hour processing budget for one section. Import the affected videos again to continue from their last indexed sections.";
 	/// \brief Live extraction progress. A negative value means the duration is still unknown.
 	struct chess_update
 	{
@@ -42,7 +42,8 @@ namespace fim {
 		bool                           Refresh{ }, All{ }, Chess{ }, IncludeTabs{ };
 		std::string                    Downloader{ };
 		std::vector<import_checkpoint> Checkpoints{ };
-		bool                           CaptionsOnly{ };
+		bool                           CaptionsOnly{ }, Background{ };
+		caption_retry                  Retry{ };
 	};
 	/// \brief Aggregate counts across all bounded pages of a single user request.
 	struct media_report

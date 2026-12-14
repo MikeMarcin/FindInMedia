@@ -561,6 +561,10 @@ namespace fim {
 			map.insert("start_ms", aStart);
 			map.insert("end_ms", aEnd);
 			asset.insert("time_map", map);
+			if (aPrior.End) {
+				// Preserve the published timeline, including older rounded end times.
+				asset.insert("original_duration_ms", static_cast<qint64>(aPrior.Duration));
+			}
 			asset.insert("asset_id", stable_id(key + "-asset"));
 			run.insert("run_id", stable_id(key + "-run"));
 			run.insert("config_digest", hash_value(run.value("config_digest").toString().toUtf8() + encode(map)));
@@ -720,12 +724,17 @@ namespace fim {
 					const auto header   = plan.value("selections").toArray().first().toObject().value("header").toObject();
 					const auto asset    = header.value("asset").toObject();
 					const auto duration = asset.value("original_duration_ms").toInteger();
-					const auto target   = std::min(duration, batch.value("clip_ms").toInteger(max_duration));
-					if (target <= 0 || target > max_duration) {
+					// Older probes rounded decimal seconds. A one-millisecond
+					// difference is safe only after matching the complete byte hash.
+					if (duration <= 0 || duration > max_duration) {
 						throw error("invalid_index_checkpoint");
 					}
-					if (aPrior.End && (aPrior.Hash != asset.value("sha256").toString().toStdString() || aPrior.Duration != duration)) {
+					if (aPrior.End && (aPrior.Hash != asset.value("sha256").toString().toStdString() || std::abs(aPrior.Duration - duration) > 1)) {
 						throw error("source_changed");
+					}
+					const auto target = std::min<qint64>(aPrior.End ? aPrior.Duration : duration, batch.value("clip_ms").toInteger(max_duration));
+					if (target <= 0 || target > max_duration) {
+						throw error("invalid_index_checkpoint");
 					}
 					aRow.insert("state", "extracting");
 					aRow.insert("duration_ms", target);
@@ -755,7 +764,8 @@ namespace fim {
 				aRow.insert("state", "done");
 				aRow.insert("error", QJsonValue::Null);
 			} catch (const std::exception& failure) {
-				aRow.insert("error_code", aStop.stop_requested() ? "cancelled" : aRow.value("state").toString() + "-failed");
+				aRow.insert("error_code", aStop.stop_requested() ? "cancelled" : std::string_view(failure.what()) == "budget_exceeded:wall" ? "analysis-time-limit"
+																																			: aRow.value("state").toString() + "-failed");
 				aRow.insert("state", aStop.stop_requested() ? "cancelled" : "failed");
 				aRow.insert("error", q(failure.what()).left(1024));
 			}
@@ -794,6 +804,7 @@ namespace fim {
 					continue;
 				}
 				row.insert("state", "running");
+				row.remove("error_code");
 				row.insert("error", QJsonValue::Null);
 				rows[i] = row;
 				checkpoint();

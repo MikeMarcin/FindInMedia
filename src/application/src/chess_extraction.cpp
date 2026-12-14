@@ -648,7 +648,7 @@ namespace fim {
 					while (process.state() == QProcess::Starting) {
 						cancelled(aStop);
 						if (wall.elapsed() >= aDeadline) {
-							throw error("budget_exceeded:wall");
+							throw error(aDeadline < 30'000 ? "budget_exceeded:wall" : "decoder_step_timeout");
 						}
 						process.waitForStarted(50);
 					}
@@ -659,7 +659,7 @@ namespace fim {
 					while (process.state() != QProcess::NotRunning || process.bytesAvailable() > 0) {
 						cancelled(aStop);
 						if (wall.elapsed() >= aDeadline) {
-							throw error("budget_exceeded:wall");
+							throw error(aDeadline < 30'000 ? "budget_exceeded:wall" : "decoder_step_timeout");
 						}
 						if (progress.elapsed() >= Limit.Stall) {
 							throw error("decoder_timeout");
@@ -672,12 +672,15 @@ namespace fim {
 						}
 						process.waitForReadyRead(50);
 						process.setReadChannel(QProcess::StandardOutput);
-						auto chunk = process.readAllStandardOutput();
-						if (readDiagnostics(false) || !chunk.isEmpty()) {
-							progress.restart();
-						}
+						auto       chunk    = process.readAllStandardOutput();
+						const bool received = readDiagnostics(false) || !chunk.isEmpty();
 						pending += chunk;
 						aStdout(pending);
+						// A frame may take time to recognize. Measure decoder silence
+						// only while waiting for output. The wall clock still runs.
+						if (received) {
+							progress.restart();
+						}
 						if (process.state() == QProcess::NotRunning && !process.bytesAvailable()) {
 							break;
 						}
@@ -1035,7 +1038,9 @@ namespace fim {
 				if (integer(inspected, "width", 3840, 1) < crop[0].toInt() + crop[2].toInt() || integer(inspected, "height", 2160, 1) < crop[1].toInt() + crop[2].toInt()) {
 					throw error("unsupported_layout");
 				}
-				if (inspected.value("time_base") != selection.value("time_base") || inspected.value("decoder_origin_ms") != selection.value("decoder_origin_ms") || integer(inspected, "duration_ms", 604'800'000, 1) + integer(selection, "source_offset_ms", 604'800'000) < selected.End) {
+				const auto duration = integer(inspected, "duration_ms", 604'800'000, 1);
+				const auto rounding = aIndexRequest && header.value("asset").toObject().value("original_duration_ms").toInteger() == duration + 1 ? 1 : 0;
+				if (inspected.value("time_base") != selection.value("time_base") || inspected.value("decoder_origin_ms") != selection.value("decoder_origin_ms") || duration + integer(selection, "source_offset_ms", 604'800'000) + rounding < selected.End) {
 					throw error("source_changed:clock");
 				}
 				auto                records = aStore.extraction_records(job, source);
@@ -1069,13 +1074,21 @@ namespace fim {
 						auto cursor = checkpoint.value("phase").toString() == phaseName && checkpoint.value("window").toInt() == wi
 							? std::max(window.Start, integer(checkpoint, "cursor", selected.End))
 							: window.Start;
+						// On a slow effect, retry only its uncommitted range. Keep split
+						// points on the sampling grid so no frames change phase.
+						const auto grid       = phase ? 100 : 500;
+						const auto normal     = phase ? 5000 : 20000;
+						const auto priorError = checkpoint.value("error").toString();
+						const bool slow       = priorError == "decoder_step_timeout" || priorError == "decoder_timeout" || priorError == "budget_exceeded:wall";
+						auto       step       = aIndexRequest && slow ? normal / 2 : normal;
+						checkpoint.remove("error");
 						for (auto lo = cursor; lo < window.End;) {
 							cancelled(aStop);
 							disk(aDirectory, limit, aStore);
 							if (elapsed + total.elapsed() >= limit.Wall) {
 								throw error("budget_exceeded:wall");
 							}
-							auto       hi = std::min(window.End, lo + (phase ? 5000 : 20000));
+							auto       hi = std::min(window.End, lo + step);
 							QJsonArray exclude;
 							for (const auto& record : records) {
 								if (record.Time >= lo && record.Time < hi) {
@@ -1099,12 +1112,19 @@ namespace fim {
 							try {
 								values = worker.run(request, reservation, aStop, peak, diagnostics);
 							} catch (const error& failure) {
-								if (std::string_view(failure.what()) != "decoder_failure" || checkpoint.value("retries").toInt() >= 1) {
+								const std::string_view reason(failure.what());
+								if (aIndexRequest && (reason == "decoder_step_timeout" || reason == "decoder_timeout")
+									&& step > normal / 4) {
+									step = (step / (2 * grid)) * grid;
+									save();
+									continue;
+								}
+								if (reason != "decoder_failure" || checkpoint.value("retries").toInt() >= 1) {
 									throw;
 								}
 								checkpoint.insert("retries", 1);
 								save();
-								values = worker.run(request, reserveEffect(), aStop, peak, diagnostics);
+								continue;
 							}
 							std::vector<extraction_record> additions;
 							for (auto row : values) {

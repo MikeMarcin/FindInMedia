@@ -40,6 +40,13 @@ if '-show_entries' in args:
     print(json.dumps({'streams':[] if fault == 'no-stream' else [stream]}))
     sys.exit(0)
 if '--max-filesize' in args:
+    if os.environ.get('FIM_FIXTURE_EVENTS'):
+        with Path(os.environ['FIM_FIXTURE_EVENTS']).open('a') as log:
+            log.write('video\n')
+        if os.environ.get('FIM_FIXTURE_SLOW_VIDEO'):
+            time.sleep(2)
+        print('HTTP Error 403: access denied', file=sys.stderr)
+        sys.exit(1)
     fault = os.environ.get('FIM_VIDEO_FAULT')
     if fault == 'large':
         with open(args[args.index('--output') + 1], 'wb') as file:
@@ -88,6 +95,9 @@ if '--dump-single-json' in args or '--print' in args:
 else:
     if os.environ.get('FIM_FIXTURE_HOLD'):
         time.sleep(120)
+    if os.environ.get('FIM_FIXTURE_EVENTS'):
+        with Path(os.environ['FIM_FIXTURE_EVENTS']).open('a') as log:
+            log.write('caption\n')
     if os.environ.get('FIM_FIXTURE_429'):
         print('HTTP Error 429: Too Many Requests', file=sys.stderr)
         sys.exit(1)

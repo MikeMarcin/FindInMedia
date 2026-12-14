@@ -75,6 +75,18 @@ namespace fim {
 		std::string ChessState{ }, ChessError{ }, ChessDetail{ };
 		int         ChessProgress{ -1 };
 	};
+	/// \brief Delays for consecutive caption rate limits, using a supplied time in milliseconds.
+	struct caption_retry
+	{
+		static constexpr int Maximum = 8;
+		int                  Attempts{ };
+		std::int64_t         At{ };
+
+		/// \brief After eight retries leave the page for review.
+		bool exhausted() const { return Attempts > Maximum; }
+		/// \brief Space attempts 15 minutes to 8 hours apart.
+		void throttle(std::int64_t aNow);
+	};
 	/// \brief A resumable caption import over selected videos of a source page.
 	struct caption_batch
 	{
@@ -87,6 +99,7 @@ namespace fim {
 		bool                    CaptionsPaused{ };
 		std::string             ActiveCaption{ };
 		std::string             ChessBatch{ };
+		caption_retry           Retry{ };
 	};
 	/// \brief Recognises a YouTube URL or identifier; throws fim::error when it names no source.
 	you_tube_source plan_youtube_source(std::string_view aInput, bool aPlaylistScope = false);

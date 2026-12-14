@@ -1602,7 +1602,7 @@ namespace fim {
 				return "FFmpeg produced too many diagnostics. Check the video and retry.";
 			}
 			if (aCode == "source_changed" || aCode == "source_changed:clock") {
-				return "This video changed since the previous scan. Restore the original to continue.";
+				return "The saved video or timing did not match. Resume unfinished to recheck it. If it still differs, restore the original video.";
 			}
 			if (aCode == "budget_exceeded:sidecar") {
 				return "The chess index is full. Check free space, then raise the limit in Settings → Library & tools or compact the index. Keep at least 2 GiB free.";
@@ -1614,13 +1614,16 @@ namespace fim {
 				return "Low disk space. Free space for downloads and keep at least 2 GiB available, then resume.";
 			}
 			if (aCode == "budget_exceeded:wall") {
-				return std::string(chess_time_limit);
+				return "A previous chess scan timed out. Resume unfinished to retry from the saved checkpoint.";
+			}
+			if (aCode == "decoder_step_timeout") {
+				return "A 30-second video processing step timed out. Resume unfinished to retry decoding and board recognition from saved progress.";
 			}
 			if (aCode == "database is locked" || aCode == "index_batch_already_running") {
 				return "The chess index is busy. Wait for other indexing or maintenance to finish, then resume.";
 			}
 			if (aCode == "decoder_timeout") {
-				return "FFmpeg timed out while decoding the video. Resume to retry or check a local copy.";
+				return "FFmpeg produced no output for 15 seconds. Resume unfinished to retry from saved progress.";
 			}
 			if (aCode == "config_changed") {
 				return "The analysis settings or tools have changed. Start a new import of this video.";
@@ -1654,7 +1657,7 @@ namespace fim {
 				update.Detail    = bytes > 0 ? fmt::format("Downloading · {} MiB", bytes / 1048576) : "Downloading";
 			} else if (update.State == "failed") {
 				const auto code    = aRow.value("error").toString().toStdString();
-				update.Detail      = import_problem(code);
+				update.Detail      = code == "budget_exceeded:wall" && aRow.value("error_code").toString() == "analysis-time-limit" ? std::string(chess_time_limit) : import_problem(code);
 				update.StorageFull = index_storage_exhausted(code);
 			} else if (update.State == "done" || update.State == "skipped") {
 				update.Permille = 1000;

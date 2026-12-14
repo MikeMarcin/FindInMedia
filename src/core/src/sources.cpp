@@ -25,6 +25,14 @@ namespace fim {
 			return { };
 		}
 	} // namespace
+	void caption_retry::throttle(std::int64_t aNow)
+	{
+		const auto minutes = 15 << std::clamp(Attempts, 0, 5);
+		At                 = aNow + minutes * 60'000;
+		if (!exhausted()) {
+			++Attempts;
+		}
+	}
 	std::string source_kind_name(source_kind aKind)
 	{
 		switch (aKind) {

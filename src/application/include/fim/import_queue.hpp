@@ -40,10 +40,12 @@ namespace fim {
 		std::vector<import_issue> issues() const;
 		/// \brief Exact current-page videos that need a fresh chess time budget.
 		std::vector<std::string> timed_out_videos() const;
-		/// \brief Only an explicit request can restart interrupted or failed work.
+		/// \brief Whether the entry offers a manual resume action.
 		bool resumable() const;
 		/// \brief Distinguish YouTube requests from files and local maintenance.
 		bool youtube() const;
+		/// \brief True when no independent work can run during the caption cooldown.
+		bool waits_for_captions() const { return youtube() && (!Request.Chess || Request.CaptionsOnly); }
 	};
 
 	/// \brief A bounded request history, ordered by submission.
@@ -51,7 +53,8 @@ namespace fim {
 	{
 		static constexpr std::size_t Capacity = 100;
 		std::vector<import_job>      Jobs;
-		bool                         Ready{ }, YouTubePaused{ };
+		bool                         Ready{ };
+		std::int64_t                 CaptionRetryAt{ };
 		std::string                  Warning;
 	};
 }

@@ -22,7 +22,7 @@ namespace fim {
 	caption_batch run_caption_batch(source_catalog& aCatalog, library& aLibrary, caption_batch aBatch,
 									std::stop_token                           aStop     = { },
 									std::function<void(const caption_batch&)> aProgress = { },
-									std::string                               aProgram  = { });
+									std::string aProgram = { }, bool aRetryOnly = false);
 	/// \brief JSON form of a source page.
 	std::string source_page_json(const source_page& aPage);
 	/// \brief JSON form of a caption batch.

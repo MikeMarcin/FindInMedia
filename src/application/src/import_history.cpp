@@ -79,6 +79,10 @@ namespace fim {
 				issues.append(QJsonObject{ { "stage", q(issue.Stage) }, { "reason", q(issue.Reason) }, { "count", static_cast<qint64>(issue.Count) }, { "titles", strings(issue.Titles) } });
 			}
 			QJsonObject value{ { "id", q(aJob.Id) }, { "title", q(aJob.Title) }, { "message", q(aJob.Message) }, { "created", static_cast<qint64>(aJob.Created) }, { "complete", aJob.State == import_state::complete }, { "attention", aJob.State == import_state::attention }, { "limited", aJob.Limited }, { "files", strings(aJob.Files) }, { "compact", aJob.Compact }, { "discard_evidence", aJob.DiscardEvidence }, { "batch", q(aJob.BatchId) }, { "current", q(aJob.Current.Id) }, { "language", q(request.Language) }, { "all", request.All }, { "tabs", request.IncludeTabs }, { "chess", request.Chess }, { "refresh", request.Refresh }, { "selection", strings(request.Selected) }, { "pages", pages }, { "issues", issues } };
+			value.insert("auto_resume", aJob.youtube() && (aJob.State == import_state::queued || aJob.State == import_state::running));
+			value.insert("captions_only", request.CaptionsOnly);
+			value.insert("retry_at", static_cast<qint64>(request.Retry.At));
+			value.insert("rate_limits", request.Retry.Attempts);
 			if (!request.Page.Source.Url.empty()) {
 				value.insert("page", QJsonDocument::fromJson(QByteArray::fromStdString(source_page_json(request.Page))).object());
 			}
@@ -114,28 +118,31 @@ namespace fim {
 		import_job decode(const QJsonObject& aValue)
 		{
 			import_job job;
-			job.Id              = str(aValue, "id");
-			job.Title           = str(aValue, "title");
-			job.Message         = str(aValue, "message");
-			job.Created         = aValue.value("created").toInteger();
-			job.Compact         = aValue.value("compact").toBool();
-			job.DiscardEvidence = job.Compact && aValue.value("discard_evidence").toBool();
-			job.Limited         = aValue.value("limited").toBool();
-			job.Files           = strings(aValue.value("files"), 32);
-			job.BatchId         = str(aValue, "batch");
-			job.Current.Id      = str(aValue, "current");
-			job.State           = aValue.value("complete").toBool() ? import_state::complete : aValue.value("attention").toBool() ? import_state::attention
-																																  : import_state::paused;
-			if (job.State == import_state::paused) {
-				job.Message = "Paused. Resume when you are ready. Completed work is saved.";
+			job.Id                 = str(aValue, "id");
+			job.Title              = str(aValue, "title");
+			job.Message            = str(aValue, "message");
+			job.Created            = aValue.value("created").toInteger();
+			job.Compact            = aValue.value("compact").toBool();
+			job.DiscardEvidence    = job.Compact && aValue.value("discard_evidence").toBool();
+			job.Limited            = aValue.value("limited").toBool();
+			job.Files              = strings(aValue.value("files"), 32);
+			job.BatchId            = str(aValue, "batch");
+			job.Current.Id         = str(aValue, "current");
+			job.State              = aValue.value("complete").toBool() ? import_state::complete : aValue.value("attention").toBool() ? import_state::attention
+																																	 : import_state::paused;
+			auto& request          = job.Request;
+			request.Language       = str(aValue, "language");
+			request.All            = aValue.value("all").toBool();
+			request.IncludeTabs    = aValue.value("tabs").toBool();
+			request.Chess          = aValue.value("chess").toBool();
+			request.Refresh        = aValue.value("refresh").toBool();
+			request.CaptionsOnly   = aValue.value("captions_only").toBool();
+			request.Retry.At       = aValue.value("retry_at").toInteger();
+			request.Retry.Attempts = aValue.value("rate_limits").toInt();
+			if (request.Retry.At < 0 || request.Retry.Attempts < 0 || request.Retry.Attempts > caption_retry::Maximum + 1) {
+				throw error("Invalid caption retry schedule.");
 			}
-			auto& request       = job.Request;
-			request.Language    = str(aValue, "language");
-			request.All         = aValue.value("all").toBool();
-			request.IncludeTabs = aValue.value("tabs").toBool();
-			request.Chess       = aValue.value("chess").toBool();
-			request.Refresh     = aValue.value("refresh").toBool();
-			request.Selected    = strings(aValue.value("selection"), 200);
+			request.Selected = strings(aValue.value("selection"), 200);
 			if (aValue.contains("page")) {
 				request.Page = decode_page(aValue.value("page").toObject());
 			}
@@ -150,6 +157,18 @@ namespace fim {
 			if (job.Id.empty() || job.Id.size() > 128 || (job.Files.empty() && !job.Compact && !job.youtube() && job.State != import_state::complete)) {
 				throw error("Invalid saved import");
 			}
+			if (job.State == import_state::paused) {
+				// The first queue format wrote an empty message for queued sources
+				// and a stage for running ones. Both explicit pause messages differ.
+				const bool legacyActive = !aValue.contains("auto_resume")
+					&& (job.Message.empty() || job.Message.starts_with("Chess · ") || job.Message.starts_with("Captions · ")
+						|| job.Message == "Preparing YouTube import…");
+				if (job.youtube() && job.Files.empty() && !job.Compact && (legacyActive || aValue.value("auto_resume").toBool())) {
+					job.State = import_state::queued;
+				} else {
+					job.Message = "Paused. Resume when you are ready. Completed work is saved.";
+				}
+			}
 			return job;
 		}
 		void load_page(const std::filesystem::path& aDirectory, source_catalog& aCatalog, import_job& aJob)
@@ -157,6 +176,7 @@ namespace fim {
 			auto& batch          = aJob.Current;
 			batch                = aCatalog.batch(batch.Id);
 			batch.CaptionsPaused = aJob.Limited;
+			batch.Retry          = aJob.Request.Retry;
 			const auto saved     = std::ranges::find(aJob.Request.Checkpoints, batch.Id, &import_checkpoint::Captions);
 			if (saved != aJob.Request.Checkpoints.end() && !saved->Chess.empty() && !restore_chess_page(aDirectory, saved->Chess, batch)) {
 				throw error("The chess checkpoint does not match this page.");
@@ -252,6 +272,8 @@ namespace fim {
 		if (Current.Id != aBatch.Id) {
 			collect(EarlierIssues, Current);
 		}
+		changed |= Request.Retry.At != aBatch.Retry.At || Request.Retry.Attempts != aBatch.Retry.Attempts;
+		Request.Retry    = aBatch.Retry;
 		Current          = aBatch;
 		const auto found = std::ranges::find(Request.Checkpoints, aBatch.Id, &import_checkpoint::Captions);
 		if (found == Request.Checkpoints.end()) {
@@ -297,6 +319,9 @@ namespace fim {
 					}
 					load_page(aDirectory, *catalog, job);
 				} catch (const std::exception& failure) {
+					if (job.State == import_state::queued) {
+						job.State = import_state::attention;
+					}
 					job.Message += " Saved details unavailable. ";
 					job.Message += failure.what();
 				}

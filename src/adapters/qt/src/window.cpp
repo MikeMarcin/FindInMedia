@@ -1220,10 +1220,13 @@ namespace fim::qt {
 			const auto& jobs       = Host.imports().Jobs;
 			const bool  unfinished = !LibraryTotal && std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.State != import_state::complete; });
 			if (unfinished) {
-				const bool limited = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Limited; });
-				const bool chess   = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Request.Chess; });
-				auto       text    = limited ? tr("YouTube paused caption requests (HTTP 429).") : tr("No transcripts are ready yet.");
-				text += "\n\n" + (limited ? tr("Wait before resuming. Open Imports to review affected videos.") : tr("Open Imports to check progress or resume unfinished work."));
+				const bool limited  = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Limited; });
+				const bool chess    = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Request.Chess; });
+				auto       text     = limited ? tr("YouTube paused caption requests (HTTP 429).") : tr("No transcripts are ready yet.");
+				const bool retrying = std::ranges::any_of(jobs, [](const auto& aJob) {
+					return aJob.Limited && !aJob.Request.Retry.exhausted() && (aJob.State == import_state::running || aJob.State == import_state::queued);
+				});
+				text += "\n\n" + (retrying ? tr("Captions will retry automatically. Open Imports for details.") : tr("Open Imports to check progress or resume unfinished work."));
 				if (chess) {
 					text += "\n" + tr("Saved positions are available in Chess study.");
 				}
@@ -1346,18 +1349,22 @@ namespace fim::qt {
 		}
 		void show_imports()
 		{
-			int running{ }, queued{ }, attention{ };
+			int running{ }, queued{ }, waiting{ }, attention{ };
 			for (const auto& job : Host.imports().Jobs) {
 				running += job.State == import_state::running || job.State == import_state::stopping;
 				queued += job.State == import_state::queued;
+				waiting += job.State == import_state::queued && job.waits_for_captions() && Host.imports().CaptionRetryAt;
 				attention += job.resumable();
 			}
 			QStringList parts{ tr("Imports") };
 			if (running) {
 				parts << tr("1 running");
 			}
-			if (queued) {
-				parts << tr("%1 queued").arg(queued);
+			if (queued > waiting) {
+				parts << tr("%1 queued").arg(queued - waiting);
+			}
+			if (waiting) {
+				parts << tr("%1 waiting").arg(waiting);
 			}
 			if (attention) {
 				parts << tr("%1 to review").arg(attention);

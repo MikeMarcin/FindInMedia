@@ -142,6 +142,14 @@ int main()
 			  .Cues
 		  == track.Cues);
 	using fim::source_kind;
+	fim::caption_retry retry;
+	for (const auto delay : { 15, 30, 60, 120, 240, 480, 480, 480 }) {
+		retry.throttle(123);
+		CHECK(retry.At == 123 + delay * 60'000);
+		CHECK(!retry.exhausted());
+	}
+	retry.throttle(123);
+	CHECK(retry.exhausted());
 	CHECK(fim::plan_youtube_source("https://youtu.be/abcdefghijk?t=8").Url == "https://www.youtube.com/watch?v=abcdefghijk");
 	CHECK(fim::plan_youtube_source("https://www.youtube.com/watch?v=abcdefghijk&list=PLfixture")
 			  .Kind

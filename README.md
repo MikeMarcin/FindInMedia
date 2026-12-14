@@ -179,13 +179,21 @@ progress. Percentages estimate scanning and verification work. Select an
 counts are separate. A rate limit can leave many captions waiting even if
 only one request failed.
 
-- **Pause import** saves completed work. **Resume unfinished** reuses saved
-  pages and continues the original selection. Quitting the app stops work.
-  After reopening, explicitly resume the paused requests you want to run.
-- If YouTube returns HTTP 429, wait before resuming. Further caption requests
-  and queued YouTube imports wait while the current chess pass and local files
-  can continue. **Continue queue** releases waiting sources. Use **Resume
-  captions only** to leave chess analysis alone.
+- Keep FindInMedia open and the computer awake for unattended imports. If
+  you quit, running and queued YouTube imports continue from saved pages when
+  you reopen the app. **Pause import** keeps a request paused across restarts.
+  **Resume unfinished** continues the original selection. File imports,
+  maintenance and older batches recovered without queue history wait for you.
+- If YouTube returns HTTP 429 on a caption request, **Imports** shows when
+  the app will try again. **Rate limited** identifies the rejected request.
+  **Waiting** means a caption is still in line. The app spaces out caption
+  requests and retries after 15, 30, 60, 120 and 240 minutes, then at
+  eight-hour intervals, up to eight retries. These are app delays. YouTube
+  decides when access returns. **Retry now** is optional.
+- Chess scans and local files can still run during the wait. The app can
+  retry captions during a scan or return for a captions-only pass later.
+  Published positions stay searchable. If retries run out or access is denied,
+  review **Issues**. **Resume captions only** keeps chess results unchanged.
 - For a full chess index, select **Free space…** in the storage issue or
   **Index settings…** to raise the limit. After cleanup, select the original
   import and choose **Resume unfinished**. For an exhausted analysis time
@@ -224,7 +232,9 @@ requires an explicit selection, limit or `--all`. Whole-source imports stream
 successive 50-video batches, with a separate checkpoint for each batch. A watch URL with a playlist defaults to
 the video; choose the playlist checkbox or `--playlist` explicitly. Caption jobs
 retain the 90-second single-video limits; batches admit at most 200 selections and
-120 minutes of cumulative execution across resume. Availability depends on the
+120 minutes of cumulative execution across resume. Time waiting for a caption
+retry does not use that budget. The CLI returns on a rate limit so scripts can
+schedule their own retries. Availability depends on the
 video's captions and the service. The source catalog is bound to its Qt library
 folder; moving it alone to another folder is rejected.
 
@@ -244,6 +254,17 @@ media access. Supply only sources you are authorized to index.
 Chess analysis publishes consecutive ten-minute intervals on the original
 video timeline, including the final partial interval. Reimporting a previous
 ten-minute scan continues from the published end if the video bytes match.
+Earlier versions rounded video durations. The app accepts a one-millisecond
+difference with an identical file hash and keeps the original timeline.
+
+A decoding and board recognition step has 30 seconds, with a separate
+15-second limit for a silent decoder. Indexing retries a slow step in
+smaller ranges starting at the last saved frame. The two-hour processing
+budget applies separately to each section, regardless of video length.
+Older timeout messages can refer to either timer. Use **Resume unfinished**
+for a paused scan. If a video still fails verification, check that you have
+the same file as before.
+
 An explicit CLI `--clip-ms` still restricts the requested duration. Native
 indexing allows inputs up to 5 GiB, reserves 2 GiB of free space and bounds
 the chess database at 4 GiB by default. In **Settings → Library & tools**,

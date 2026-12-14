@@ -324,7 +324,7 @@ namespace fim {
 	caption_batch run_caption_batch(source_catalog& aCatalog, library& aLibrary, caption_batch aBatch,
 									std::stop_token                           aStop,
 									std::function<void(const caption_batch&)> aProgress,
-									std::string                               aProgram)
+									std::string aProgram, bool aRetryOnly)
 	{
 		constexpr std::int64_t maximum    = 120 * 60 * 1000;
 		auto                   checkpoint = [&] {
@@ -335,7 +335,8 @@ namespace fim {
 		};
 		checkpoint();
 		for (auto& item : aBatch.Items) {
-			if (item.State == "imported" || item.State == "skipped") {
+			if (item.State == "imported" || item.State == "skipped"
+				|| (aRetryOnly && item.State == "failed" && !item.Error.starts_with("HTTP Error 429"))) {
 				continue;
 			}
 			if (aStop.stop_requested()) {

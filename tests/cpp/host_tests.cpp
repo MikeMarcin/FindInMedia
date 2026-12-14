@@ -13,6 +13,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -369,8 +370,10 @@ private slots:
 			QVERIFY(inspected);
 			QCOMPARE(host.imports().Jobs.size(), confirmed ? 1U : 0U);
 		}
-		QTRY_COMPARE(host.imports().Jobs.front().State, fim::import_state::complete);
-		QVERIFY(host.imports().Jobs.front().DiscardEvidence);
+		const auto& cleanupJob = host.imports().Jobs.front();
+		QTRY_VERIFY(cleanupJob.State == fim::import_state::complete || cleanupJob.State == fim::import_state::attention);
+		QVERIFY2(cleanupJob.State == fim::import_state::complete, cleanupJob.Message.c_str());
+		QVERIFY(cleanupJob.DiscardEvidence);
 		dialog->reject();
 		if (fixture.isEmpty()) {
 			QVERIFY(!QFileInfo::exists(path));
@@ -1016,8 +1019,9 @@ private slots:
 		fim::host host(data);
 		QTRY_VERIFY(host.imports().Ready);
 		QCOMPARE(host.imports().Jobs.size(), 3U);
+		QTRY_VERIFY(!host.imports().Jobs.front().Current.ActiveCaption.empty());
 		for (const auto& job : host.imports().Jobs) {
-			QCOMPARE(job.State, fim::import_state::paused);
+			QCOMPARE(job.State, &job == &host.imports().Jobs.front() ? fim::import_state::running : fim::import_state::queued);
 			QVERIFY(job.Request.All && job.Request.Chess && job.Request.IncludeTabs);
 		}
 		QVERIFY(host.imports().Warning.empty());
@@ -1109,9 +1113,11 @@ private slots:
 			host.resume_import(firstId);
 			host.resume_import(secondId);
 			host.resume_import(secondId);
-			QTRY_VERIFY(host.imports().YouTubePaused);
+			QTRY_VERIFY(host.imports().CaptionRetryAt);
 			QCOMPARE(jobs.size(), 3U);
-			QCOMPARE(jobs[1].State, fim::import_state::attention);
+			QTRY_COMPARE(jobs[1].State, fim::import_state::queued);
+			QCOMPARE(jobs[1].Request.Retry.Attempts, 1);
+			QVERIFY(jobs[1].Request.CaptionsOnly);
 			QCOMPARE(jobs[1].Current.Id, oldBatch);
 			QCOMPARE(jobs[1].issues().size(), 1U);
 			QCOMPARE(jobs[2].State, fim::import_state::queued);
@@ -1121,12 +1127,12 @@ private slots:
 			qunsetenv("FIM_FIXTURE_429");
 			host.continue_youtube_queue();
 			QTRY_COMPARE(jobs[2].State, fim::import_state::complete);
-			host.resume_import(firstId);
-			QTRY_COMPARE(jobs.back().State, fim::import_state::complete);
-			QCOMPARE(jobs.back().Id, firstId);
-			QCOMPARE(jobs.back().Current.Id, oldBatch);
-			QVERIFY(jobs.back().issues().empty());
-			QCOMPARE(jobs.back().Current.Items.front().State, std::string("skipped"));
+			QCOMPARE(jobs[1].State, fim::import_state::complete);
+			QCOMPARE(jobs[1].Id, firstId);
+			QCOMPARE(jobs[1].Current.Id, oldBatch);
+			QVERIFY(jobs[1].issues().empty());
+			QCOMPARE(jobs[1].Current.Items.front().State, std::string("imported"));
+			QCOMPARE(jobs[2].Current.Items.front().State, std::string("skipped"));
 			host.dismiss_import(firstId);
 			QCOMPARE(jobs.size(), 3U);
 		}
@@ -1134,6 +1140,137 @@ private slots:
 		QTRY_VERIFY(host.imports().Ready);
 		QCOMPARE(host.imports().Jobs.size(), 3U);
 		QVERIFY(host.imports().Warning.empty());
+	}
+	void unattended_queue()
+	{
+		QTemporaryDir directory;
+		const auto    data    = directory.filePath("data");
+		const auto    oldPath = qgetenv("PATH");
+		const auto    restore = qScopeGuard([&] {
+			qputenv("PATH", oldPath);
+			qunsetenv("FIM_FIXTURE_429");
+			qunsetenv("FIM_FIXTURE_EVENTS");
+			qunsetenv("FIM_FIXTURE_SLOW_VIDEO");
+		});
+		const auto    tool    = directory.filePath("yt-dlp");
+		QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/../cpp/youtube_fixture.py", tool));
+		QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+		qputenv("PATH", directory.path().toUtf8() + ":" + oldPath);
+		auto       one    = fim::resolve_youtube_source("https://www.youtube.com/@first");
+		auto       two    = fim::resolve_youtube_source("https://www.youtube.com/@second");
+		const auto first  = one.Entries.front().Source.Url;
+		const auto second = two.Entries[1].Source.Url;
+		const auto events = directory.filePath("events");
+		qputenv("FIM_FIXTURE_EVENTS", events.toUtf8());
+		qputenv("FIM_FIXTURE_429", "yes");
+		const auto calls = [&] {
+			QFile log(events);
+			return log.open(QIODevice::ReadOnly) ? log.readAll() : QByteArray{ };
+		};
+		std::string saved;
+		{
+			fim::host host(data.toStdString());
+			QTRY_VERIFY(host.imports().Ready);
+			QVERIFY(host.import_collection(one, { first }, "en"));
+			QVERIFY(host.import_collection(two, { second }, "en", false, false, true));
+			const auto& jobs = host.imports().Jobs;
+			QTRY_VERIFY(jobs[1].Request.CaptionsOnly);
+			QCOMPARE(jobs[1].State, fim::import_state::queued);
+			QVERIFY(host.imports().CaptionRetryAt > QDateTime::currentMSecsSinceEpoch());
+			QCOMPARE(jobs[0].Request.Retry.Attempts, 1);
+			QCOMPARE(jobs[1].Request.Retry.Attempts, 0);
+			QCOMPARE(jobs[1].Current.Items.front().State, std::string("pending"));
+			QCOMPARE(jobs[1].Current.Items.front().ChessState, std::string("failed"));
+			saved = jobs[1].Current.ChessBatch;
+			QVERIFY(!saved.empty());
+			QCOMPARE(calls(), QByteArray("caption\nvideo\n"));
+			if (qEnvironmentVariableIsSet("FIM_CAPTURE_RECOVERY")) {
+				fim::qt::window window(host);
+				window.setAttribute(Qt::WA_DontShowOnScreen);
+				window.show();
+				window.findChild<QAction*>("showImportsAction")->trigger();
+				auto* dialog = window.findChild<QDialog*>("importsWindow");
+				QVERIFY(dialog);
+				QTest::qWait(100);
+				QVERIFY(dialog->grab().save(qEnvironmentVariable("FIM_CAPTURE_RECOVERY") + "-waiting.png"));
+			}
+		}
+		// Move just the disposable history deadlines forward. No user action
+		// should be necessary after relaunch, even while an entry is waiting.
+		const auto due = [&](int aAttempts, int aDelay) {
+			QFile file(data + "/imports.json");
+			QVERIFY(file.open(QIODevice::ReadOnly));
+			auto history = QJsonDocument::fromJson(file.readAll()).object();
+			file.close();
+			auto jobs = history.value("jobs").toArray();
+			QCOMPARE(jobs.size(), 2);
+			for (qsizetype i = 0; i < jobs.size(); ++i) {
+				auto row = jobs.at(i).toObject();
+				QVERIFY(row.value("auto_resume").toBool());
+				QVERIFY(row.value("retry_at").toInteger() > 0);
+				row.insert("retry_at", QDateTime::currentMSecsSinceEpoch() + aDelay);
+				row.insert("rate_limits", aAttempts);
+				jobs[i] = row;
+			}
+			history.insert("jobs", jobs);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			QVERIFY(file.write(QJsonDocument(history).toJson()) > 0);
+		};
+		due(1, 600);
+		qunsetenv("FIM_FIXTURE_429");
+		{
+			fim::host host(data.toStdString());
+			QTRY_VERIFY(host.imports().Ready);
+			const auto& jobs = host.imports().Jobs;
+			QCOMPARE(jobs.front().State, fim::import_state::queued);
+			QTRY_COMPARE(jobs.front().State, fim::import_state::complete);
+			QTRY_COMPARE(jobs.back().State, fim::import_state::attention);
+			QCOMPARE(jobs.back().Current.ChessBatch, saved);
+			QCOMPARE(jobs.back().Current.Items.front().State, std::string("imported"));
+			QCOMPARE(jobs.back().Current.Items.front().ChessState, std::string("failed"));
+			QVERIFY(!host.imports().CaptionRetryAt);
+			QCOMPARE(calls(), QByteArray("caption\nvideo\ncaption\ncaption\n"));
+		}
+		// The caption writer can also wake during a long scan. An access
+		// denial for the video stays visible after the caption succeeds.
+		qputenv("FIM_FIXTURE_SLOW_VIDEO", "yes");
+		std::stop_source    stop;
+		fim::source_catalog catalog(directory.filePath("youtube-sources.sqlite").toStdString());
+		fim::library        library(directory.filePath("library.sqlite3").toStdString());
+		fim::media_request  request{ one, { first }, "en", false, false, true };
+		request.Background = true;
+		request.Retry.At   = QDateTime::currentMSecsSinceEpoch() + 500;
+		const auto result  = fim::import_media(directory.path().toStdString(), catalog, library, request, stop.get_token(), [](const auto&, const auto&) { });
+		QCOMPARE(result.Completed, 1);
+		QCOMPARE(result.ChessFailed, 1);
+		QVERIFY(!result.Limited);
+		QVERIFY(calls().endsWith("video\ncaption\n"));
+
+		// Replay complete earlier pages without clearing the final attempt's
+		// retry counter. A prior permanent caption failure must not run again.
+		qputenv("FIM_FIXTURE_429", "yes");
+		one.HasMore          = true;
+		auto prior           = fim::create_caption_batch(catalog, one, { first, second }, "en", false);
+		prior.Items[0].State = "imported";
+		prior.Items[1].State = "failed";
+		prior.Items[1].Error = "HTTP Error 403. YouTube denied access.";
+		catalog.save_batch(prior);
+		auto later     = one;
+		later.HasMore  = false;
+		later.Offset   = 50;
+		later.Snapshot = "second-page";
+		later.Entries.resize(1);
+		later.Entries.front().Source = fim::plan_youtube_source("https://youtu.be/secondpage0");
+		auto               pending   = fim::create_caption_batch(catalog, later, { later.Entries.front().Source.Url }, "en", false);
+		fim::media_request limited{ one, { }, "en", false, true };
+		limited.Background     = true;
+		limited.Retry.Attempts = fim::caption_retry::Maximum;
+		limited.Checkpoints    = { { one.Source.Url, 0, prior.Id, { } }, { one.Source.Url, 50, pending.Id, { } } };
+		fim::caption_retry finalRetry;
+		const auto         before = calls();
+		const auto         last   = fim::import_media(directory.path().toStdString(), catalog, library, limited, { }, [&](const auto& aPage, const auto&) { finalRetry = aPage.Retry; });
+		QVERIFY(last.Limited && finalRetry.exhausted());
+		QCOMPARE(calls(), before + "caption\n");
 	}
 	void recovered_imports()
 	{
@@ -1157,7 +1294,7 @@ private slots:
 					: i < 25                                                    ? "HTTP Error 403. YouTube denied access. Check availability and update yt-dlp."
 					: i == 25                                                   ? "source_changed"
 																				: "decoder_timeout";
-				rows.append(QJsonObject{ { "id", QUuid::createUuid().toString(QUuid::WithoutBraces) }, { "remote", true }, { "state", i < 27 ? "failed" : "skipped" }, { "error_code", "extracting-failed" }, { "error", i < 27 ? reason : "already_published" }, { "source", QString::fromStdString(entry.Source.Url) }, { "membership", QJsonObject{ { "kind", "channel" }, { "url", QString::fromStdString(page.Source.Url) }, { "snapshot", "frozen" } } } });
+				rows.append(QJsonObject{ { "id", QUuid::createUuid().toString(QUuid::WithoutBraces) }, { "remote", true }, { "state", i < 27 ? "failed" : "skipped" }, { "error_code", i >= 16 && i < 22 ? "analysis-time-limit" : "extracting-failed" }, { "error", i < 27 ? reason : "already_published" }, { "source", QString::fromStdString(entry.Source.Url) }, { "membership", QJsonObject{ { "kind", "channel" }, { "url", QString::fromStdString(page.Source.Url) }, { "snapshot", "frozen" } } } });
 			}
 			auto batch                = fim::create_caption_batch(catalog, page, selected, "en", false);
 			batch.Items.front().State = "failed";
@@ -1173,6 +1310,31 @@ private slots:
 			auto mismatch          = batch;
 			mismatch.Page.Snapshot = "different";
 			QVERIFY(!fim::restore_chess_page(data, id.toStdString(), mismatch));
+			// The old wall error is ambiguous. Only a marked cumulative limit
+			// should recommend importing the video again.
+			auto oldRows = rows;
+			auto oldRow  = oldRows[16].toObject();
+			oldRow.insert("error_code", "extracting-failed");
+			oldRows[16] = oldRow;
+			oldRow      = oldRows[17].toObject();
+			oldRow.insert("error", "decoder_step_timeout");
+			oldRows[17] = oldRow;
+			QVERIFY(file.open(QIODevice::ReadOnly));
+			const auto original = file.readAll();
+			file.close();
+			auto legacy = QJsonDocument::fromJson(original).object();
+			legacy.insert("videos", oldRows);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write(QJsonDocument(legacy).toJson());
+			file.close();
+			auto oldBatch = batch;
+			QVERIFY(fim::restore_chess_page(data, id.toStdString(), oldBatch));
+			QVERIFY(oldBatch.Items[16].ChessError.find("saved checkpoint") != std::string::npos);
+			QVERIFY(oldBatch.Items[17].ChessError.find("30-second") != std::string::npos);
+			QVERIFY(oldBatch.Items[18].ChessError == fim::chess_time_limit);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write(original);
+			file.close();
 			// Replay a full completed checkpoint. Its result exceeds the small progress event limit.
 			const auto finishedId  = QUuid::createUuid().toString(QUuid::WithoutBraces);
 			const auto finishedDir = directory.filePath("chess-index-jobs/" + finishedId);
@@ -1265,17 +1427,27 @@ private slots:
 		QVERIFY(!saved.empty());
 		dialog->findChild<QPushButton*>("resumeCaptions")->click();
 		QCOMPARE(jobs.front().State, fim::import_state::running);
-		QTRY_COMPARE(jobs.front().State, fim::import_state::attention);
+		QTRY_COMPARE(jobs.front().State, fim::import_state::queued);
 		QCOMPARE(jobs.front().Current.ChessBatch, saved);
 		QCOMPARE(jobs.front().issues().size(), 6U);
 		QVERIFY(jobs.front().Message.find("23 ready, 27 failed") != std::string::npos);
-		QVERIFY(host.imports().YouTubePaused);
+		QVERIFY(host.imports().CaptionRetryAt);
+		issues->setCurrentIndex(issues->model()->index(0, 0));
+		QVERIFY(advice->text().contains("automatically"));
+		QVERIFY(dialog->findChild<QLabel*>("queueWarning")->text().contains("Automatic retry"));
+		if (qEnvironmentVariableIsSet("FIM_CAPTURE_RECOVERY")) {
+			dialog->resize(970, 650);
+			fim::qt::apply_theme(fim::qt::theme_mode::dark);
+			QTest::qWait(100);
+			QVERIFY(dialog->grab().save(qEnvironmentVariable("FIM_CAPTURE_RECOVERY") + "-retry.png"));
+		}
+		host.pause_import(jobs.front().Id);
 		issues->setCurrentIndex(issues->model()->index(2, 0));
 		auto* retry = dialog->findChild<QPushButton*>("retryTimeLimit");
 		QVERIFY(retry && retry->isVisible() && retry->text().contains("6 videos"));
 		retry->click();
 		QCOMPARE(jobs.size(), 2U);
-		QCOMPARE(jobs.back().State, fim::import_state::queued);
+		QCOMPARE(jobs.back().State, fim::import_state::running);
 		const auto& next = jobs.back().Request;
 		QVERIFY(next.Chess && !next.All && !next.Refresh && next.Checkpoints.empty());
 		QCOMPARE(next.Selected.size(), 6U);
@@ -1321,6 +1493,8 @@ private slots:
 		batch.Items[3].ChessDetail   = "Downloading · 18 MiB";
 		fim::import_queue queue;
 		queue.Ready = true;
+		batch.Retry.throttle(QDateTime::currentMSecsSinceEpoch());
+		queue.CaptionRetryAt = batch.Retry.At;
 		fim::import_job job;
 		job.Id               = "one";
 		job.Title            = "The Endgame Workshop";
@@ -1346,9 +1520,12 @@ private slots:
 		auto* progress = dialog.findChild<QProgressBar*>("youtubeProgress");
 		QVERIFY(progress->isVisible());
 		QCOMPARE(progress->value(), 2378);
-		QVERIFY(dialog.findChild<QLabel*>("importSummary")->text().contains("429"));
+		QVERIFY(dialog.findChild<QLabel*>("queueWarning")->text().contains("429"));
+		QVERIFY(dialog.findChild<QLabel*>("queueWarning")->text().contains("Automatic retry"));
+		QVERIFY(dialog.findChild<QLabel*>("importSummary")->text().contains("Indexing chess"));
 		auto* videos = dialog.findChild<QTableView*>("importVideos");
-		QCOMPARE(videos->model()->index(8, 1).data().toString(), QString("Paused"));
+		QCOMPARE(videos->model()->index(0, 1).data().toString(), QString("Rate limited"));
+		QCOMPARE(videos->model()->index(8, 1).data().toString(), QString("Waiting"));
 		QVERIFY(videos->model()->index(2, 2).data().toString().contains("37%"));
 		auto* issues = dialog.findChild<QTableView*>("importProblems");
 		QCOMPARE(issues->model()->rowCount(), 2);

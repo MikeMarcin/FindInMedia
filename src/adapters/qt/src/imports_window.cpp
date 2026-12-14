@@ -69,10 +69,14 @@ namespace fim::qt {
 				}
 			}
 		};
+		QString retry_time(std::int64_t aTime)
+		{
+			return QLocale().toString(QDateTime::fromMSecsSinceEpoch(aTime), "ddd HH:mm");
+		}
 		QString state_label(const import_job& aJob, bool aHold)
 		{
 			switch (aJob.State) {
-			case import_state::queued:    return aHold && aJob.youtube() ? tr("Waiting for YouTube") : tr("Queued");
+			case import_state::queued:    return aHold && aJob.waits_for_captions() ? tr("Waiting for captions") : tr("Queued");
 			case import_state::running:   return tr("Running");
 			case import_state::stopping:  return tr("Pausing…");
 			case import_state::paused:    return tr("Paused");
@@ -164,7 +168,7 @@ namespace fim::qt {
 		{
 			const auto reason = q(aIssue.Reason);
 			if (reason.contains("429")) {
-				return tr("YouTube rate limit (HTTP 429)");
+				return tr("Waiting for captions (HTTP 429)");
 			}
 			if (reason.contains("403")) {
 				return tr("YouTube denied access (HTTP 403)");
@@ -175,11 +179,11 @@ namespace fim::qt {
 			if (reason.contains("two-hour")) {
 				return tr("Analysis time limit reached");
 			}
-			if (reason.contains("changed since")) {
-				return tr("Video changed");
+			if (reason.startsWith("The saved video")) {
+				return tr("Video verification failed");
 			}
 			if (reason.contains("timed out")) {
-				return tr("Video decoding timed out");
+				return tr("Processing timed out");
 			}
 			return reason.section(". ", 0, 0);
 		}
@@ -191,8 +195,11 @@ namespace fim::qt {
 			if (aItem.State == "skipped") {
 				return tr("Saved");
 			}
-			if (aItem.Error.starts_with("HTTP Error 429") || (aItem.State == "pending" && aPaused)) {
-				return tr("Paused");
+			if (aItem.Error.starts_with("HTTP Error 429")) {
+				return tr("Rate limited");
+			}
+			if (aItem.State == "pending" && aPaused) {
+				return tr("Waiting");
 			}
 			if (aItem.State == "failed") {
 				return tr("Failed");
@@ -232,7 +239,7 @@ namespace fim::qt {
 		host&               Host;
 		QListView*          List;
 		QStandardItemModel* Sources;
-		QLabel *            Summary, *Title, *Meta, *Message, *Warning, *Counts, *Advice, *Empty;
+		QLabel *            Summary, *Title, *Meta, *Message, *Warning, *Counts, *Advice, *AdviceTitle, *Empty;
 		QWidget *           Details, *Activity;
 		QSplitter*          Split;
 		QTabWidget*         Tabs;
@@ -279,7 +286,7 @@ namespace fim::qt {
 			auto* notice = new QHBoxLayout;
 			Warning      = label(&Dialog);
 			Warning->setObjectName("queueWarning");
-			Continue = new quiet_button(tr("Continue queue"), &Dialog);
+			Continue = new quiet_button(tr("Retry now"), &Dialog);
 			Continue->setObjectName("continueQueue");
 			notice->addWidget(Warning, 1);
 			notice->addWidget(Continue);
@@ -301,7 +308,7 @@ namespace fim::qt {
 			List->setModel(Sources);
 			List->setUniformItemSizes(true);
 			List->setEditTriggers(QAbstractItemView::NoEditTriggers);
-			List->setMinimumWidth(List->fontMetrics().horizontalAdvance(tr("Waiting for YouTube")) + 48);
+			List->setMinimumWidth(List->fontMetrics().horizontalAdvance(tr("Waiting for captions")) + 48);
 			enable_row_accessibility(List);
 			side->addWidget(List, 1);
 			Remove = new quiet_button(tr("Remove from list"), sidebar);
@@ -360,12 +367,12 @@ namespace fim::qt {
 			Problems->setObjectName("importProblems");
 			issues->addWidget(Problems, 5);
 			auto* recovery = new QHBoxLayout;
-			auto* subtitle = new QLabel(tr("How to fix it"), issuePage);
-			style_heading(subtitle);
+			AdviceTitle    = new QLabel(tr("How to fix it"), issuePage);
+			style_heading(AdviceTitle);
 			Compact = new quiet_button(tr("Free space…"), issuePage);
 			Compact->setObjectName("compactChess");
 			Compact->setToolTip(tr("Compact the index or remove frame data from completed imports."));
-			recovery->addWidget(subtitle, 1);
+			recovery->addWidget(AdviceTitle, 1);
 			Storage = new quiet_button(tr("Index settings…"), issuePage);
 			Storage->setObjectName("indexSettings");
 			Storage->setEnabled(aStorage != nullptr);
@@ -440,7 +447,7 @@ namespace fim::qt {
 					const auto& jobs = Host.imports().Jobs;
 					auto        job  = std::ranges::find(jobs, aCurrent.data(Qt::UserRole).toString().toStdString(), &import_job::Id);
 					if (job != jobs.end()) {
-						details(*job, Host.imports().YouTubePaused);
+						details(*job, Host.imports().CaptionRetryAt);
 					}
 				}
 			});
@@ -458,8 +465,19 @@ namespace fim::qt {
 			const auto  reason    = q(issue.Reason);
 			const bool  throttled = reason.contains("429");
 			const bool  full      = reason.startsWith("The chess index is full") || reason.startsWith("The chess index or disk is full");
+			const auto& jobs      = Host.imports().Jobs;
+			const auto  job       = std::ranges::find(jobs, Selected, &import_job::Id);
+			AdviceTitle->setText(throttled ? tr("What happens next") : tr("How to fix it"));
 			if (throttled) {
-				Advice->setText(tr("Wait before resuming. YouTube limited requests. The count includes videos still waiting for captions. Saved chess positions remain searchable."));
+				const bool automatic = job != jobs.end() && (job->State == import_state::queued || job->State == import_state::running) && !job->Request.Retry.exhausted();
+				auto       action    = automatic ? tr("FindInMedia will retry automatically.") : tr("Wait before resuming captions.");
+				if (automatic && job->Request.Retry.Attempts) {
+					action += " " + tr("Retry %1 of %2 is next.").arg(job->Request.Retry.Attempts).arg(caption_retry::Maximum);
+				}
+				if (job != jobs.end() && job->Request.Chess) {
+					action += " " + tr("Saved chess positions remain searchable.");
+				}
+				Advice->setText(action);
 			} else if (full) {
 				Advice->setText(tr("The index limit is %1 GiB. Free space by removing frame data or raise the limit in Index settings. Keep at least 2 GiB free, then resume this import.").arg(Host.settings().Values.ChessIndexGiB));
 			} else {
@@ -467,9 +485,7 @@ namespace fim::qt {
 			}
 			Compact->setVisible(full);
 			Storage->setVisible(full && Storage->isEnabled());
-			const auto& jobs       = Host.imports().Jobs;
-			const auto  job        = std::ranges::find(jobs, Selected, &import_job::Id);
-			const auto  retryCount = issue.Reason == chess_time_limit && job != jobs.end() ? job->timed_out_videos().size() : 0;
+			const auto retryCount = issue.Reason == chess_time_limit && job != jobs.end() ? job->timed_out_videos().size() : 0;
 			RetryTimedOut->setVisible(retryCount && retryCount == issue.Count);
 			RetryTimedOut->setText(retryCount == 1 ? tr("Import this video again") : tr("Import %1 videos again").arg(retryCount));
 			QStringList titles;
@@ -487,21 +503,24 @@ namespace fim::qt {
 
 		void show_page(const import_job& aJob, bool aRunning)
 		{
-			const auto& page   = aJob.Current;
-			const bool  chess  = std::ranges::any_of(page.Items, [](const auto& aItem) { return !aItem.ChessState.empty(); });
-			const bool  paused = aJob.Limited || page.CaptionsPaused;
+			const auto& page       = aJob.Current;
+			const bool  chess      = std::ranges::any_of(page.Items, [](const auto& aItem) { return !aItem.ChessState.empty(); });
+			const bool  paused     = aJob.Limited || page.CaptionsPaused;
+			const bool  countChess = chess && !aJob.Request.CaptionsOnly;
 			Videos->setColumnHidden(2, !chess);
 			resize_rows(Videos, page.Items.size());
 			int ready{ }, failed{ }, active{ }, amount{ }, row{ };
 			for (const auto& item : page.Items) {
 				const auto  title    = q(item.Entry.Title).simplified();
-				const auto& state    = chess ? item.ChessState : item.State;
-				const bool  fetching = !chess && !page.ActiveCaption.empty() && page.ActiveCaption == item.Entry.Source.Url;
+				const auto& state    = countChess ? item.ChessState : item.State;
+				const bool  fetching = !page.ActiveCaption.empty() && page.ActiveCaption == item.Entry.Source.Url;
 				const auto  caption  = fetching ? tr("Fetching") : caption_state(item, paused || !aRunning);
 				auto        detail   = q(item.ChessDetail);
 				if (state == "done" || state == "skipped" || state == "imported") {
 					++ready;
 					amount += 1000;
+				} else if (!countChess && item.Error.starts_with("HTTP Error 429")) {
+					// This item is waiting alongside the unattempted requests.
 				} else if (state == "failed") {
 					++failed;
 					amount += 1000;
@@ -510,7 +529,7 @@ namespace fim::qt {
 					detail = aRunning && state == "queued" ? tr("Queued") : tr("Paused");
 				} else if (active < static_cast<int>(Active.size())) {
 					auto&      video = Active[static_cast<std::size_t>(active++)];
-					const auto value = item.ChessProgress;
+					const auto value = countChess ? item.ChessProgress : -1;
 					video.Name->setText(title);
 					video.Bar->setAccessibleName(tr("Progress for %1").arg(title));
 					video.Bar->setRange(0, value < 0 ? 0 : 1000);
@@ -519,10 +538,13 @@ namespace fim::qt {
 						amount += value;
 						detail += tr(" · %1%").arg(value / 10);
 					}
-					video.Detail->setText(chess ? detail : tr("Fetching captions"));
+					video.Detail->setText(countChess ? detail : tr("Fetching captions"));
 				}
 				cell(Videos, row, 0, title);
 				cell(Videos, row, 1, caption, q(item.Error));
+				if (!countChess && chess) {
+					detail = item.ChessState == "failed" ? tr("Failed · %1").arg(q(item.ChessError).section(". ", 0, 0)) : q(item.ChessDetail);
+				}
 				cell(Videos, row++, 2, detail, q(item.ChessError));
 			}
 			for (std::size_t index = 0; index < Active.size(); ++index) {
@@ -564,12 +586,15 @@ namespace fim::qt {
 			}
 			Meta->setText(info.join("  ·  "));
 			const auto message = q(aJob.Message);
-			if (queued) {
-				Message->setText(aHold && aJob.youtube() ? tr("Waiting for you to continue the YouTube queue.") : tr("Starts automatically when the previous import finishes."));
+			if (queued && aHold && aJob.waits_for_captions() && !aJob.Current.Items.empty()) {
+				const auto limited = std::ranges::count_if(aJob.Current.Items, [](const auto& aItem) { return aItem.Error.starts_with("HTTP Error 429"); });
+				const auto pending = std::ranges::count(aJob.Current.Items, "pending", &batch_item::State);
+				Message->setText(tr("Captions on this page · %1 rate limited · %2 waiting to start").arg(limited).arg(pending));
+			} else if (queued) {
+				Message->setText(aHold && aJob.waits_for_captions() ? tr("Caption requests will start automatically after the wait.") : tr("Starts automatically when the previous import finishes."));
 			} else if (running && !aJob.Current.Items.empty()) {
-				const auto chess = std::ranges::any_of(aJob.Current.Items, [](const auto& aItem) { return !aItem.ChessState.empty(); });
-				Message->setText(aJob.Limited ? tr("YouTube paused captions (HTTP 429). Chess analysis can continue.") : chess ? tr("Indexing chess positions")
-																															   : tr("Importing captions"));
+				const bool chess = std::ranges::any_of(aJob.Current.Items, [](const auto& aItem) { return aItem.ChessState == "extracting" || aItem.ChessState == "acquiring"; });
+				Message->setText(chess ? tr("Indexing chess positions") : tr("Importing captions"));
 			} else {
 				Message->setText(message.section('\n', 0, 0));
 			}
@@ -651,7 +676,7 @@ namespace fim::qt {
 				if (job.State == import_state::queued) {
 					ordered.push_back(&job);
 					++queued;
-					waiting += job.youtube() && aQueue.YouTubePaused;
+					waiting += job.waits_for_captions() && aQueue.CaptionRetryAt;
 				}
 			}
 			for (auto it = aQueue.Jobs.rbegin(); it != aQueue.Jobs.rend(); ++it) {
@@ -664,16 +689,21 @@ namespace fim::qt {
 			if (running) {
 				summary << tr("1 running");
 			}
-			if (queued) {
-				summary << tr("%1 queued").arg(queued);
+			if (queued > waiting) {
+				summary << tr("%1 queued").arg(queued - waiting);
+			}
+			if (waiting) {
+				summary << tr("%1 waiting for captions").arg(waiting);
 			}
 			if (attention) {
 				summary << tr("%1 to review").arg(attention);
 			}
 			Summary->setText(summary.join("   ·   "));
 			auto warning = q(aQueue.Warning);
-			if (waiting) {
-				warning += tr(" YouTube limited requests (HTTP 429). Wait before continuing the queue. Local files can still import.");
+			if (aQueue.CaptionRetryAt && (waiting || std::ranges::any_of(aQueue.Jobs, [](const auto& aJob) {
+											  return aJob.State == import_state::running && aJob.Limited && !aJob.Request.Retry.exhausted();
+										  }))) {
+				warning += tr(" YouTube limited captions (HTTP 429). Automatic retry after %1. Chess and files can continue.").arg(retry_time(aQueue.CaptionRetryAt));
 			}
 			Warning->setVisible(!warning.isEmpty());
 			Warning->setText(warning.trimmed());
@@ -690,8 +720,10 @@ namespace fim::qt {
 					item = new QStandardItem;
 					Sources->setItem(static_cast<int>(i), item);
 				}
-				auto state = state_label(job, aQueue.YouTubePaused);
-				if (job.Created) {
+				auto state = state_label(job, aQueue.CaptionRetryAt);
+				if (job.State == import_state::queued && job.waits_for_captions() && aQueue.CaptionRetryAt) {
+					state = tr("Retry after %1").arg(retry_time(aQueue.CaptionRetryAt));
+				} else if (job.Created) {
 					state += QStringLiteral("  ·  ") + QLocale().toString(QDateTime::fromMSecsSinceEpoch(job.Created), "MMM d, HH:mm");
 				}
 				item->setText(q(job.Title).simplified() + "\n" + state);
@@ -706,7 +738,7 @@ namespace fim::qt {
 				if (List->currentIndex().row() != selected) {
 					List->setCurrentIndex(Sources->index(selected, 0));
 				}
-				details(*ordered[static_cast<std::size_t>(selected)], aQueue.YouTubePaused);
+				details(*ordered[static_cast<std::size_t>(selected)], aQueue.CaptionRetryAt);
 			}
 			Updating = false;
 		}
