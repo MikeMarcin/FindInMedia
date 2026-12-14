@@ -1,0 +1,39 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "scan-recovery",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0046"
+    ],
+    "issues": [
+      "FIM-0046"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "recover-imports",
+      "outcome": "Recover slow scans and deferred captions automatically",
+      "work": [
+        {
+          "issue": "FIM-0046"
+        },
+        {
+          "rfc": "RFC-FIM-0046",
+          "criteria": [
+            "AC01",
+            "AC02",
+            "AC03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Prove bounded recovery and queue progress on synthetic sources.",
+        "Inspect the desktop controls and verify core and development builds."
+      ],
+      "boundary": "Desktop import scheduling, captions, chess indexing, recovery controls, tests and documentation."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}

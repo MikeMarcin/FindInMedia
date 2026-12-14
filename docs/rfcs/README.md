@@ -18,4 +18,5 @@ Live RFCs describe bounded work. Immutable imported packs live in assets; adopte
 | [RFC-FIM-0042 Desktop import](RFC-FIM-0042-import-tools.md) | Auto-Verified | [Plan](plans/import-tools/milestone-plan.json), [verification](plans/import-tools/verification.md) |
 | [RFC-FIM-0043 Video selection, full analysis and progress](RFC-FIM-0043-discover-header.md) | Auto-Verified | [Plan](plans/discover-header/milestone-plan.json), [verification](plans/discover-header/verification.md) |
 | [RFC-FIM-0044 Background imports and recovery](RFC-FIM-0044-import-queue.md) | Auto-Verified | [Plan](plans/import-queue/milestone-plan.json), [import](import-queue.LIVE_IMPORT.md), [verification](plans/import-queue/verification.md) |
+| [RFC-FIM-0046 Unattended import recovery](RFC-FIM-0046-scan-recovery.md) | Proposed | [Plan](plans/scan-recovery/milestone-plan.json), [import](scan-recovery.LIVE_IMPORT.md) |
 | [RFC-FIM-0045 Compact chess indexes](RFC-FIM-0045-compact-index.md) | Auto-Verified | [Plan](plans/compact-index/milestone-plan.json), [import](compact-index.LIVE_IMPORT.md), [verification](plans/compact-index/verification.md) |

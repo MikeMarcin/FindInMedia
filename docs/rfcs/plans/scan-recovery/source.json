@@ -1,0 +1,9 @@
+{
+  "mapping": {
+    "DRAFT-0001": "FIM-0046",
+    "RFC-DRAFT-0001": "RFC-FIM-0046"
+  },
+  "plan_path": "docs/rfcs/plans/scan-recovery/milestone-plan.json",
+  "schema": "implement-rfc.plan-source.v1",
+  "source_sha256": "2991cd6c3cbb9414fe3d068498463cdcc8953275da4df6237e22a7c19c07a663"
+}

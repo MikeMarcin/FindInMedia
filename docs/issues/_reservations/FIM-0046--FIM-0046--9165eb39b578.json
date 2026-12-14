@@ -1,0 +1,10 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0046"
+  ],
+  "reserve_for": "scan-recovery",
+  "purpose": "Recover saved chess scans after step timeouts or duration rounding",
+  "created": "2026-12-14T01:28:34.619271+00:00",
+  "base": "09a5d989905e4dfa1bdc7b430fe50c4841b81576"
+}
