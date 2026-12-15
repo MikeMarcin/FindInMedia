@@ -645,9 +645,9 @@ namespace fim {
 										++summary.Indexed;
 									}
 									if (aUpdate.State == "failed") {
-										summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + aUpdate.Detail.substr(0, 160));
+										summary.Errors.push_back("Chess: " + utf8(input.filename()) + ": " + aUpdate.Detail.substr(0, 160));
 									}
-									const auto message = fmt::format("{} · {}", aUpdate.Detail, utf8(input.filename()));
+									const auto message = fmt::format("{}: {}", aUpdate.Detail, utf8(input.filename()));
 									post(guard, [aTicket, message, amount = aUpdate.Permille](host& aHost) {
 										if (aHost.Impl->Session.current(aTicket)) {
 											aHost.Impl->progress(message, amount);
@@ -655,7 +655,7 @@ namespace fim {
 									});
 								});
 							} catch (const std::exception& e) {
-								summary.Errors.push_back("Chess · " + utf8(input.filename()) + " · " + e.what());
+								summary.Errors.push_back("Chess: " + utf8(input.filename()) + ": " + e.what());
 							}
 							if (aStop.stop_requested()) {
 								throw error("Cancelled");
@@ -703,7 +703,7 @@ namespace fim {
 						if (aStop.stop_requested()) {
 							break;
 						}
-						summary.Errors.push_back(utf8(path(name).filename()) + " · " + e.what());
+						summary.Errors.push_back(utf8(path(name).filename()) + ": " + e.what());
 					}
 				}
 				if (aStop.stop_requested()) {
@@ -721,7 +721,7 @@ namespace fim {
 							message.clear();
 						}
 						if (!message.empty()) {
-							message += " · ";
+							message += ", ";
 						}
 						message += fmt::format("{} chess {} indexed. Open Chess study to search positions.", aSummary.Indexed, aSummary.Indexed == 1 ? "video" : "videos");
 					}

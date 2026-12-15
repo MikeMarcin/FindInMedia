@@ -14,6 +14,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -38,6 +39,7 @@
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
@@ -54,6 +56,14 @@
 class host_tests final : public QObject
 {
 	Q_OBJECT
+	QUrl Opened;
+public slots:
+	void capture(const QUrl& aUrl)
+	{
+		Opened = aUrl;
+	}
+
+private:
 	/// Writes an executable that prints one small solid JPEG, standing in for ffmpeg or curl.
 	static bool write_picture_tool(const QString& aDirectory, const QString& aName, QColor aColour)
 	{
@@ -128,7 +138,7 @@ private slots:
 		mode->setCurrentIndex(1);
 		QVERIFY(!variants->isChecked());
 		QVERIFY(!variants->isEnabled());
-		QVERIFY(variants->toolTip().contains("outside Exact phrase"));
+		QVERIFY(variants->toolTip().contains("not with Exact phrase"));
 		mode->setCurrentIndex(0);
 		query->setText("mips architecture");
 		QVERIFY(!variants->isEnabled());
@@ -527,6 +537,19 @@ private slots:
 		QVERIFY(host.settings().Error.empty());
 		QCOMPARE(host.settings().Values, fim::settings{ });
 		QCOMPARE(fim::qt::current_theme_mode(), theme_mode::system);
+
+		// Words stay readable on the masthead, on its button and under the highlighter in every theme.
+		for (const auto variant : { theme_variant::light, theme_variant::dark, theme_variant::high_contrast_light, theme_variant::high_contrast_dark }) {
+			const auto&  colors = fim::qt::builtin_theme_colors(variant);
+			const bool   high   = variant == theme_variant::high_contrast_light || variant == theme_variant::high_contrast_dark;
+			const double floor  = high ? 7.0 : 4.5;
+			QVERIFY(fim::qt::contrast_ratio(colors.MastheadText, colors.Masthead) >= floor);
+			QVERIFY(fim::qt::contrast_ratio(colors.Trim, colors.Masthead) >= 3.0);
+			QVERIFY(fim::qt::contrast_ratio(colors.BaseText, colors.Marker) >= 4.5);
+			const auto selected = fim::qt::derive_palette(colors).color(QPalette::HighlightedText);
+			QVERIFY(fim::qt::contrast_ratio(selected, colors.Selection) >= 4.5);
+			QVERIFY(fim::qt::contrast_ratio(selected, colors.Marker) >= 4.5);
+		}
 
 		// View > Theme applies to the whole application and saves at once.
 		auto* darkAction = window.findChild<QAction*>("themeAction_dark");
@@ -1382,7 +1405,7 @@ private slots:
 		QCOMPARE(issues->model()->rowCount(), 6);
 		QCOMPARE(issues->model()->index(0, 2).data().toString(), QString("50"));
 		// Library and import history are read by independent workers.
-		QTRY_VERIFY(window.findChild<QLabel*>("emptyState")->text().contains("429"));
+		QTRY_VERIFY(window.findChild<QLabel*>("emptyTitle")->text().contains("429"));
 		auto* advice = dialog->findChild<QLabel*>("importAdvice");
 		QVERIFY(advice->text().contains("Wait"));
 		issues->setCurrentIndex(issues->model()->index(1, 0));
@@ -1790,6 +1813,165 @@ private slots:
 		QVERIFY(!all->isVisible());
 		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 2, 5000);
 		qputenv("PATH", oldPath);
+	}
+	void search_flow()
+	{
+		QTemporaryDir directory;
+		{
+			fim::library library((directory.path() + "/library.sqlite3").toStdString());
+			fim::track   talk;
+			for (int n = 0; n < 12; ++n) {
+				talk.Cues.push_back({ n, n * 4000, n * 4000 + 3000, n % 3 ? "we keep the pieces active and look for a plan that works" : "the Bishop pair is strong here, so the bishop stays" });
+			}
+			library.import_track({ "talk", "Bishop talk", "https://www.youtube.com/watch?v=abcdefghijk" }, talk);
+			library.import_track({ "notes", "Rook notes", "" }, { { { 0, 3000, 4000, "rook endings are drawn" } }, { } });
+		}
+		fim::host       host(directory.path().toStdString());
+		fim::qt::window window(host);
+		window.resize(1240, 800);
+		window.show();
+		window.activateWindow();
+		QTRY_VERIFY_WITH_TIMEOUT(host.settings().Ready, 5000);
+		auto* query      = window.findChild<QLineEdit*>("search");
+		auto* mode       = window.findChild<QComboBox*>("searchMode");
+		auto* results    = window.findChild<QListView*>("results");
+		auto* library    = window.findChild<QListView*>("library");
+		auto* transcript = window.findChild<QTableView*>("transcript");
+		auto* play       = window.findChild<QPushButton*>("openAtTime");
+		auto* empty      = window.findChild<QLabel*>("emptyTitle");
+		auto* anyWord    = window.findChild<QPushButton*>("widenAnyWord");
+		auto* everywhere = window.findChild<QPushButton*>("widenAllMedia");
+		QVERIFY(query && mode && results && library && transcript && play && empty && anyWord && everywhere);
+		QTRY_COMPARE_WITH_TIMEOUT(library->model()->rowCount(), 2, 5000);
+		const auto run = [&](const QString& aText) {
+			query->setText(aText);
+			QTest::keyClick(query, Qt::Key_Return);
+		};
+
+		// A result row is tall enough for its picture: the last line above the next row is the list's own ground.
+		run("bishop");
+		QTRY_VERIFY_WITH_TIMEOUT(results->model()->rowCount() > 1, 5000);
+		const auto second = results->visualRect(results->model()->index(1, 0));
+		const auto grab   = results->viewport()->grab().toImage();
+		const auto ratio  = grab.devicePixelRatio();
+		const auto pixel  = [&](int aX, int aY) { return grab.pixelColor(static_cast<int>(aX * ratio), static_cast<int>(aY * ratio)); };
+		QCOMPARE(pixel(second.left() + 60, second.bottom() - 4), pixel(second.left() + 3, second.bottom() - 4));
+
+		// Down enters the results, Up from the first goes back, Return plays the moment, Escape returns to the words.
+		QTRY_VERIFY_WITH_TIMEOUT(transcript->model()->rowCount() > 0, 5000);
+		query->setFocus();
+		QTRY_VERIFY_WITH_TIMEOUT(query->hasFocus(), 3000);
+		QTest::keyClick(query, Qt::Key_Down);
+		QVERIFY(results->hasFocus());
+		QCOMPARE(results->currentIndex().row(), 0);
+		QTest::keyClick(results, Qt::Key_Down);
+		QCOMPARE(results->currentIndex().row(), 1);
+		QTest::keyClick(results, Qt::Key_Up);
+		QVERIFY(results->hasFocus());
+		QTest::keyClick(results, Qt::Key_Up);
+		QVERIFY(query->hasFocus());
+		QCOMPARE(query->selectedText(), QString("bishop"));
+		Opened.clear();
+		QDesktopServices::setUrlHandler("https", this, "capture");
+		QTest::keyClick(query, Qt::Key_Down);
+		QTest::keyClick(results, Qt::Key_Return);
+		QTRY_VERIFY_WITH_TIMEOUT(Opened.toString().contains("abcdefghijk"), 5000);
+		QDesktopServices::unsetUrlHandler("https");
+		QVERIFY(play->text().startsWith("Play from 00:00:"));
+
+		// The strip under the picture shows every match in the recording: Right and Left walk them and a click goes to one.
+		auto* timeline = window.findChild<QWidget*>("matchTimeline");
+		QVERIFY(timeline && timeline->isVisible());
+		QVERIFY(timeline->accessibleDescription().startsWith(QString::number(results->model()->rowCount()) + " matches"));
+		QTest::mouseClick(timeline, Qt::LeftButton, Qt::NoModifier, QPoint(6, timeline->height() / 2));
+		QTRY_COMPARE_WITH_TIMEOUT(play->text(), QString("Play from 00:00:00"), 5000);
+		const int first = results->currentIndex().row();
+		QTest::keyClick(timeline, Qt::Key_Left);
+		QCOMPARE(results->currentIndex().row(), first);
+		QTest::keyClick(timeline, Qt::Key_Right);
+		QVERIFY(results->currentIndex().row() != first);
+		QTRY_VERIFY_WITH_TIMEOUT(play->text() != QString("Play from 00:00:00"), 5000);
+		QTest::keyClick(timeline, Qt::Key_Left);
+		QCOMPARE(results->currentIndex().row(), first);
+		QTRY_COMPARE_WITH_TIMEOUT(play->text(), QString("Play from 00:00:00"), 5000);
+
+		// The transcript marks the searched word, whatever its case, and keeps every line whole at any width.
+		const auto marked = [&](int aRow) {
+			transcript->selectRow((aRow + 1) % transcript->model()->rowCount());
+			transcript->scrollTo(transcript->model()->index(aRow, 1));
+			const auto area  = transcript->visualRect(transcript->model()->index(aRow, 1));
+			const auto image = transcript->viewport()->grab().toImage();
+			const auto ink   = fim::qt::current_theme_colors().Marker;
+			for (int x = area.left(); x < std::min(area.right(), transcript->viewport()->width()); ++x) {
+				const auto at = image.pixelColor(static_cast<int>(x * image.devicePixelRatio()), static_cast<int>((area.top() + 6) * image.devicePixelRatio()));
+				if (std::abs(at.red() - ink.red()) < 4 && std::abs(at.green() - ink.green()) < 4 && std::abs(at.blue() - ink.blue()) < 4) {
+					return true;
+				}
+			}
+			return false;
+		};
+		QVERIFY(marked(0));
+		QVERIFY(!marked(1));
+		const int wide = transcript->rowHeight(1);
+		window.findChild<QSplitter*>("panes")->setSizes({ 270, 730, 210 });
+		QTRY_VERIFY_WITH_TIMEOUT(transcript->rowHeight(1) > wide, 3000);
+
+		// Nothing found: say where it looked and offer only the ways to widen that apply.
+		run("bishop endings");
+		QTRY_VERIFY_WITH_TIMEOUT(empty->isVisible() && empty->text().contains("bishop endings"), 5000);
+		QVERIFY(anyWord->isVisible() && !everywhere->isVisible());
+		anyWord->click();
+		QCOMPARE(mode->currentText(), QString("Any word"));
+		QTRY_VERIFY_WITH_TIMEOUT(results->model()->rowCount() > 1, 5000);
+		mode->setCurrentIndex(0);
+		run("rook");
+		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 1, 5000);
+		for (int row = 0; row < 2; ++row) {
+			if (library->model()->index(row, 0).data().toString().contains("Bishop talk")) {
+				library->setCurrentIndex(library->model()->index(row, 0));
+			}
+		}
+		QTRY_VERIFY_WITH_TIMEOUT(everywhere->isVisible(), 5000);
+		QVERIFY(empty->text().contains("in Bishop talk"));
+		everywhere->click();
+		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 1, 5000);
+
+		// Captions with no video say so instead of offering a time to play from.
+		QTRY_COMPARE_WITH_TIMEOUT(play->text(), QString("Play"), 5000);
+		QVERIFY(!play->isEnabled() && play->toolTip().contains("No video"));
+		query->setFocus();
+		QTest::keyClick(query, Qt::Key_Escape);
+		QVERIFY(query->text().isEmpty());
+	}
+	void window_layout()
+	{
+		QTemporaryDir          directory;
+		fim::host              host(directory.path().toStdString());
+		fim::qt::window_layout saved;
+		QList<int>             chosen;
+		{
+			fim::qt::window window(host);
+			window.set_on_close([&saved](const fim::qt::window_layout& aLayout) { saved = aLayout; });
+			window.resize(800, 600);
+			window.show();
+			window.findChild<QSplitter*>("panes")->setSizes({ 210, 330, 230 });
+			chosen = window.findChild<QSplitter*>("panes")->sizes();
+			window.close();
+		}
+		QVERIFY(!saved.Geometry.isEmpty() && !saved.Panes.isEmpty());
+		fim::qt::window window(host);
+		window.restore_layout(saved);
+		window.show();
+		QTRY_COMPARE(window.size(), QSize(800, 600));
+		QCOMPARE(window.findChild<QSplitter*>("panes")->sizes(), chosen);
+		window.findChild<QAction*>("resetLayoutAction")->trigger();
+		QTRY_COMPARE(window.size(), QSize(1240, 800));
+		QVERIFY(window.findChild<QSplitter*>("panes")->sizes() != chosen);
+		// Nonsense from a damaged file leaves the window usable at its default size.
+		fim::qt::window other(host);
+		other.restore_layout({ "nonsense", "nonsense" });
+		other.show();
+		QCOMPARE(other.size(), QSize(1240, 800));
 	}
 	void youtube_port()
 	{

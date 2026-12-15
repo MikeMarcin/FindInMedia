@@ -6,6 +6,7 @@
 #include <QCommandLineParser>
 #include <QIcon>
 #include <QMessageBox>
+#include <QSettings>
 
 int main(int argc, char** argv)
 {
@@ -30,6 +31,17 @@ int main(int argc, char** argv)
 		fim::diagnostics::session diagnostics(directory);
 		fim::host                 host(directory);
 		fim::qt::window           window(host);
+		// Beside the library, so a separate --data-dir keeps its own window too.
+		const auto layout = QString::fromStdString(directory) + "/window.ini";
+		{
+			const QSettings stored(layout, QSettings::IniFormat);
+			window.restore_layout({ stored.value("geometry").toByteArray(), stored.value("panes").toByteArray() });
+		}
+		window.set_on_close([layout](const fim::qt::window_layout& aLayout) {
+			QSettings stored(layout, QSettings::IniFormat);
+			stored.setValue("geometry", aLayout.Geometry);
+			stored.setValue("panes", aLayout.Panes);
+		});
 		window.show();
 		return QApplication::exec();
 	} catch (const std::exception& e) {

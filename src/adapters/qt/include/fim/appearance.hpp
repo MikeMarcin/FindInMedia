@@ -51,7 +51,14 @@ namespace fim::qt {
 		QColor Positive; ///< A good move or a successful check.
 		QColor Caution; ///< Something that needs attention before acting.
 		QColor Negative; ///< A mistake or a failed check.
+		QColor Masthead; ///< The ink strip that holds the search field.
+		QColor MastheadText; ///< Text on the masthead.
+		QColor Trim; ///< Highlighter yellow on ink: the search button and the marks on a recording's timeline.
+		QColor Marker; ///< The highlighter's wash behind words that match, always under ordinary text.
 	};
+
+	/// \brief The theme as it reads on the masthead: ink as the surface, highlighter yellow as the accent.
+	[[nodiscard]] theme_colors masthead_colors(const theme_colors& aColors);
 
 	/// \brief Stable settings id of a theme mode, e.g. "high_contrast_dark".
 	[[nodiscard]] std::string_view theme_mode_id(theme_mode aMode);

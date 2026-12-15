@@ -101,12 +101,12 @@ namespace fim::qt {
 				const auto  box      = aOption.rect.adjusted(12, 8, -12, -8);
 				aPainter->save();
 				aPainter->setClipRect(aOption.rect);
-				aPainter->fillRect(aOption.rect, selected ? palette.highlight() : palette.base());
+				paint_row_ground(aPainter, aOption);
 				const auto text = aIndex.data().toString();
 				auto       font = aOption.font;
 				font.setWeight(QFont::DemiBold);
 				aPainter->setFont(font);
-				aPainter->setPen(selected ? palette.color(QPalette::HighlightedText) : palette.color(QPalette::Text));
+				aPainter->setPen(selected ? palette.color(QPalette::HighlightedText) : palette.color(QPalette::WindowText));
 				aPainter->drawText(box, Qt::AlignTop | Qt::AlignLeft, QFontMetrics(font).elidedText(text.section('\n', 0, 0), Qt::ElideRight, box.width()));
 				aPainter->setFont(aOption.font);
 				const auto state = static_cast<import_state>(aIndex.data(Qt::UserRole + 1).toInt());
@@ -119,11 +119,6 @@ namespace fim::qt {
 				aPainter->drawEllipse(QPoint(box.left() + 4, box.bottom() - aOption.fontMetrics.height() / 2), 3, 3);
 				aPainter->setPen(selected ? palette.color(QPalette::HighlightedText) : palette.color(QPalette::PlaceholderText));
 				aPainter->drawText(box.adjusted(14, 0, 0, 0), Qt::AlignBottom | Qt::AlignLeft, aOption.fontMetrics.elidedText(text.section('\n', 1), Qt::ElideRight, box.width() - 14));
-				if (aOption.state.testFlag(QStyle::State_HasFocus)) {
-					aPainter->setBrush(Qt::NoBrush);
-					aPainter->setPen(QPen(palette.color(QPalette::Accent), 2));
-					aPainter->drawRect(aOption.rect.adjusted(1, 1, -1, -1));
-				}
 				aPainter->restore();
 			}
 		};
@@ -133,14 +128,15 @@ namespace fim::qt {
 			auto* view  = new QTableView(aParent);
 			auto* model = new QStandardItemModel(0, static_cast<int>(aLabels.size()), view);
 			model->setHorizontalHeaderLabels(aLabels);
+			view->setHorizontalHeader(new quiet_header(view));
 			view->setModel(model);
+			style_flush(view);
 			view->setAccessibleName(aName);
 			view->verticalHeader()->hide();
 			view->verticalHeader()->setDefaultSectionSize(view->fontMetrics().height() + 10);
 			view->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
 			view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
 			view->horizontalHeader()->setSectionsClickable(false);
-			view->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 			view->setSelectionBehavior(QAbstractItemView::SelectRows);
 			view->setSelectionMode(QAbstractItemView::SingleSelection);
 			view->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -304,6 +300,7 @@ namespace fim::qt {
 			List->setObjectName("importQueue");
 			List->setAccessibleName(tr("Background imports and history"));
 			List->setItemDelegate(new source_delegate(List));
+			style_flush(List);
 			Sources = new QStandardItemModel(List);
 			List->setModel(Sources);
 			List->setUniformItemSizes(true);
@@ -356,6 +353,7 @@ namespace fim::qt {
 			grid->setColumnStretch(1, 2);
 			right->addWidget(Activity);
 			Tabs = new QTabWidget(Details);
+			Tabs->setDocumentMode(true);
 			Tabs->setAccessibleName(tr("Selected import details"));
 			Videos = table(Tabs, tr("Videos on this page"), { tr("Title"), tr("Captions"), tr("Chess analysis") });
 			Videos->setObjectName("importVideos");
@@ -363,7 +361,8 @@ namespace fim::qt {
 			Tabs->addTab(Videos, tr("Videos"));
 			auto* issuePage = new QWidget(Tabs);
 			auto* issues    = new QVBoxLayout(issuePage);
-			Problems        = table(issuePage, tr("Reasons for unfinished imports"), { tr("What happened"), tr("Stage"), tr("Videos") });
+			issues->setContentsMargins(0, 0, 0, 0);
+			Problems = table(issuePage, tr("Reasons for unfinished imports"), { tr("What happened"), tr("Stage"), tr("Videos") });
 			Problems->setObjectName("importProblems");
 			issues->addWidget(Problems, 5);
 			auto* recovery = new QHBoxLayout;
@@ -404,6 +403,7 @@ namespace fim::qt {
 			issues->addWidget(Advice);
 			Affected = new QPlainTextEdit(issuePage);
 			Affected->setReadOnly(true);
+			style_paper(Affected);
 			Affected->setObjectName("affectedVideos");
 			Affected->setAccessibleName(tr("Videos affected by the selected problem"));
 			issues->addWidget(Affected, 2);
@@ -411,6 +411,7 @@ namespace fim::qt {
 			right->addWidget(Tabs, 1);
 			Notes = new QPlainTextEdit(Details);
 			Notes->setReadOnly(true);
+			style_paper(Notes);
 			Notes->setAccessibleName(tr("Import details and recovery instructions"));
 			right->addWidget(Notes, 1);
 			auto* controls = new QHBoxLayout;
@@ -524,7 +525,7 @@ namespace fim::qt {
 				} else if (state == "failed") {
 					++failed;
 					amount += 1000;
-					detail = tr("Failed · %1").arg(q(item.ChessError).section(". ", 0, 0));
+					detail = tr("Failed: %1").arg(q(item.ChessError).section(". ", 0, 0));
 				} else if (!aRunning || (!fetching && (state == "queued" || state == "pending" || state == "cancelled"))) {
 					detail = aRunning && state == "queued" ? tr("Queued") : tr("Paused");
 				} else if (active < static_cast<int>(Active.size())) {
@@ -536,14 +537,14 @@ namespace fim::qt {
 					if (value >= 0) {
 						video.Bar->setValue(value);
 						amount += value;
-						detail += tr(" · %1%").arg(value / 10);
+						detail += tr(", %1%").arg(value / 10);
 					}
 					video.Detail->setText(countChess ? detail : tr("Fetching captions"));
 				}
 				cell(Videos, row, 0, title);
 				cell(Videos, row, 1, caption, q(item.Error));
 				if (!countChess && chess) {
-					detail = item.ChessState == "failed" ? tr("Failed · %1").arg(q(item.ChessError).section(". ", 0, 0)) : q(item.ChessDetail);
+					detail = item.ChessState == "failed" ? tr("Failed: %1").arg(q(item.ChessError).section(". ", 0, 0)) : q(item.ChessDetail);
 				}
 				cell(Videos, row++, 2, detail, q(item.ChessError));
 			}
@@ -556,10 +557,10 @@ namespace fim::qt {
 			const auto count    = static_cast<int>(page.Items.size());
 			const auto tab      = page.Page.Source.Url.ends_with("/shorts") ? tr("Shorts") : page.Page.Source.Url.ends_with("/streams") ? tr("Streams")
 																																		: tr("Videos");
-			const auto pageName = tr("%1 · Page %2").arg(tab).arg(page.Page.Offset / 50 + 1);
+			const auto pageName = tr("%1, page %2").arg(tab).arg(page.Page.Offset / 50 + 1);
 			Tabs->setTabText(0, pageName);
 			Counts->setVisible(count > 0);
-			Counts->setText(tr("%1 of %2 finished   ·   %3 ready   ·   %4 failed   ·   %5 active   ·   %6 queued").arg(ready + failed).arg(count).arg(ready).arg(failed).arg(active).arg(count - ready - failed - active));
+			Counts->setText(tr("%1 of %2 finished: %3 ready, %4 failed, %5 active, %6 queued").arg(ready + failed).arg(count).arg(ready).arg(failed).arg(active).arg(count - ready - failed - active));
 			Progress->setRange(0, count ? count * 1000 : aJob.Permille < 0 ? 0
 																		   : 1000);
 			Progress->setValue(count ? amount : std::max(0, aJob.Permille));
@@ -584,12 +585,12 @@ namespace fim::qt {
 					info << tr("Chess");
 				}
 			}
-			Meta->setText(info.join("  ·  "));
+			Meta->setText(info.join(", "));
 			const auto message = q(aJob.Message);
 			if (queued && aHold && aJob.waits_for_captions() && !aJob.Current.Items.empty()) {
 				const auto limited = std::ranges::count_if(aJob.Current.Items, [](const auto& aItem) { return aItem.Error.starts_with("HTTP Error 429"); });
 				const auto pending = std::ranges::count(aJob.Current.Items, "pending", &batch_item::State);
-				Message->setText(tr("Captions on this page · %1 rate limited · %2 waiting to start").arg(limited).arg(pending));
+				Message->setText(tr("Captions on this page: %1 rate limited, %2 waiting to start").arg(limited).arg(pending));
 			} else if (queued) {
 				Message->setText(aHold && aJob.waits_for_captions() ? tr("Caption requests will start automatically after the wait.") : tr("Starts automatically when the previous import finishes."));
 			} else if (running && !aJob.Current.Items.empty()) {
@@ -698,7 +699,7 @@ namespace fim::qt {
 			if (attention) {
 				summary << tr("%1 to review").arg(attention);
 			}
-			Summary->setText(summary.join("   ·   "));
+			Summary->setText(summary.join(", "));
 			auto warning = q(aQueue.Warning);
 			if (aQueue.CaptionRetryAt && (waiting || std::ranges::any_of(aQueue.Jobs, [](const auto& aJob) {
 											  return aJob.State == import_state::running && aJob.Limited && !aJob.Request.Retry.exhausted();
@@ -724,7 +725,7 @@ namespace fim::qt {
 				if (job.State == import_state::queued && job.waits_for_captions() && aQueue.CaptionRetryAt) {
 					state = tr("Retry after %1").arg(retry_time(aQueue.CaptionRetryAt));
 				} else if (job.Created) {
-					state += QStringLiteral("  ·  ") + QLocale().toString(QDateTime::fromMSecsSinceEpoch(job.Created), "MMM d, HH:mm");
+					state += QStringLiteral(", ") + QLocale().toString(QDateTime::fromMSecsSinceEpoch(job.Created), "MMM d, HH:mm");
 				}
 				item->setText(q(job.Title).simplified() + "\n" + state);
 				item->setData(q(job.Id), Qt::UserRole);

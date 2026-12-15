@@ -78,7 +78,8 @@ namespace fim::qt {
 			Dialog.setObjectName("youtubeImport");
 			Dialog.setWindowTitle("Import from YouTube");
 			Dialog.resize(900, 630);
-			Form  = new QVBoxLayout(&Dialog);
+			Form = new QVBoxLayout(&Dialog);
+			Form->setContentsMargins(kPaneMargin, kPaneMargin, kPaneMargin, kPaneMargin);
 			Scope = new scope_tabs(&Dialog);
 			Scope->setObjectName("youtubeScope");
 			Scope->setAccessibleName(tr("YouTube import type"));
@@ -87,12 +88,12 @@ namespace fim::qt {
 			Scope->setExpanding(false);
 			Scope->setDrawBase(false);
 			Form->addWidget(Scope, 0, Qt::AlignHCenter);
-			Url = new QLineEdit(&Dialog);
+			Url = new quiet_field(&Dialog);
 			Url->setObjectName("youtubeUrl");
 			Url->setPlaceholderText("YouTube video, playlist or channel URL");
 			Url->setMaxLength(4096);
 			Url->setAccessibleName("YouTube video, playlist or channel URL");
-			Language = new QLineEdit(q(aLanguageValue), &Dialog);
+			Language = new quiet_field(q(aLanguageValue), &Dialog);
 			Language->setObjectName("captionLanguage");
 			Language->setMaxLength(16);
 			Language->setAccessibleName("Caption language");
@@ -105,7 +106,7 @@ namespace fim::qt {
 			Tabs->setObjectName("youtubeIncludeTabs");
 			Tabs->setChecked(true);
 			Tabs->hide();
-			Chess = new QCheckBox(tr("Chess content · Index board positions"), &Dialog);
+			Chess = new QCheckBox(tr("Chess content: index board positions"), &Dialog);
 			Chess->setObjectName("youtubeChess");
 			ChessHint = label(tr("Scans the full video using a temporary download."), &Dialog);
 			ChessHint->setWordWrap(true);
@@ -114,7 +115,7 @@ namespace fim::qt {
 			Address       = new QWidget(&Dialog);
 			auto* address = new QHBoxLayout(Address);
 			address->setContentsMargins(0, 0, 0, 0);
-			Discover = new QPushButton(tr("Discover"), &Dialog);
+			Discover = new quiet_button(tr("Discover"), &Dialog);
 			Discover->setObjectName("youtubeDiscover");
 			auto* sourceLabel = label(tr("Source URL"), &Dialog);
 			sourceLabel->setBuddy(Url);
@@ -126,7 +127,7 @@ namespace fim::qt {
 			auto* options = new QGridLayout(Options);
 			options->setContentsMargins(0, 0, 0, 0);
 			auto* captions = new QHBoxLayout;
-			Language->setMaximumWidth(Language->fontMetrics().horizontalAdvance("zh-Hant-TW  "));
+			Language->setMaximumWidth(Language->fontMetrics().horizontalAdvance("zh-Hant-TW    "));
 			auto* languageLabel = label(tr("Caption language"), Options);
 			languageLabel->setBuddy(Language);
 			captions->addWidget(languageLabel);
@@ -147,9 +148,9 @@ namespace fim::qt {
 			Navigation = new QHBoxLayout;
 			Heading    = label(tr("Videos"), &Dialog);
 			style_page_title(Heading);
-			Previous = new QPushButton(tr("Previous"), &Dialog);
-			Next     = new QPushButton(tr("Next"), &Dialog);
-			Browse   = new QPushButton(tr("Browse selected playlist"), &Dialog);
+			Previous = new quiet_button(tr("Previous"), &Dialog);
+			Next     = new quiet_button(tr("Next"), &Dialog);
+			Browse   = new quiet_button(tr("Browse selected playlist"), &Dialog);
 			Browse->setObjectName("youtubeBrowsePlaylist");
 			Navigation->addWidget(Heading, 1);
 			Navigation->addWidget(Browse);
@@ -163,7 +164,9 @@ namespace fim::qt {
 			Entries = new QTreeWidget(&Dialog);
 			Entries->setObjectName("youtubeEntries");
 			Entries->setAccessibleName("Discovered videos and playlists");
+			Entries->setHeader(new quiet_header(Entries));
 			Entries->setHeaderLabels({ "", "Type", "Availability" });
+			style_flush(Entries);
 			auto* header = Entries->header();
 			header->setSectionsMovable(false);
 			SelectPage = new QCheckBox(header->viewport());
@@ -175,7 +178,9 @@ namespace fim::qt {
 			const int margin       = header->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, header) + 1;
 			headerLayout->setContentsMargins(margin, 0, margin, 0);
 			headerLayout->addWidget(SelectPage);
-			headerLayout->addWidget(label(tr("Title"), header->viewport()));
+			auto* titleColumn = label(tr("Title"), header->viewport());
+			style_muted(titleColumn);
+			headerLayout->addWidget(titleColumn);
 			headerLayout->addStretch();
 			header->setMinimumHeight(SelectPage->sizeHint().height());
 			enable_row_accessibility(Entries);
@@ -187,11 +192,13 @@ namespace fim::qt {
 			header->setSectionResizeMode(2, QHeaderView::Stretch);
 			Entries->setUniformRowHeights(true);
 			Entries->setWordWrap(false);
+			make_empty_hint(Entries, tr("The videos at this address appear here, ready to choose."))->setObjectName("youtubeEntriesHint");
 			Form->addWidget(Entries, 1);
 			Channels = new QPlainTextEdit(&Dialog);
 			Channels->setObjectName("youtubeChannels");
 			Channels->setAccessibleName(tr("YouTube channel URLs or handles, one per line"));
 			Channels->setPlaceholderText(tr("https://www.youtube.com/@channel\n@anotherchannel"));
+			style_paper(Channels);
 			Channels->hide();
 			Form->addWidget(Channels, 1);
 			QObject::connect(Scope, &QTabBar::currentChanged, &Dialog, [this](int aIndex) {
@@ -219,7 +226,7 @@ namespace fim::qt {
 			Import->setText("Import selected");
 			Import->setEnabled(false);
 			Buttons->button(QDialogButtonBox::Cancel)->setText("Close");
-			Stop = new QPushButton(tr("Cancel discovery"), &Dialog);
+			Stop = new quiet_button(tr("Cancel discovery"), &Dialog);
 			Buttons->addButton(Stop, QDialogButtonBox::ActionRole);
 			auto* background = label(tr("Imports run in the background. Follow progress or add another source in Imports."), &Dialog);
 			background->setWordWrap(true);
@@ -361,7 +368,7 @@ namespace fim::qt {
 			const bool idle = !Discovering;
 			SelectPage->setEnabled(idle && videos > 0 && !All->isChecked());
 			if (idle) {
-				Heading->setText(videos ? tr("Page %1   ·   %2 of %3 selected").arg(Page.Offset / 50 + 1).arg(checked).arg(videos) : tr("Discover videos"));
+				Heading->setText(videos ? tr("Page %1, %2 of %3 selected").arg(Page.Offset / 50 + 1).arg(checked).arg(videos) : tr("Discover videos"));
 			}
 			Import->setEnabled(idle && checked > 0);
 			SelectPage->setToolTip(All->isChecked() ? tr("Turn off whole-source import to edit the selection on this page.") : tr("Select or clear all videos on this page"));

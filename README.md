@@ -6,7 +6,7 @@ timestamp.
 
 Import VTT or SRT transcripts, or a media file with a matching caption sidecar.
 Search all words, an exact phrase, or any word across the library, one recording, or retained YouTube source collections.
-For one ASCII word of 3–12 characters, enable **Include caption variants** or use
+For one ASCII word of 3–12 characters, enable **Caption variants** or use
 `search WORD --caption-variants` to also find unfinished words and bounded caption
 spellings. This transient option starts off, is unavailable in Exact phrase, and
 does not change saved settings. Results show exact matches first, then prefixes,
@@ -20,8 +20,11 @@ transcript as text, Markdown, VTT or SRT. Reimporting a source replaces its capt
 atomically and keeps its identity.
 
 The desktop leads with the media: library items and search results show a
-picture, and the selected moment appears large above its transcript — press it to
-play from there. A local video linked to its captions shows the frame at each
+picture, and the selected moment appears large above its transcript — press it, or
+**Play from** its time, to play from there. Results and transcript highlight the
+words you searched for. A strip under the picture marks every result from that
+recording along its length: click a mark to go to it, or use Left and Right to
+step through them. A local video linked to its captions shows the frame at each
 moment, read with `ffmpeg`. A YouTube video shows its thumbnail, fetched once with
 `curl` from YouTube's image server and kept in the library's `thumbnails` folder;
 turn that off under Settings ▸ YouTube import ▸ Show video thumbnails. Captions
@@ -32,6 +35,15 @@ The desktop uses native widgets, the system font, keyboard shortcuts and
 accessible controls, in a theme you choose. Searches and imports run on workers. Results, library
 pages and transcript context are bounded; stale completions cannot replace a newer
 search.
+
+From the search field, Down moves into the results, Return plays the selected
+moment, and Up from the first result or Esc goes back to your words. A search that
+finds nothing says where it looked and offers the ways to widen it that apply: any
+of the words, all media, or caption variants.
+
+Drag the dividers to resize the three panes. The window reopens at the size and
+pane widths you left, kept in `window.ini` beside the library. **View ▸ Reset
+Window Layout** restores the defaults.
 
 Open Settings with Cmd+, on macOS or Ctrl+, on other platforms. On macOS it is
 in the application menu; elsewhere it is in Edit. Set the default matching mode,
@@ -387,18 +399,29 @@ automatic placement eligibility remains unavailable until independent calibratio
 See the [local extraction contract](scripts/chess_pilot/README.md).
 
 Choose Chess study in the library or File → Chess study (Cmd+Shift+K on macOS, Ctrl+Shift+K elsewhere) to
-query retained positions, or enter a retained run UUID to review observations.
-Paste a six-field FEN from your game workflow; Placement also accepts the first
-FEN field alone. Exact legal state, six-field identity, placement and declared
-related tags are explicit separate policies. Video, playlist and channel filters
-use retained membership offline. Source intake opens the existing bounded
-YouTube discovery/import surface; discovery does not index chess footage.
+query retained positions. Paste a six-field FEN from your game, choose how closely
+a board must match, then choose **Find position**:
+
+- **Same position** is the exact legal state: pieces, side to move, castling
+  rights and en passant square.
+- **Same position and move counters** is six-field FEN identity.
+- **Same pieces only** is placement. It also accepts the first FEN field alone.
+- **Declared tag** finds positions carrying a related tag and claims nothing about
+  the board.
+
+Video, playlist and channel filters use retained membership offline.
+
+**Review tools** opens the controls that maintain recorded positions: enter a
+retained run UUID to review its observations, correct or republish them, import
+observations, or choose **Add from YouTube** for the existing bounded discovery and
+import window. Discovery does not index chess footage.
 
 Study pages contain at most 50 independently selectable occurrences, including
-separated returns to the same board. The details show field evidence, literal
+separated returns to the same board. The details start with how the board matches
+and the captions around it. **Recorded evidence** below shows field evidence, literal
 unknowns, branch purpose/boundaries, timestamp uncertainty, partial coverage and
 up to eight nearby caption cues (1 KiB text). Captions remain an unverified context
-aid. Open at time uses the application playback capability and configured lead-in.
+aid. **Play from** uses the application playback capability and configured lead-in.
 
 For results with detailed frame evidence, **Review selected** loads the
 observation and its current correction revision. **Correct selected** appends

@@ -14,9 +14,12 @@
 #include <QListView>
 #include <QListWidget>
 #include <QPixmap>
+#include <QPushButton>
+#include <QTimer>
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -106,6 +109,44 @@ int main(int aArgc, char** aArgv)
 				}
 			}
 		}
+
+		search->setText("bishop nowhere");
+		pump(900);
+		ok = save(window, outDir, "fim-" + id + "-no-matches") && ok;
+
+		// The windows behind the library's buttons. The YouTube dialog is modal, so a timer takes its picture.
+		for (const auto& [action, dialogName] : { std::pair{ "showImportsAction", "importsWindow" }, std::pair{ "chessStudyAction", "chessStudy" } }) {
+			window.findChild<QAction*>(action)->trigger();
+			pump(300);
+			auto* dialog = window.findChild<QDialog*>(dialogName);
+			if (!dialog) {
+				ok = false;
+				continue;
+			}
+			if (compact) {
+				dialog->resize(dialog->minimumSizeHint());
+				pump(150);
+			}
+			ok = save(*dialog, outDir, "fim-" + id + "-" + dialogName) && ok;
+			if (auto* position = dialog->findChild<QLineEdit*>("chessPosition")) {
+				position->setText("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+				dialog->findChild<QPushButton*>("chessFind")->click();
+				pump(900);
+				ok = save(*dialog, outDir, "fim-" + id + "-chess-found") && ok;
+				dialog->findChild<QPushButton*>("chessTools")->click();
+				pump(150);
+				ok = save(*dialog, outDir, "fim-" + id + "-chess-tools") && ok;
+			}
+			dialog->close();
+			pump(100);
+		}
+		QTimer::singleShot(400, &window, [&] {
+			if (auto* dialog = window.findChild<QDialog*>("youtubeImport")) {
+				ok = save(*dialog, outDir, "fim-" + id + "-youtube") && ok;
+				dialog->reject();
+			}
+		});
+		window.findChild<QAction*>("youtubeImportAction")->trigger();
 
 		window.findChild<QAction*>("settingsAction")->trigger();
 		pump(200);

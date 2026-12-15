@@ -44,7 +44,7 @@ namespace fim::qt {
 			if constexpr (std::is_same_v<Row, media>) {
 				text = q(row->Title);
 			} else {
-				text = q(timecode(row->StartMs)) + " · " + q(row->Title) + "\n" + q(row->Text);
+				text = q(timecode(row->StartMs)) + ", " + q(row->Title) + "\n" + q(row->Text);
 				if (row->MatchClass != match_class::exact) {
 					text += "\n[" + q(match_class_name(row->MatchClass)) + ": " + q(row->MatchedTerm) + "]";
 				}
@@ -54,7 +54,7 @@ namespace fim::qt {
 			}
 			if (aRole == Qt::ToolTipRole) {
 				if constexpr (std::is_same_v<Row, media>) {
-					return text + "\n" + QString::number(row->CueCount) + " captions · " + q(timecode(row->DurationMs));
+					return text + "\n" + QString::number(row->CueCount) + " captions, " + q(timecode(row->DurationMs));
 				} else {
 					return text;
 				}

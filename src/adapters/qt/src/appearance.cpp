@@ -32,16 +32,20 @@ namespace fim::qt {
 		const theme_colors& light_colors()
 		{
 			static const theme_colors colors{
-				.Surface       = QColor(0xF6, 0xF7, 0xF9),
-				.Text          = QColor(0x1F, 0x23, 0x28),
+				.Surface       = QColor(0xF4, 0xF5, 0xF8),
+				.Text          = QColor(0x1C, 0x20, 0x30),
 				.Base          = QColor(0xFF, 0xFF, 0xFF),
-				.BaseText      = QColor(0x1F, 0x23, 0x28),
-				.AlternateBase = QColor(0xF2, 0xF6, 0xFC),
-				.Selection     = QColor(0x7F, 0xB0, 0xE8),
-				.Accent        = QColor(0x09, 0x69, 0xDA),
-				.Positive      = QColor(0x1A, 0x7F, 0x37),
-				.Caution       = QColor(0x9A, 0x67, 0x00),
-				.Negative      = QColor(0xCF, 0x22, 0x2E),
+				.BaseText      = QColor(0x1C, 0x20, 0x30),
+				.AlternateBase = QColor(0xF0, 0xF2, 0xF8),
+				.Selection     = QColor(0xDD, 0xE4, 0xF6),
+				.Accent        = QColor(0x2C, 0x42, 0x99),
+				.Positive      = QColor(0x1A, 0x6E, 0x36),
+				.Caution       = QColor(0x8A, 0x5A, 0x00),
+				.Negative      = QColor(0xB3, 0x26, 0x1E),
+				.Masthead      = QColor(0x1F, 0x2B, 0x57),
+				.MastheadText  = QColor(0xF2, 0xF4, 0xFC),
+				.Trim          = QColor(0xFF, 0xE2, 0x7A),
+				.Marker        = QColor(0xFF, 0xE2, 0x7A),
 			};
 			return colors;
 		}
@@ -49,16 +53,20 @@ namespace fim::qt {
 		const theme_colors& dark_colors()
 		{
 			static const theme_colors colors{
-				.Surface       = QColor(0x1C, 0x20, 0x26),
-				.Text          = QColor(0xE6, 0xED, 0xF3),
-				.Base          = QColor(0x0D, 0x11, 0x17),
-				.BaseText      = QColor(0xDC, 0xDC, 0xDC),
-				.AlternateBase = QColor(0x16, 0x1C, 0x24),
-				.Selection     = QColor(0x28, 0x51, 0x8C),
-				.Accent        = QColor(0x58, 0xA6, 0xFF),
-				.Positive      = QColor(0x3F, 0xB9, 0x50),
-				.Caution       = QColor(0xD2, 0x99, 0x22),
-				.Negative      = QColor(0xF8, 0x51, 0x49),
+				.Surface       = QColor(0x17, 0x1A, 0x23),
+				.Text          = QColor(0xE6, 0xE8, 0xF0),
+				.Base          = QColor(0x10, 0x12, 0x1A),
+				.BaseText      = QColor(0xDD, 0xE0, 0xEA),
+				.AlternateBase = QColor(0x1A, 0x1E, 0x29),
+				.Selection     = QColor(0x2B, 0x37, 0x63),
+				.Accent        = QColor(0xA9, 0xBA, 0xFF),
+				.Positive      = QColor(0x6F, 0xCF, 0x8E),
+				.Caution       = QColor(0xE0, 0xAC, 0x4B),
+				.Negative      = QColor(0xF5, 0x8C, 0x84),
+				.Masthead      = QColor(0x1D, 0x26, 0x48),
+				.MastheadText  = QColor(0xE8, 0xEC, 0xFA),
+				.Trim          = QColor(0xF2, 0xCF, 0x63),
+				.Marker        = QColor(0x5C, 0x4D, 0x17),
 			};
 			return colors;
 		}
@@ -71,11 +79,15 @@ namespace fim::qt {
 				.Base          = QColor(0xFF, 0xFF, 0xFF),
 				.BaseText      = QColor(0x00, 0x00, 0x00),
 				.AlternateBase = QColor(0xF2, 0xF2, 0xF2),
-				.Selection     = QColor(0xFF, 0xE8, 0x77),
+				.Selection     = QColor(0xCF, 0xE0, 0xFF),
 				.Accent        = QColor(0x00, 0x33, 0xCC),
 				.Positive      = QColor(0x00, 0x5A, 0x1E),
 				.Caution       = QColor(0x6B, 0x41, 0x00),
 				.Negative      = QColor(0xA4, 0x00, 0x1B),
+				.Masthead      = QColor(0xFF, 0xFF, 0xFF),
+				.MastheadText  = QColor(0x00, 0x00, 0x00),
+				.Trim          = QColor(0x00, 0x33, 0xCC),
+				.Marker        = QColor(0xFF, 0xE8, 0x77),
 			};
 			return colors;
 		}
@@ -93,6 +105,10 @@ namespace fim::qt {
 				.Positive      = QColor(0x5C, 0xFF, 0x8F),
 				.Caution       = QColor(0xFF, 0xD1, 0x66),
 				.Negative      = QColor(0xFF, 0x8A, 0x80),
+				.Masthead      = QColor(0x00, 0x00, 0x00),
+				.MastheadText  = QColor(0xFF, 0xFF, 0xFF),
+				.Trim          = QColor(0x66, 0xB2, 0xFF),
+				.Marker        = QColor(0x66, 0x52, 0x00),
 			};
 			return colors;
 		}
@@ -216,6 +232,19 @@ namespace fim::qt {
 			return static_cast<int>(std::lround(static_cast<double>(aFrom) + ((static_cast<double>(aTo) - static_cast<double>(aFrom)) * amount)));
 		};
 		return { mix(aGround.red(), aInk.red()), mix(aGround.green(), aInk.green()), mix(aGround.blue(), aInk.blue()) };
+	}
+
+	theme_colors masthead_colors(const theme_colors& aColors)
+	{
+		theme_colors strip  = aColors;
+		strip.Surface       = aColors.Masthead;
+		strip.Text          = aColors.MastheadText;
+		strip.Base          = aColors.Masthead;
+		strip.BaseText      = aColors.MastheadText;
+		strip.AlternateBase = aColors.Masthead;
+		strip.Selection     = blend(aColors.Masthead, aColors.MastheadText, 0.2);
+		strip.Accent        = aColors.Trim;
+		return strip;
 	}
 
 	QPalette derive_palette(const theme_colors& aColors)

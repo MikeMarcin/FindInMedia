@@ -1654,7 +1654,7 @@ namespace fim {
 				update.Detail       = refining ? fmt::format("Verifying positions at {}", position_text(at)) : fmt::format("Scanning {} / {}", position_text(at), position_text(end));
 			} else if (update.State == "acquiring" && aRow.value("remote").toBool()) {
 				const auto bytes = aRow.value("received_bytes").toInteger();
-				update.Detail    = bytes > 0 ? fmt::format("Downloading · {} MiB", bytes / 1048576) : "Downloading";
+				update.Detail    = bytes > 0 ? fmt::format("Downloading, {} MiB", bytes / 1048576) : "Downloading";
 			} else if (update.State == "failed") {
 				const auto code    = aRow.value("error").toString().toStdString();
 				update.Detail      = code == "budget_exceeded:wall" && aRow.value("error_code").toString() == "analysis-time-limit" ? std::string(chess_time_limit) : import_problem(code);
@@ -1718,7 +1718,7 @@ namespace fim {
 			const auto checked  = progress.value("checked").toInteger();
 			const auto total    = progress.value("total").toInteger();
 			if (checked < total) {
-				aProgress(fmt::format("Checking chess intervals · {} of {}", checked, total), static_cast<int>(1000 * checked / total));
+				aProgress(fmt::format("Checking chess intervals, {} of {}", checked, total), static_cast<int>(1000 * checked / total));
 			} else {
 				aProgress("Reclaiming disk space…", -1);
 			}

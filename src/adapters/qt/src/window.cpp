@@ -22,17 +22,20 @@
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -44,27 +47,14 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <map>
 
 namespace fim::qt {
 	namespace {
-		/// The query field with a hairline edge, so it stays visible in themes where field and window share a colour.
-		class query_field final : public QLineEdit
-		{
-		public:
-			using QLineEdit::QLineEdit;
-
-		protected:
-			void paintEvent(QPaintEvent* aEvent) override
-			{
-				QLineEdit::paintEvent(aEvent);
-				QPainter painter(this);
-				painter.setRenderHint(QPainter::Antialiasing, true);
-				painter.setPen(QPen(palette().color(QPalette::Mid), 1.0));
-				painter.setBrush(Qt::NoBrush);
-				painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6.0, 6.0);
-			}
-		};
+		/// Room between a row's edge and what it holds.
+		constexpr int kHitInset = 12;
 
 		/// Names one picture: a media address and, for a local file, the moment.
 		using preview_key = std::pair<std::string, milliseconds>;
@@ -181,16 +171,13 @@ namespace fim::qt {
 			QSize sizeHint(const QStyleOptionViewItem& aOption, const QModelIndex&) const override
 			{
 				// Width follows the list, so a long title elides instead of widening it.
-				return { 1, aOption.fontMetrics.height() * 2 + 18 };
+				return { 1, aOption.fontMetrics.height() * 2 + 22 };
 			}
 			void paint(QPainter* aPainter, const QStyleOptionViewItem& aOption,
 					   const QModelIndex& aIndex) const override
 			{
 				auto opt = aOption;
 				initStyleOption(&opt, aIndex);
-				opt.text.clear();
-				const auto* style = opt.widget ? opt.widget->style() : QApplication::style();
-				style->drawControl(QStyle::CE_ItemViewItem, &opt, aPainter, opt.widget);
 				const auto* model = dynamic_cast<const media_model*>(aIndex.model());
 				const auto* item  = model ? model->at(aIndex.row()) : nullptr;
 				if (!item) {
@@ -198,11 +185,12 @@ namespace fim::qt {
 				}
 				aPainter->save();
 				aPainter->setClipRect(opt.rect);
+				const QColor ground   = paint_row_ground(aPainter, opt);
 				const bool   selected = (opt.state & QStyle::State_Selected) != 0;
-				const QColor ink      = opt.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
-				const QColor quiet    = selected ? ink : opt.palette.color(QPalette::PlaceholderText);
-				const int    tileH    = opt.rect.height() - 12;
-				const QRect  tile(opt.rect.left() + 6, opt.rect.top() + 6, tileH * 16 / 9, tileH);
+				const QColor ink      = opt.palette.color(selected ? QPalette::HighlightedText : QPalette::WindowText);
+				const QColor quiet    = selected ? blend(ground, ink, 0.8) : opt.palette.color(QPalette::PlaceholderText);
+				const int    tileH    = opt.rect.height() - 16;
+				const QRect  tile(opt.rect.left() + kHitInset, opt.rect.top() + 8, tileH * 16 / 9, tileH);
 				paint_tile(*aPainter, tile, Pictures.find(item->PlaybackUri, poster_time(*item)), opt.palette,
 						   !item->PlaybackUri.empty(), { }, opt.font);
 				const int   lineH = opt.fontMetrics.height();
@@ -212,7 +200,7 @@ namespace fim::qt {
 				aPainter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
 								   opt.fontMetrics.elidedText(q(item->Title), Qt::ElideRight, text.width()));
 				aPainter->setPen(quiet);
-				const auto meta = q(timecode(item->DurationMs)) + " · " + QString::number(item->CueCount) + (item->CueCount == 1 ? " caption" : " captions");
+				const auto meta = q(timecode(item->DurationMs)) + ", " + QString::number(item->CueCount) + (item->CueCount == 1 ? " caption" : " captions");
 				aPainter->drawText(text.translated(0, lineH + 1), Qt::AlignLeft | Qt::AlignVCenter,
 								   opt.fontMetrics.elidedText(meta, Qt::ElideRight, text.width()));
 				aPainter->restore();
@@ -221,6 +209,20 @@ namespace fim::qt {
 		private:
 			const preview_cache& Pictures;
 		};
+
+		/// What a result row holds beside its picture: the title and three lines of the passage.
+		int hit_text_height(int aLine)
+		{
+			return aLine * 4 + 3;
+		}
+		/// Marks words the way a search match is marked everywhere: bold under a stroke of highlighter.
+		QTextCharFormat match_format()
+		{
+			QTextCharFormat format;
+			format.setFontWeight(QFont::DemiBold);
+			format.setBackground(current_theme_colors().Marker);
+			return format;
+		}
 
 		/// A result row: the moment's picture with its timecode, the source title and the words around the match.
 		class hit_delegate final : public QStyledItemDelegate
@@ -233,16 +235,13 @@ namespace fim::qt {
 			QSize sizeHint(const QStyleOptionViewItem& aOption, const QModelIndex&) const override
 			{
 				// Width follows the list, so a narrow window wraps the excerpt instead of panning sideways.
-				return { 1, aOption.fontMetrics.height() * 4 + 22 };
+				return { 1, hit_text_height(aOption.fontMetrics.height()) + 2 * kHitInset };
 			}
 			void paint(QPainter* aPainter, const QStyleOptionViewItem& aOption,
 					   const QModelIndex& aIndex) const override
 			{
 				auto opt = aOption;
 				initStyleOption(&opt, aIndex);
-				opt.text.clear();
-				const auto* style = opt.widget ? opt.widget->style() : QApplication::style();
-				style->drawControl(QStyle::CE_ItemViewItem, &opt, aPainter, opt.widget);
 				const auto* model = dynamic_cast<const result_model*>(aIndex.model());
 				const auto* hit   = model ? model->at(aIndex.row()) : nullptr;
 				if (!hit) {
@@ -250,20 +249,21 @@ namespace fim::qt {
 				}
 				aPainter->save();
 				aPainter->setClipRect(opt.rect);
+				const QColor ground   = paint_row_ground(aPainter, opt);
 				const bool   selected = (opt.state & QStyle::State_Selected) != 0;
-				const QColor ink      = opt.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
-				const QColor quiet    = selected ? ink : opt.palette.color(QPalette::PlaceholderText);
-				const auto   content  = opt.rect.adjusted(10, 10, -12, -10);
+				const QColor ink      = opt.palette.color(selected ? QPalette::HighlightedText : QPalette::WindowText);
+				const QColor quiet    = selected ? blend(ground, ink, 0.8) : opt.palette.color(QPalette::PlaceholderText);
+				const auto   content  = opt.rect.adjusted(kHitInset, kHitInset, -12, -kHitInset);
 				const int    lineH    = opt.fontMetrics.height();
-				// The picture carries the timecode, as a video thumbnail does.
-				const int   tileW = std::clamp(opt.rect.width() / 3, 88, 136);
+				// The picture carries the timecode, as a video thumbnail does, and never outgrows its row.
+				const int   tileW = std::min(content.height() * 16 / 9, std::max(88, opt.rect.width() / 3));
 				const QRect tile(content.left(), content.top(), tileW, tileW * 9 / 16);
 				paint_tile(*aPainter, tile, Pictures.find(hit->PlaybackUri, hit->StartMs), opt.palette,
 						   !hit->PlaybackUri.empty(), q(timecode(hit->StartMs)), opt.font);
-				const QRect text(tile.right() + 12, content.top() - 2, content.right() - tile.right() - 12, content.height() + 4);
+				const QRect text(tile.right() + 12, content.top(), content.right() - tile.right() - 12, content.height());
 				const auto  badge = hit->MatchClass == match_class::exact
 					? QString{ }
-					: q(match_class_name(hit->MatchClass)) + ": " + q(hit->MatchedTerm) + " · ";
+					: q(match_class_name(hit->MatchClass)) + ": " + q(hit->MatchedTerm) + ", ";
 				aPainter->setFont(opt.font);
 				aPainter->setPen(quiet);
 				aPainter->drawText(QRect(text.left(), text.top(), text.width(), lineH), Qt::AlignLeft | Qt::AlignVCenter,
@@ -299,16 +299,11 @@ namespace fim::qt {
 					QTextLayout::FormatRange emphasis;
 					emphasis.start  = static_cast<int>(before - start + shift);
 					emphasis.length = static_cast<int>(matched);
-					emphasis.format.setFontWeight(QFont::Bold);
-					if (!selected) {
-						auto wash = opt.palette.color(QPalette::Highlight);
-						wash.setAlpha(64);
-						emphasis.format.setBackground(wash);
-					}
+					emphasis.format = match_format();
 					layout.setFormats({ emphasis });
 				}
 				const auto ellipsis = opt.fontMetrics.horizontalAdvance(QStringLiteral(" …"));
-				const int  maxLines = std::max(1, (text.height() - lineH - 2) / lineH);
+				const int  maxLines = std::max(1, (text.height() - lineH - 3) / lineH);
 				double     y{ };
 				QTextLine  last;
 				layout.beginLayout();
@@ -329,15 +324,116 @@ namespace fim::qt {
 				if (last.isValid() && last.textStart() + last.textLength() < excerpt.size()) {
 					aPainter->drawText(QPointF(origin.x() + last.naturalTextWidth(), origin.y() + last.y() + last.ascent()), QStringLiteral(" …"));
 				}
-				if (!selected) {
-					aPainter->setPen(opt.palette.color(QPalette::Mid));
-					aPainter->drawLine(opt.rect.left() + 10, opt.rect.bottom(), opt.rect.right() - 12, opt.rect.bottom());
-				}
 				aPainter->restore();
 			}
 
 		private:
 			const preview_cache& Pictures;
+		};
+
+		/// Finds the searched words as the index does: whole words, whatever their case. Invalid when there are none.
+		QRegularExpression searched_words(const std::string& aQuery, search_mode aMode, const std::vector<hit>& aHits)
+		{
+			static const QRegularExpression word(QStringLiteral("[\\p{L}\\p{M}\\p{N}]+"));
+			QStringList                     words;
+			for (auto found = word.globalMatch(q(aQuery)); found.hasNext();) {
+				words.push_back(found.next().captured());
+			}
+			if (words.isEmpty()) {
+				return { };
+			}
+			if (aMode != search_mode::phrase) {
+				// A caption variant matched a different spelling than the one typed.
+				for (const auto& found : aHits) {
+					if (found.MatchClass != match_class::exact && !words.contains(q(found.MatchedTerm))) {
+						words.push_back(q(found.MatchedTerm));
+					}
+				}
+			}
+			const auto together = aMode == search_mode::phrase ? QStringLiteral("[^\\p{L}\\p{M}\\p{N}]+") : QStringLiteral("|");
+			return QRegularExpression(QStringLiteral("(?<![\\p{L}\\p{N}])(?:%1)(?![\\p{L}\\p{M}\\p{N}])").arg(words.join(together)),
+									  QRegularExpression::CaseInsensitiveOption);
+		}
+
+		/// A transcript line: when it was said in quiet ink, then the words with the searched ones marked.
+		class cue_delegate final : public QStyledItemDelegate
+		{
+		public:
+			using QStyledItemDelegate::QStyledItemDelegate;
+			void set_marks(QRegularExpression aMarks)
+			{
+				Marks = std::move(aMarks);
+			}
+			/// How wide the time column must be for any timecode a library can hold.
+			static int time_width(const QFontMetrics& aMetrics)
+			{
+				return aMetrics.horizontalAdvance(QStringLiteral("000:00:00")) + 2 * kPadX;
+			}
+			QSize sizeHint(const QStyleOptionViewItem& aOption, const QModelIndex& aIndex) const override
+			{
+				if (aIndex.column() == 0) {
+					return { time_width(aOption.fontMetrics), aOption.fontMetrics.height() + 2 * kPadY };
+				}
+				QTextLayout words(aIndex.data().toString(), aOption.font);
+				const auto  height = lay_out(words, aOption.rect.width() - kPadX, { });
+				return { 1, static_cast<int>(std::ceil(height)) + 2 * kPadY };
+			}
+			void paint(QPainter* aPainter, const QStyleOptionViewItem& aOption, const QModelIndex& aIndex) const override
+			{
+				auto opt = aOption;
+				initStyleOption(&opt, aIndex);
+				const auto text = opt.text;
+				opt.text.clear();
+				const auto* style = opt.widget ? opt.widget->style() : QApplication::style();
+				style->drawControl(QStyle::CE_ItemViewItem, &opt, aPainter, opt.widget);
+				const bool selected = (opt.state & QStyle::State_Selected) != 0;
+				const auto ink      = opt.palette.color(selected ? QPalette::HighlightedText : QPalette::Text);
+				if (selected && aIndex.column() == 0) {
+					aPainter->fillRect(QRect(opt.rect.left(), opt.rect.top(), 3, opt.rect.height()), opt.palette.color(QPalette::Accent));
+				}
+				aPainter->save();
+				aPainter->setClipRect(opt.rect);
+				aPainter->setFont(opt.font);
+				if (aIndex.column() == 0) {
+					// Beside the first line of its words, however many lines they take.
+					aPainter->setPen(selected ? ink : opt.palette.color(QPalette::PlaceholderText));
+					aPainter->drawText(opt.rect.adjusted(kPadX, kPadY, -kPadX, 0), Qt::AlignLeft | Qt::AlignTop, text);
+				} else {
+					QList<QTextLayout::FormatRange> marks;
+					if (!Marks.pattern().isEmpty()) {
+						for (auto found = Marks.globalMatch(text); found.hasNext();) {
+							const auto match = found.next();
+							marks.push_back({ static_cast<int>(match.capturedStart()), static_cast<int>(match.capturedLength()), match_format() });
+						}
+					}
+					QTextLayout words(text, opt.font);
+					lay_out(words, opt.rect.width() - kPadX, marks);
+					aPainter->setPen(ink);
+					words.draw(aPainter, QPointF(opt.rect.left(), opt.rect.top() + kPadY));
+				}
+				aPainter->restore();
+			}
+
+		private:
+			static constexpr int kPadX = 10;
+			static constexpr int kPadY = 5;
+			static qreal         lay_out(QTextLayout& aLayout, int aWidth, const QList<QTextLayout::FormatRange>& aMarks)
+			{
+				QTextOption wrap;
+				wrap.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+				aLayout.setTextOption(wrap);
+				aLayout.setFormats(aMarks);
+				qreal height{ };
+				aLayout.beginLayout();
+				for (auto line = aLayout.createLine(); line.isValid(); line = aLayout.createLine()) {
+					line.setLineWidth(std::max(20, aWidth));
+					line.setPosition({ 0.0, height });
+					height += line.height();
+				}
+				aLayout.endLayout();
+				return height;
+			}
+			QRegularExpression Marks;
 		};
 
 		/// The selected moment as a picture; pressing it plays from there.
@@ -351,6 +447,7 @@ namespace fim::qt {
 				setFixedHeight(180);
 				setCursor(Qt::PointingHandCursor);
 				setFocusPolicy(Qt::StrongFocus);
+				aParent->installEventFilter(this);
 			}
 			void set_picture(QPixmap aPicture)
 			{
@@ -379,17 +476,21 @@ namespace fim::qt {
 			void resizeEvent(QResizeEvent* aEvent) override
 			{
 				QAbstractButton::resizeEvent(aEvent);
-				// As tall as 16:9 needs at this width, up to a limit that leaves the transcript most of the pane.
-				if (const int tall = std::clamp(width() * 9 / 16, 72, 270); tall != height()) {
-					setFixedHeight(tall);
+				fit();
+			}
+			bool eventFilter(QObject* aWatched, QEvent* aEvent) override
+			{
+				if (aWatched == parentWidget() && aEvent->type() == QEvent::Resize) {
+					fit();
 				}
+				return QAbstractButton::eventFilter(aWatched, aEvent);
 			}
 			void paintEvent(QPaintEvent*) override
 			{
 				QPainter painter(this);
 				// Keep 16:9 inside whatever room the pane gives.
 				const int   tileW = std::min(width(), height() * 16 / 9);
-				const QRect tile((width() - tileW) / 2, 0, tileW, tileW * 9 / 16);
+				const QRect tile(0, 0, tileW, tileW * 9 / 16);
 				paint_tile(painter, tile, Picture.isNull() ? nullptr : &Picture, palette(), true, Badge, font());
 				painter.setRenderHint(QPainter::Antialiasing, true);
 				if (!Picture.isNull()) {
@@ -426,8 +527,167 @@ namespace fim::qt {
 			}
 
 		private:
+			/// As tall as 16:9 needs at this width, giving way before the transcript has no room to be read.
+			void fit()
+			{
+				constexpr int kReadingRoom = 340;
+				const int     spare        = parentWidget()->height() - kReadingRoom;
+				if (const int tall = std::clamp(std::min(width() * 9 / 16, spare), 72, 270); tall != height()) {
+					setFixedHeight(tall);
+				}
+			}
 			QPixmap Picture;
 			QString Badge;
+		};
+		/// Where the words found fall within one recording: a strip of it in ink, a stroke of highlighter at each match,
+		/// and a needle at the moment being shown. Choosing a stroke chooses that match.
+		class match_timeline final : public QWidget
+		{
+		public:
+			explicit match_timeline(QWidget* aParent)
+				: QWidget(aParent)
+			{
+				setFixedHeight(26);
+				setMouseTracking(true);
+				setFocusPolicy(Qt::StrongFocus);
+				setAccessibleName("Matches in this recording");
+			}
+			/// Matches as (result row, moment) in time order, over a recording of aLength.
+			void set_matches(std::vector<std::pair<int, milliseconds>> aMatches, milliseconds aLength)
+			{
+				Matches = std::move(aMatches);
+				Length  = aLength;
+				describe();
+			}
+			void set_moment(milliseconds aMoment)
+			{
+				Moment = aMoment;
+				describe();
+			}
+			void set_on_chosen(std::function<void(int)> aCallback)
+			{
+				OnChosen = std::move(aCallback);
+			}
+			bool has_matches() const
+			{
+				return !Matches.empty() && Length > 0;
+			}
+			/// The x of a moment, in this widget's coordinates.
+			double x_of(milliseconds aMoment) const
+			{
+				const double part = std::clamp(static_cast<double>(aMoment) / static_cast<double>(std::max<milliseconds>(1, Length)), 0.0, 1.0);
+				return kEnd + part * (width() - 2.0 * kEnd);
+			}
+
+		protected:
+			void paintEvent(QPaintEvent*) override
+			{
+				QPainter painter(this);
+				painter.setRenderHint(QPainter::Antialiasing, true);
+				const auto&  theme = current_theme_colors();
+				const QRectF track(0.0, 6.0, width(), height() - 12.0);
+				painter.setPen(theme.Masthead == theme.Surface ? QPen(theme.Text, 1.0) : QPen(Qt::NoPen));
+				painter.setBrush(theme.Masthead);
+				painter.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
+				painter.setPen(Qt::NoPen);
+				for (std::size_t index = 0; index < Matches.size(); ++index) {
+					const double x    = x_of(Matches[index].second);
+					const double wide = static_cast<int>(index) == Hovered ? 5.0 : 3.0;
+					painter.setBrush(theme.Trim);
+					painter.drawRect(QRectF(x - wide / 2.0, track.top() + 2.0, wide, track.height() - 4.0));
+				}
+				// The needle stands proud of the strip on both sides, so it reads as a position and not as another match.
+				const double x = x_of(Moment);
+				painter.setPen(QPen(theme.Surface, 5.0, Qt::SolidLine, Qt::RoundCap));
+				painter.drawLine(QPointF(x, 3.0), QPointF(x, height() - 3.0));
+				painter.setPen(QPen(hasFocus() ? theme.Accent : theme.Text, 2.0, Qt::SolidLine, Qt::RoundCap));
+				painter.drawLine(QPointF(x, 2.0), QPointF(x, height() - 2.0));
+				if (hasFocus()) {
+					painter.setBrush(Qt::NoBrush);
+					painter.setPen(QPen(theme.Accent, 1.5));
+					painter.drawRoundedRect(track.adjusted(-0.0, -2.0, 0.0, 2.0).adjusted(0.75, 0.0, -0.75, 0.0), 5.0, 5.0);
+				}
+			}
+			void mouseMoveEvent(QMouseEvent* aEvent) override
+			{
+				const int index = nearest(aEvent->position().x());
+				if (index == Hovered) {
+					return;
+				}
+				Hovered = index;
+				setCursor(index >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+				setToolTip(index >= 0 ? "Match at " + q(timecode(Matches[static_cast<std::size_t>(index)].second)) : QString{ });
+				update();
+			}
+			void leaveEvent(QEvent* aEvent) override
+			{
+				Hovered = -1;
+				update();
+				QWidget::leaveEvent(aEvent);
+			}
+			void mousePressEvent(QMouseEvent* aEvent) override
+			{
+				choose(nearest(aEvent->position().x()));
+			}
+			void keyPressEvent(QKeyEvent* aEvent) override
+			{
+				// Left and Right walk the matches from wherever the needle is.
+				const auto after  = std::ranges::find_if(Matches, [this](const auto& aMatch) { return aMatch.second > Moment; });
+				const auto at     = std::ranges::find_if(Matches, [this](const auto& aMatch) { return aMatch.second >= Moment; });
+				const int  next   = after == Matches.end() ? -1 : static_cast<int>(after - Matches.begin());
+				const int  before = static_cast<int>(at - Matches.begin()) - 1;
+				if (aEvent->key() == Qt::Key_Right) {
+					choose(next);
+				} else if (aEvent->key() == Qt::Key_Left) {
+					choose(before);
+				} else {
+					QWidget::keyPressEvent(aEvent);
+				}
+			}
+			void focusInEvent(QFocusEvent* aEvent) override
+			{
+				QWidget::focusInEvent(aEvent);
+				update();
+			}
+			void focusOutEvent(QFocusEvent* aEvent) override
+			{
+				QWidget::focusOutEvent(aEvent);
+				update();
+			}
+
+		private:
+			static constexpr double kEnd = 6.0;
+
+			int nearest(double aX) const
+			{
+				int    best  = -1;
+				double reach = 8.0;
+				for (std::size_t index = 0; index < Matches.size(); ++index) {
+					if (const double away = std::abs(x_of(Matches[index].second) - aX); away < reach) {
+						reach = away;
+						best  = static_cast<int>(index);
+					}
+				}
+				return best;
+			}
+			void choose(int aIndex)
+			{
+				if (aIndex >= 0 && OnChosen) {
+					OnChosen(Matches[static_cast<std::size_t>(aIndex)].first);
+				}
+			}
+			void describe()
+			{
+				const auto count = Matches.size() == 1U ? QStringLiteral("1 match") : QString::number(Matches.size()) + " matches";
+				setAccessibleDescription(count + ". Showing " + q(timecode(Moment)) + " of " + q(timecode(Length)) + ".");
+				update();
+			}
+
+			std::vector<std::pair<int, milliseconds>> Matches;
+			milliseconds                              Length{ };
+			milliseconds                              Moment{ };
+			int                                       Hovered = -1;
+			std::function<void(int)>                  OnChosen;
 		};
 		QLabel* label(QString aText, QWidget* aParent, bool aHeading = false)
 		{
@@ -441,114 +701,142 @@ namespace fim::qt {
 	} // namespace
 	struct window::impl
 	{
-		window*                   Window;
-		host&                     Host;
-		media_model*              MediaModel;
-		result_model*             ResultModel;
-		cue_model*                CueModel;
-		QListView*                Library;
-		QListView*                Results;
-		QTableView*               Transcript;
-		QLineEdit*                Query;
-		QComboBox*                Mode;
-		QCheckBox*                CaptionVariants;
-		preview_cache             Pictures;
-		moment_preview*           Preview{ };
-		std::string               PreviewUri;
-		QTimer*                   PreviewTimer{ };
-		QTimer*                   HintTimer{ };
-		QStackedWidget*           ContextStack{ };
-		QLabel*                   ContextHint{ };
-		QWidget*                  ScopeRow{ };
-		QWidget*                  SourcePages{ };
-		QWidget*                  LibraryPages{ };
-		QWidget*                  ContextPages{ };
-		QWidget*                  EmptyActions{ };
-		QComboBox*                SourceScopes;
-		QPushButton*              PreviousCollections;
-		QPushButton*              NextCollections;
-		std::string               SourceScope;
-		QTimer*                   Debounce;
-		QLabel*                   ScopeLabel;
-		QLabel*                   ResultLabel;
-		QLabel*                   LibraryLabel;
-		QLabel*                   ContextTitle;
-		QLabel*                   ContextMeta;
-		QLabel*                   Status;
-		QStackedWidget*           ResultStack;
-		QLabel*                   Empty;
-		QPushButton*              Open;
-		QPushButton*              ExportButton;
-		QPushButton*              Earlier;
-		QPushButton*              Later;
-		QPushButton*              PreviousLibrary;
-		QPushButton*              NextLibrary;
-		QProgressBar*             Progress;
-		QPushButton*              Cancel;
-		QAction*                  ImportAction;
-		QAction*                  YoutubeAction;
-		QAction*                  ExportAction;
-		context_projection        Context;
-		media_id                  Scope{ };
-		std::size_t               LibraryOffset{ };
-		std::int64_t              LibraryTotal{ };
-		bool                      Applying{ };
-		bool                      OperationError{ };
-		settings                  Preferences;
-		bool                      PreferencesReady{ };
-		bool                      ThemeApplied{ };
-		QActionGroup*             ThemeActions{ };
-		QPointer<settings_window> SettingsWindow;
-		QPointer<chess_study>     ChessWindow;
-		QPointer<imports_window>  ImportsWindow;
-		quiet_button*             Imports;
-		quiet_button *            ReviewImports, *FirstImport;
+		static constexpr QSize kDefaultWindow{ 1240, 800 };
+		/// Library, results and the selected moment, as shares of the window's width.
+		static QList<int> default_panes()
+		{
+			return { 270, 520, 420 };
+		}
+
+		window*                                   Window;
+		host&                                     Host;
+		media_model*                              MediaModel;
+		result_model*                             ResultModel;
+		cue_model*                                CueModel;
+		QListView*                                Library;
+		QListView*                                Results;
+		QTableView*                               Transcript;
+		QLineEdit*                                Query;
+		QComboBox*                                Mode;
+		QCheckBox*                                CaptionVariants;
+		preview_cache                             Pictures;
+		moment_preview*                           Preview{ };
+		match_timeline*                           Timeline{ };
+		std::string                               PreviewUri;
+		QTimer*                                   PreviewTimer{ };
+		QTimer*                                   HintTimer{ };
+		QStackedWidget*                           ContextStack{ };
+		QLabel*                                   ContextHint{ };
+		QWidget*                                  ScopeRow{ };
+		QWidget*                                  SourcePages{ };
+		QWidget*                                  LibraryPages{ };
+		QWidget*                                  ContextPages{ };
+		QWidget*                                  EmptyActions{ };
+		QWidget*                                  NoMatchActions{ };
+		quiet_button*                             AnyWord{ };
+		quiet_button*                             EveryMedia{ };
+		quiet_button*                             TryVariants{ };
+		QTimer*                                   SearchingTimer{ };
+		QTimer*                                   ReflowTimer{ };
+		cue_delegate*                             CueRows{ };
+		QSplitter*                                Panes{ };
+		std::function<void(const window_layout&)> SaveLayout;
+		QComboBox*                                SourceScopes;
+		QPushButton*                              PreviousCollections;
+		QPushButton*                              NextCollections;
+		std::string                               SourceScope;
+		QTimer*                                   Debounce;
+		QLabel*                                   ScopeLabel;
+		QLabel*                                   ResultLabel;
+		QLabel*                                   LibraryLabel;
+		QLabel*                                   ContextTitle;
+		QLabel*                                   ContextMeta;
+		QLabel*                                   Status;
+		QStackedWidget*                           ResultStack;
+		QLabel*                                   EmptyTitle;
+		QLabel*                                   Empty;
+		QPushButton*                              Open;
+		QPushButton*                              ExportButton;
+		QPushButton*                              Earlier;
+		QPushButton*                              Later;
+		QPushButton*                              PreviousLibrary;
+		QPushButton*                              NextLibrary;
+		QProgressBar*                             Progress;
+		QPushButton*                              Cancel;
+		QAction*                                  ImportAction;
+		QAction*                                  YoutubeAction;
+		QAction*                                  ExportAction;
+		context_projection                        Context;
+		media_id                                  Scope{ };
+		std::size_t                               LibraryOffset{ };
+		std::int64_t                              LibraryTotal{ };
+		bool                                      Applying{ };
+		bool                                      OperationError{ };
+		settings                                  Preferences;
+		bool                                      PreferencesReady{ };
+		bool                                      ThemeApplied{ };
+		QActionGroup*                             ThemeActions{ };
+		QPointer<settings_window>                 SettingsWindow;
+		QPointer<chess_study>                     ChessWindow;
+		QPointer<imports_window>                  ImportsWindow;
+		quiet_button*                             Imports;
+		quiet_button *                            ReviewImports, *FirstImport;
 
 		impl(window* aW, host& aH)
 			: Window(aW)
 			, Host(aH)
 		{
 			Window->setWindowTitle("FindInMedia");
-			Window->resize(1240, 800);
+			Window->resize(kDefaultWindow);
 			Window->setMinimumSize(800, 540);
 			MediaModel       = new media_model(Window);
 			ResultModel      = new result_model(Window);
 			CueModel         = new cue_model(Window);
 			auto* root       = new QWidget(Window);
 			auto* rootLayout = new QVBoxLayout(root);
-			rootLayout->setContentsMargins(16, 12, 16, 12);
-			auto* searchRow = new QHBoxLayout;
-			Query           = new query_field(root);
+			rootLayout->setContentsMargins(0, 0, 0, 0);
+			rootLayout->setSpacing(0);
+			auto* strip     = new masthead(root);
+			auto* searchRow = new QHBoxLayout(strip);
+			searchRow->setContentsMargins(kPaneMargin, 12, kPaneMargin, 12);
+			searchRow->setSpacing(10);
+			Query = new quiet_field(strip);
 			Query->setObjectName("search");
 			Query->setAccessibleName("Search spoken words");
 			Query->setPlaceholderText("Search the words spoken in your media…");
 			Query->setClearButtonEnabled(true);
 			Query->setMaxLength(512);
-			Query->setMinimumHeight(38);
-			Query->setTextMargins(8, 0, 4, 0);
-			Mode = new QComboBox(root);
+			Query->setMinimumHeight(36);
+			Query->setTextMargins(10, 0, 6, 0);
+			style_lead(Query);
+			Mode = new quiet_combo(strip);
 			Mode->setObjectName("searchMode");
 			Mode->setAccessibleName("Search matching mode");
 			Mode->addItems({ "All words", "Exact phrase", "Any word" });
 			enable_row_accessibility(Mode->view());
-			auto* search = new quiet_button("Search", root);
+			Mode->setMinimumHeight(36);
+			auto* search = new quiet_button("Search", strip);
 			search->setAccessibleName("Run search");
 			search->set_emphasized(true);
-			search->setMinimumHeight(38);
+			search->setMinimumHeight(36);
 			search->setMinimumWidth(88);
 			searchRow->addWidget(Query, 1);
 			searchRow->addWidget(Mode);
 			searchRow->addWidget(search);
-			rootLayout->addLayout(searchRow);
-			rootLayout->addSpacing(4);
+			rootLayout->addWidget(strip);
+			auto* page = new QVBoxLayout;
+			page->setContentsMargins(kPaneMargin, 12, kPaneMargin, 8);
+			rootLayout->addLayout(page, 1);
 			auto* splitter = new QSplitter(Qt::Horizontal, root);
-			rootLayout->addWidget(splitter, 1);
+			Panes          = splitter;
+			page->addWidget(splitter, 1);
 			auto* left       = new QWidget(splitter);
 			auto* leftLayout = new QVBoxLayout(left);
-			leftLayout->setContentsMargins(0, 6, 10, 0);
+			leftLayout->setContentsMargins(0, 0, kPaneGap, 0);
 			auto* libraryHeader = new QHBoxLayout;
-			LibraryLabel        = label("Library", left, true);
-			auto* add           = new quiet_button("Import…", left);
+			LibraryLabel        = label("Library", left);
+			style_page_title(LibraryLabel);
+			auto* add = new quiet_button("Import…", left);
 			add->setObjectName("importFiles");
 			add->setToolTip("Import caption files, or media with its captions beside it");
 			libraryHeader->addWidget(LibraryLabel, 1);
@@ -563,7 +851,7 @@ namespace fim::qt {
 			sources->addWidget(chessButton);
 			leftLayout->addLayout(sources);
 			// Source controls appear once a YouTube source has been imported.
-			SourceScopes = new QComboBox(left);
+			SourceScopes = new quiet_combo(left);
 			SourceScopes->setObjectName("sourceScopes");
 			SourceScopes->setAccessibleName("Retained YouTube source scope");
 			SourceScopes->addItem("All sources", QString{ });
@@ -603,7 +891,7 @@ namespace fim::qt {
 					SourceScopes->clear();
 					SourceScopes->addItem("All sources", QString{ });
 					for (const auto& c : aP.Collections) {
-						SourceScopes->addItem(q(c.Title) + " · " + q(c.Kind) + " · " + QString::number(c.Imported) + " imported",
+						SourceScopes->addItem(q(c.Title) + " (" + q(c.Kind) + ", " + QString::number(c.Imported) + " imported)",
 											  q(c.Id));
 					}
 					auto index = SourceScopes->findData(chosen);
@@ -636,6 +924,7 @@ namespace fim::qt {
 			Library->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 			Library->setResizeMode(QListView::Adjust);
 			Library->setItemDelegate(new media_delegate(Pictures, Library));
+			style_flush(Library);
 			leftLayout->addWidget(Library, 1);
 			// Paging appears only for a library longer than one page.
 			LibraryPages  = new QWidget(left);
@@ -649,12 +938,17 @@ namespace fim::qt {
 			LibraryPages->hide();
 			auto* center       = new QWidget(splitter);
 			auto* centerLayout = new QVBoxLayout(center);
-			centerLayout->setContentsMargins(8, 6, 8, 0);
+			centerLayout->setContentsMargins(kPaneGap, 0, kPaneGap, 0);
 			auto* resultHeader = new QHBoxLayout;
-			ResultLabel        = label("Search results", center, true);
-			CaptionVariants    = new QCheckBox("&Include caption variants", center);
+			ResultLabel        = label({ }, center);
+			style_display(ResultLabel);
+			CaptionVariants = new QCheckBox("Caption &variants", center);
 			CaptionVariants->setObjectName("captionVariants");
 			CaptionVariants->setAccessibleName("Include caption variants");
+			// Level with the library's heading: as tall as the button there, without the room macOS reserves around a checkbox.
+			CaptionVariants->setAttribute(Qt::WA_LayoutUsesWidgetRect, true);
+			ResultLabel->setMinimumHeight(add->sizeHint().height());
+			ResultLabel->setObjectName("resultCount");
 			resultHeader->addWidget(ResultLabel, 1);
 			resultHeader->addWidget(CaptionVariants);
 			centerLayout->addLayout(resultHeader);
@@ -677,7 +971,13 @@ namespace fim::qt {
 			auto* emptyPage   = new QWidget(center);
 			auto* emptyLayout = new QVBoxLayout(emptyPage);
 			emptyLayout->addStretch(1);
-			Empty = label("Your library starts with a transcript.", emptyPage);
+			EmptyTitle = label({ }, emptyPage);
+			EmptyTitle->setObjectName("emptyTitle");
+			EmptyTitle->setAlignment(Qt::AlignCenter);
+			EmptyTitle->setWordWrap(true);
+			style_page_title(EmptyTitle);
+			emptyLayout->addWidget(EmptyTitle);
+			Empty = label({ }, emptyPage);
 			Empty->setObjectName("emptyState");
 			Empty->setAlignment(Qt::AlignCenter);
 			style_muted(Empty);
@@ -702,6 +1002,23 @@ namespace fim::qt {
 			emptyButtons->addStretch(1);
 			emptyLayout->addWidget(EmptyActions);
 			EmptyActions->hide();
+			// A search that finds nothing offers the ways to widen it that apply.
+			NoMatchActions     = new QWidget(emptyPage);
+			auto* widerChoices = new QVBoxLayout(NoMatchActions);
+			AnyWord            = new quiet_button("Search for any of these words", NoMatchActions);
+			AnyWord->setObjectName("widenAnyWord");
+			EveryMedia = new quiet_button("Search all media", NoMatchActions);
+			EveryMedia->setObjectName("widenAllMedia");
+			TryVariants = new quiet_button("Include caption variants", NoMatchActions);
+			TryVariants->setObjectName("widenVariants");
+			for (auto* choice : { AnyWord, EveryMedia, TryVariants }) {
+				widerChoices->addWidget(choice, 0, Qt::AlignHCenter);
+			}
+			emptyLayout->addWidget(NoMatchActions);
+			NoMatchActions->hide();
+			QObject::connect(AnyWord, &QPushButton::clicked, Window, [this] { Mode->setCurrentIndex(static_cast<int>(search_mode::any_word)); });
+			QObject::connect(EveryMedia, &QPushButton::clicked, all, &QPushButton::click);
+			QObject::connect(TryVariants, &QPushButton::clicked, CaptionVariants, [this] { CaptionVariants->setChecked(true); });
 			emptyLayout->addStretch(1);
 			QObject::connect(FirstImport, &QPushButton::clicked, Window, [this] { import_files(); });
 			QObject::connect(importYoutube, &QPushButton::clicked, Window, [this] { import_youtube(); });
@@ -716,11 +1033,12 @@ namespace fim::qt {
 			Results->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 			Results->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 			Results->setResizeMode(QListView::Adjust);
+			style_flush(Results);
 			ResultStack->addWidget(Results);
 			centerLayout->addWidget(ResultStack, 1);
 			auto* right      = new QWidget(splitter);
 			auto* rightOuter = new QVBoxLayout(right);
-			rightOuter->setContentsMargins(10, 6, 0, 0);
+			rightOuter->setContentsMargins(kPaneGap, 0, 0, 0);
 			ContextStack = new QStackedWidget(right);
 			ContextHint  = label("Select a result to see the moment\nand read around it.", right);
 			ContextHint->setObjectName("contextHint");
@@ -735,7 +1053,16 @@ namespace fim::qt {
 			Preview->setObjectName("momentPreview");
 			Preview->hide();
 			rightLayout->addWidget(Preview);
-			ContextTitle = label("Transcript", moment, true);
+			Timeline = new match_timeline(moment);
+			Timeline->setObjectName("matchTimeline");
+			Timeline->hide();
+			Timeline->set_on_chosen([this](int aRow) {
+				Results->setCurrentIndex(ResultModel->index(aRow));
+				Results->scrollTo(ResultModel->index(aRow), QAbstractItemView::EnsureVisible);
+			});
+			rightLayout->addWidget(Timeline);
+			ContextTitle = label("Transcript", moment);
+			style_page_title(ContextTitle);
 			ContextTitle->setObjectName("contextTitle");
 			ContextTitle->setWordWrap(true);
 			rightLayout->addWidget(ContextTitle);
@@ -744,7 +1071,7 @@ namespace fim::qt {
 			style_muted(ContextMeta);
 			rightLayout->addWidget(ContextMeta);
 			auto* actions = new QHBoxLayout;
-			Open          = new quiet_button("Open at time", moment);
+			Open          = new quiet_button("Play", moment);
 			Open->setObjectName("openAtTime");
 			ExportButton = new quiet_button("Export…", moment);
 			ExportButton->setObjectName("exportTranscript");
@@ -763,9 +1090,20 @@ namespace fim::qt {
 			Transcript->horizontalHeader()->hide();
 			Transcript->verticalHeader()->hide();
 			Transcript->horizontalHeader()->setStretchLastSection(true);
-			Transcript->setColumnWidth(0, 90);
+			Transcript->setColumnWidth(0, cue_delegate::time_width(Transcript->fontMetrics()));
 			Transcript->setWordWrap(true);
 			Transcript->setShowGrid(false);
+			Transcript->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+			Transcript->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+			style_paper(Transcript);
+			CueRows = new cue_delegate(Transcript);
+			Transcript->setItemDelegate(CueRows);
+			// Row heights depend on the column's width, so they follow the pane as it is resized.
+			ReflowTimer = new QTimer(Window);
+			ReflowTimer->setSingleShot(true);
+			ReflowTimer->setInterval(0);
+			QObject::connect(ReflowTimer, &QTimer::timeout, Window, [this] { Transcript->resizeRowsToContents(); });
+			QObject::connect(Transcript->horizontalHeader(), &QHeaderView::sectionResized, ReflowTimer, qOverload<>(&QTimer::start));
 			rightLayout->addWidget(Transcript, 1);
 			// Paging appears only when the transcript continues past what is loaded.
 			ContextPages       = new QWidget(moment);
@@ -809,11 +1147,13 @@ namespace fim::qt {
 				Library->viewport()->update();
 				show_preview();
 			});
-			splitter->setSizes({ 270, 520, 420 });
+			splitter->setObjectName("panes");
+			splitter->setSizes(default_panes());
 			splitter->setCollapsible(0, false);
 			splitter->setCollapsible(1, false);
 			Window->setCentralWidget(root);
 
+			Window->setStatusBar(new quiet_status_bar(Window));
 			Status = make_elided_label(tr("Opening library…"), Window);
 			Status->setObjectName("status");
 			Status->setAccessibleName("Application status");
@@ -825,7 +1165,7 @@ namespace fim::qt {
 			Progress = new QProgressBar(Window);
 			Progress->setRange(0, 0);
 			Progress->setMaximumWidth(90);
-			Cancel = new QPushButton("Cancel", Window);
+			Cancel = new quiet_button("Cancel", Window);
 			Cancel->setObjectName("cancelOperation");
 			Window->statusBar()->addPermanentWidget(Progress);
 			Window->statusBar()->addPermanentWidget(Cancel);
@@ -916,6 +1256,16 @@ namespace fim::qt {
 				}
 				QObject::connect(choice, &QAction::triggered, Window, [this, mode] { choose_theme(mode); });
 			}
+			view->addSeparator();
+			auto* reset = view->addAction("&Reset Window Layout");
+			reset->setObjectName("resetLayoutAction");
+			QObject::connect(reset, &QAction::triggered, Window, [this] {
+				if (Window->isMaximized() || Window->isFullScreen()) {
+					Window->showNormal();
+				}
+				Window->resize(kDefaultWindow);
+				Panes->setSizes(default_panes());
+			});
 			auto* help  = Window->menuBar()->addMenu("&Help");
 			auto* about = help->addAction("About FindInMedia");
 			Debounce    = new QTimer(Window);
@@ -934,10 +1284,7 @@ namespace fim::qt {
 			QObject::connect(Debounce, &QTimer::timeout, Window, [this] { run_search(); });
 			QObject::connect(Mode, &QComboBox::currentIndexChanged, Window, [this] { run_search(); });
 			QObject::connect(CaptionVariants, &QCheckBox::toggled, Window, [this] { run_search(); });
-			QObject::connect(focus, &QAction::triggered, Window, [this] {
-				Query->setFocus();
-				Query->selectAll();
-			});
+			QObject::connect(focus, &QAction::triggered, Window, [this] { focus_search(); });
 			QObject::connect(settings, &QAction::triggered, Window, [this] {
 				if (!SettingsWindow) {
 					SettingsWindow = new settings_window(Host, Window);
@@ -977,8 +1324,7 @@ namespace fim::qt {
 			});
 			QObject::connect(location, &QAction::triggered, Window, [this] {
 				QMessageBox::information(Window, "Local library",
-										 q(Host.data_directory()) + "\n\nCaptions and the search index are stored here. The "
-																	"Rust library is preserved separately.");
+										 q(Host.data_directory()) + "\n\nCaptions and the search index are stored here.");
 			});
 			QObject::connect(about, &QAction::triggered, Window, [this] {
 				QMessageBox::about(
@@ -1022,11 +1368,7 @@ namespace fim::qt {
 								 }
 							 });
 			QObject::connect(Results, &QListView::doubleClicked, Window,
-							 [this](const QModelIndex& aIndex) {
-								 if (const auto* hit = ResultModel->at(aIndex.row())) {
-									 Host.open_media(hit->Key.MediaId, hit->StartMs);
-								 }
-							 });
+							 [this](const QModelIndex& aIndex) { open_result(aIndex); });
 			QObject::connect(Transcript, &QTableView::doubleClicked, Window,
 							 [this] { open_selected(); });
 			QObject::connect(PreviousLibrary, &QPushButton::clicked, Window, [this] {
@@ -1044,6 +1386,14 @@ namespace fim::qt {
 					Host.show_context(Context.Media.Id, Context.Cues.back().Ordinal + 1);
 				}
 			});
+			// Most searches answer at once; saying so only for a slow one keeps the heading from flickering as you type.
+			SearchingTimer = new QTimer(Window);
+			SearchingTimer->setSingleShot(true);
+			SearchingTimer->setInterval(200);
+			QObject::connect(SearchingTimer, &QTimer::timeout, Window, [this] { ResultLabel->setText("Searching…"); });
+			for (QWidget* stop : std::initializer_list<QWidget*>{ Query, Library, Results, Transcript }) {
+				stop->installEventFilter(Window);
+			}
 			bind_projections();
 			apply_settings(Host.settings());
 			Open->setEnabled(false);
@@ -1068,7 +1418,7 @@ namespace fim::qt {
 				Applying      = false;
 				LibraryOffset = aP.Offset;
 				LibraryTotal  = aP.Total;
-				LibraryLabel->setText("Library · " + QString::number(aP.Total));
+				LibraryLabel->setText(aP.Total ? "Library (" + QString::number(aP.Total) + ")" : QStringLiteral("Library"));
 				PreviousLibrary->setEnabled(aP.Offset > 0);
 				NextLibrary->setEnabled(static_cast<std::int64_t>(aP.Offset) + static_cast<std::int64_t>(aP.Media.size()) < aP.Total);
 				LibraryPages->setVisible(PreviousLibrary->isEnabled() || NextLibrary->isEnabled());
@@ -1084,23 +1434,26 @@ namespace fim::qt {
 			});
 			QObject::connect(&Host, &host::search_changed, Window, [this](const search_projection& aP) {
 				if (aP.Busy) {
-					ResultLabel->setText("Searching…");
+					SearchingTimer->start();
 					return;
 				}
+				SearchingTimer->stop();
+				CueRows->set_marks(searched_words(aP.Query, static_cast<search_mode>(Mode->currentIndex()), aP.Hits));
+				Transcript->viewport()->update();
 				Applying = true;
 				ResultModel->apply(aP.Hits);
 				Applying              = false;
 				const auto countLabel = QString::number(aP.Hits.size()) + (aP.HasMore ? "+ matches" : (aP.Hits.size() == 1 ? " match" : " matches"));
-				ResultLabel->setText(aP.Query.empty() ? "Search results" : countLabel);
+				ResultLabel->setText(aP.Query.empty() ? QString{ } : countLabel);
 				ResultLabel->setToolTip(aP.HasMore ? "More moments match. Refine the search to see them." : QString{ });
 				ResultStack->setCurrentIndex(aP.Hits.empty() ? 0 : 1);
+				NoMatchActions->hide();
 				if (!aP.Error.empty()) {
-					Empty->setText(q(aP.Error));
+					say("The search did not finish", q(aP.Error));
 					EmptyActions->hide();
 					show_status(aP.Error);
 				} else if (!aP.Query.empty() && aP.Hits.empty()) {
-					Empty->setText("No matches for “" + q(aP.Query) + "”.\n\nTry fewer words or choose Any word.");
-					EmptyActions->hide();
+					show_no_matches(q(aP.Query));
 				} else if (aP.Query.empty()) {
 					show_idle();
 					if (!OperationError) {
@@ -1209,28 +1562,57 @@ namespace fim::qt {
 			ScopeLabel->setText(aName.isEmpty() ? QString{ } : "In " + aName);
 			ScopeLabel->setToolTip(aName);
 			ScopeRow->setVisible(!aName.isEmpty());
+			if (Query->text().isEmpty() && LibraryTotal) {
+				show_idle();
+			}
+		}
+		/// What the centre says in place of results: one clear line, then what to do about it.
+		void say(const QString& aTitle, const QString& aBody)
+		{
+			EmptyTitle->setText(aTitle);
+			Empty->setText(aBody);
+			Empty->setVisible(!aBody.isEmpty());
+		}
+		/// The centre of the window when a search finds nothing: where it looked, and what would look wider.
+		void show_no_matches(const QString& aQuery)
+		{
+			static const QRegularExpression gap(QStringLiteral("\\s+"));
+			const bool                      several  = aQuery.split(gap, Qt::SkipEmptyParts).size() > 1;
+			const bool                      scoped   = !ScopeRow->isHidden();
+			const bool                      anyWord  = several && Mode->currentIndex() != static_cast<int>(search_mode::any_word);
+			const bool                      variants = CaptionVariants->isEnabled() && !CaptionVariants->isChecked();
+			const auto                      where    = scoped ? " in " + ScopeLabel->toolTip() : QString{ };
+			say("No matches for “" + aQuery + "”" + where, (several ? "Try fewer words, or widen the search." : "Check the spelling, or try another word."));
+			EmptyActions->hide();
+			AnyWord->setVisible(anyWord);
+			EveryMedia->setVisible(scoped);
+			TryVariants->setVisible(variants);
+			NoMatchActions->setVisible(anyWord || scoped || variants);
 		}
 		/// The centre of the window while nothing is being searched.
 		void show_idle()
 		{
-			Empty->setText(LibraryTotal
-							   ? "Search for a word or phrase.\n\nOr choose an item in the library to read its transcript."
-							   : "Your library starts with a transcript.\n\nImport VTT or SRT captions, a media file with its "
-								 "captions beside it, or a captioned YouTube video.");
+			NoMatchActions->hide();
+			const auto scope = ScopeLabel->toolTip();
+			if (LibraryTotal) {
+				say("Find anything that was said", scope.isEmpty() ? QStringLiteral("Type a word or phrase above, or choose a recording to read its transcript.") : "Searching only in " + scope + ".");
+			} else {
+				say("Your library starts with a transcript", "Import VTT or SRT captions, a media file with its captions beside it, or a captioned YouTube video.");
+			}
 			const auto& jobs       = Host.imports().Jobs;
 			const bool  unfinished = !LibraryTotal && std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.State != import_state::complete; });
 			if (unfinished) {
 				const bool limited  = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Limited; });
 				const bool chess    = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Request.Chess; });
-				auto       text     = limited ? tr("YouTube paused caption requests (HTTP 429).") : tr("No transcripts are ready yet.");
+				const auto title    = limited ? tr("YouTube paused caption requests (HTTP 429)") : tr("No transcripts are ready yet");
 				const bool retrying = std::ranges::any_of(jobs, [](const auto& aJob) {
 					return aJob.Limited && !aJob.Request.Retry.exhausted() && (aJob.State == import_state::running || aJob.State == import_state::queued);
 				});
-				text += "\n\n" + (retrying ? tr("Captions will retry automatically. Open Imports for details.") : tr("Open Imports to check progress or resume unfinished work."));
+				auto       text     = (retrying ? tr("Captions will retry automatically. Open Imports for details.") : tr("Open Imports to check progress or resume unfinished work."));
 				if (chess) {
 					text += "\n" + tr("Saved positions are available in Chess study.");
 				}
-				Empty->setText(text);
+				say(title, text);
 			}
 			ReviewImports->setVisible(unfinished);
 			FirstImport->setVisible(!unfinished);
@@ -1244,18 +1626,18 @@ namespace fim::qt {
 			ContextHint->setText(aP.Error.empty() ? "Select a result to see the moment\nand read around it." : q(aP.Error));
 			const auto title = aP.Media.Id ? q(aP.Media.Title) : QStringLiteral("Transcript");
 			ContextTitle->setText(aP.Media.Provenance.SourceKind == "local_asr"
-									  ? title + QStringLiteral(" — Local transcription")
+									  ? title + QStringLiteral(" (transcribed on this computer)")
 									  : title);
 			ContextTitle->setToolTip(aP.Media.Provenance.Engine.empty()
 										 ? QString{ }
-										 : q(aP.Media.Provenance.Engine + " · " + aP.Media.Provenance.Language));
-			ContextMeta->setText(aP.Media.Id ? QString::number(aP.Media.CueCount) + " captions · " + q(timecode(aP.Media.DurationMs))
+										 : q(aP.Media.Provenance.Engine + ", " + aP.Media.Provenance.Language));
+			ContextMeta->setText(aP.Media.Id ? q(timecode(aP.Media.DurationMs)) + " long, " + QString::number(aP.Media.CueCount) + (aP.Media.CueCount == 1 ? " caption" : " captions")
 											 : QString{ });
 			Open->setEnabled(aP.Media.Id && !aP.Media.PlaybackUri.empty());
 			Open->setToolTip(
 				aP.Media.PlaybackUri.empty()
 					? "No video is linked to these captions. Import the media file with its captions beside it to play it."
-					: "Open at the selected caption's timestamp");
+					: "Open the video at the selected caption (Return)");
 			ExportButton->setEnabled(aP.Media.Id != 0);
 			ExportAction->setEnabled(aP.Media.Id != 0);
 			Earlier->setEnabled(!aP.Cues.empty() && aP.Cues.front().Ordinal > 0);
@@ -1286,12 +1668,15 @@ namespace fim::qt {
 			const bool  playable = Context.Media.Id && !uri.empty();
 			// Captions with no linked media have nothing to show; the transcript takes the room.
 			Preview->setVisible(playable);
+			show_timeline();
 			if (!playable) {
+				Open->setText("Play");
 				Preview->set_picture({ });
 				PreviewUri.clear();
 				return;
 			}
 			const auto time = context_time();
+			Open->setText("Play from " + q(timecode(time)));
 			if (const auto* picture = Pictures.find(uri, time)) {
 				Preview->set_picture(*picture);
 			} else if (PreviewUri != uri || Pictures.known(key_of(uri, time))) {
@@ -1302,6 +1687,20 @@ namespace fim::qt {
 			Preview->set_badge(q(timecode(time)));
 			Preview->setToolTip("Play from " + q(timecode(time)));
 			Preview->setAccessibleName("Play from " + q(timecode(time)));
+		}
+		/// Marks this recording's matches on its timeline, with the needle at the moment shown.
+		void show_timeline()
+		{
+			std::vector<std::pair<int, milliseconds>> found;
+			for (int row = 0; row < ResultModel->rowCount(); ++row) {
+				if (const auto* hit = ResultModel->at(row); hit && hit->Key.MediaId == Context.Media.Id) {
+					found.emplace_back(row, hit->StartMs);
+				}
+			}
+			std::ranges::sort(found, { }, &std::pair<int, milliseconds>::second);
+			Timeline->set_matches(Context.Media.Id ? std::move(found) : decltype(found){ }, Context.Media.DurationMs);
+			Timeline->set_moment(context_time());
+			Timeline->setVisible(Timeline->has_matches());
 		}
 		void want(std::vector<preview_request>& aWanted, const std::string& aUri, milliseconds aTime) const
 		{
@@ -1375,7 +1774,7 @@ namespace fim::qt {
 			if (!LibraryTotal && Query->text().isEmpty() && !EmptyActions->isHidden()) {
 				show_idle();
 			}
-			Imports->setText(parts.join("  ·  "));
+			Imports->setText(parts.size() > 1 ? parts.first() + ": " + parts.mid(1).join(", ") : parts.first());
 			Imports->set_emphasized(running || queued || attention || !Host.imports().Warning.empty());
 			Imports->setToolTip(tr("View progress, review problems or resume unfinished imports"));
 		}
@@ -1383,7 +1782,7 @@ namespace fim::qt {
 		{
 			auto full   = q(aMessage);
 			auto single = full;
-			single.replace('\n', " · ");
+			single.replace('\n', ", ");
 			if (Status->text() == single.left(350)) {
 				return;
 			}
@@ -1401,8 +1800,8 @@ namespace fim::qt {
 				CaptionVariants->setChecked(false);
 			}
 			CaptionVariants->setEnabled(eligible);
-			const auto reason = eligible ? "Adds unfinished words and bounded caption spellings."
-										 : "Requires one ASCII word of 3–12 characters, outside Exact phrase.";
+			const auto reason = eligible ? "Also finds words the captions cut short or misspelled."
+										 : "Works with a single word of 3–12 plain letters, and not with Exact phrase.";
 			CaptionVariants->setAccessibleDescription(reason);
 			CaptionVariants->setToolTip(reason);
 		}
@@ -1432,7 +1831,7 @@ namespace fim::qt {
 				options.setObjectName("mediaImportOptions");
 				options.button(QMessageBox::Ok)->setText("Import");
 				options.setInformativeText("Scan each video from start to finish for chess positions. Captions are optional.");
-				auto* check = new QCheckBox("Chess content · Index board positions", &options);
+				auto* check = new QCheckBox("Chess content: index board positions", &options);
 				check->setObjectName("localChess");
 				options.setCheckBox(check);
 				if (options.exec() != QMessageBox::Ok) {
@@ -1465,6 +1864,52 @@ namespace fim::qt {
 			const auto format = formats.at(std::max<qsizetype>(0, filters.indexOf(selected)));
 			Host.export_media(Context.Media.Id, output.toStdString(), format.toStdString());
 		}
+		void open_result(const QModelIndex& aIndex)
+		{
+			if (const auto* hit = ResultModel->at(aIndex.row())) {
+				Host.open_media(hit->Key.MediaId, hit->StartMs);
+			}
+		}
+		void focus_search()
+		{
+			Query->setFocus(Qt::ShortcutFocusReason);
+			Query->selectAll();
+		}
+		/// One hand on the keys: Down enters the results, Return plays, Up from the top or Escape goes back to the words.
+		bool handle_key(QObject* aWatched, const QKeyEvent& aEvent)
+		{
+			if ((aEvent.modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier) {
+				return false;
+			}
+			const bool play = aEvent.key() == Qt::Key_Return || aEvent.key() == Qt::Key_Enter;
+			if (aWatched == Query) {
+				if (aEvent.key() == Qt::Key_Down && ResultModel->rowCount() > 0) {
+					if (!Results->currentIndex().isValid()) {
+						Results->setCurrentIndex(ResultModel->index(0));
+					}
+					Results->setFocus(Qt::TabFocusReason);
+					return true;
+				}
+				if (aEvent.key() == Qt::Key_Escape && !Query->text().isEmpty()) {
+					Query->clear();
+					return true;
+				}
+				return false;
+			}
+			if (aEvent.key() == Qt::Key_Escape || (aWatched == Results && aEvent.key() == Qt::Key_Up && Results->currentIndex().row() <= 0)) {
+				focus_search();
+				return true;
+			}
+			if (play && aWatched == Results) {
+				open_result(Results->currentIndex());
+				return true;
+			}
+			if (play && aWatched == Transcript) {
+				open_selected();
+				return true;
+			}
+			return false;
+		}
 		void open_selected()
 		{
 			if (const auto* cue = CueModel->at(Transcript->currentIndex().row())) {
@@ -1479,4 +1924,35 @@ namespace fim::qt {
 		, Impl(std::make_unique<impl>(this, aHost))
 	{ }
 	window::~window() = default;
+	window_layout window::layout_state() const
+	{
+		return { saveGeometry(), Impl->Panes->saveState() };
+	}
+	void window::restore_layout(const window_layout& aLayout)
+	{
+		if (!aLayout.Geometry.isEmpty()) {
+			restoreGeometry(aLayout.Geometry);
+		}
+		if (!aLayout.Panes.isEmpty()) {
+			Impl->Panes->restoreState(aLayout.Panes);
+		}
+	}
+	void window::set_on_close(std::function<void(const window_layout&)> aSave)
+	{
+		Impl->SaveLayout = std::move(aSave);
+	}
+	void window::closeEvent(QCloseEvent* aEvent)
+	{
+		if (Impl->SaveLayout) {
+			Impl->SaveLayout(layout_state());
+		}
+		QMainWindow::closeEvent(aEvent);
+	}
+	bool window::eventFilter(QObject* aWatched, QEvent* aEvent)
+	{
+		if (aEvent->type() == QEvent::KeyPress && Impl && Impl->handle_key(aWatched, *static_cast<QKeyEvent*>(aEvent))) {
+			return true;
+		}
+		return QMainWindow::eventFilter(aWatched, aEvent);
+	}
 } // namespace fim::qt

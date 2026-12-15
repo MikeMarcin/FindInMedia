@@ -31,17 +31,16 @@ namespace fim::qt {
 		/// A miniature of the main window in one variant: search field, results with one selected, transcript.
 		void paint_window_preview(QPainter& aPainter, const QRect& aFrame, const theme_colors& aColors)
 		{
-			const QColor hairline = blend(aColors.Surface, aColors.Text, 0.18);
-			const QColor muted    = blend(aColors.Surface, aColors.Text, 0.5);
+			const QColor muted = blend(aColors.Surface, aColors.Text, 0.5);
 			aPainter.fillRect(aFrame, aColors.Surface);
-			aPainter.setPen(QPen(hairline, 1.0));
-			aPainter.setBrush(aColors.Base);
-			aPainter.drawRoundedRect(QRectF(aFrame.left() + 10.5, aFrame.top() + 9.5, aFrame.width() - 52.0, 13.0), 3.0, 3.0);
 			aPainter.setPen(Qt::NoPen);
-			aPainter.setBrush(aColors.Accent);
-			aPainter.drawRoundedRect(QRectF(aFrame.right() - 35.0, aFrame.top() + 10.0, 26.0, 13.0), 3.0, 3.0);
+			aPainter.fillRect(QRect(aFrame.left(), aFrame.top(), aFrame.width(), 25), aColors.Masthead);
+			aPainter.setBrush(aColors.Masthead == aColors.Base ? aColors.AlternateBase : aColors.Base);
+			aPainter.drawRoundedRect(QRectF(aFrame.left() + 10.0, aFrame.top() + 6.0, aFrame.width() - 52.0, 13.0), 3.0, 3.0);
+			aPainter.setBrush(aColors.Trim);
+			aPainter.drawRoundedRect(QRectF(aFrame.right() - 35.0, aFrame.top() + 6.0, 26.0, 13.0), 3.0, 3.0);
 			aPainter.setBrush(muted);
-			aPainter.drawRoundedRect(QRectF(aFrame.left() + 15.0, aFrame.top() + 15.0, 34.0, 3.0), 1.5, 1.5);
+			aPainter.drawRoundedRect(QRectF(aFrame.left() + 15.0, aFrame.top() + 11.0, 34.0, 3.0), 1.5, 1.5);
 
 			const int   top = aFrame.top() + 32;
 			const QRect list(aFrame.left() + 10, top, 34, aFrame.bottom() - top - 8);
@@ -51,17 +50,19 @@ namespace fim::qt {
 			}
 
 			const QRect results(list.right() + 10, top, 66, list.height());
-			aPainter.fillRect(results, aColors.Base);
-			const int rowHeight = results.height() / 3;
+			const int   rowHeight = results.height() / 3;
 			for (int row = 0; row < 3; ++row) {
 				const QRect line(results.left(), results.top() + (row * rowHeight), results.width(), rowHeight);
 				const bool  selected = row == 0;
 				if (selected) {
-					aPainter.fillRect(line, aColors.Selection);
+					aPainter.setBrush(aColors.Selection);
+					aPainter.drawRoundedRect(line, 3.0, 3.0);
 				}
 				const QColor ink = selected && contrast_ratio(aColors.Base, aColors.Selection) > contrast_ratio(aColors.BaseText, aColors.Selection) ? aColors.Base : aColors.BaseText;
-				aPainter.setBrush(selected ? ink : aColors.Accent);
+				aPainter.setBrush(muted);
 				aPainter.drawRoundedRect(QRectF(line.left() + 5.0, line.top() + 5.0, 14.0, 3.0), 1.5, 1.5);
+				aPainter.setBrush(aColors.Marker);
+				aPainter.drawRect(QRectF(line.left() + 19.0 + (row * 7.0), line.top() + 9.5, 18.0, 5.5));
 				aPainter.setBrush(ink);
 				aPainter.drawRoundedRect(QRectF(line.left() + 5.0, line.top() + 11.0, line.width() - 12.0, 2.5), 1.25, 1.25);
 				aPainter.drawRoundedRect(QRectF(line.left() + 5.0, line.top() + 16.0, line.width() - 26.0, 2.5), 1.25, 1.25);
@@ -97,12 +98,12 @@ namespace fim::qt {
 		QString theme_caption(theme_mode aMode)
 		{
 			if (follows_system(aMode)) {
-				return system_is_dark() ? "Follows the desktop · dark now" : "Follows the desktop · light now";
+				return system_is_dark() ? "Follows the desktop, dark now" : "Follows the desktop, light now";
 			}
 			if (aMode == theme_mode::light) {
-				return "Soft white";
+				return "Ink and highlighter";
 			}
-			return aMode == theme_mode::dark ? "Charcoal" : "Maximum contrast";
+			return aMode == theme_mode::dark ? "Ink after dark" : "Maximum contrast";
 		}
 
 		QString mode_id(theme_mode aMode)
@@ -170,7 +171,7 @@ namespace fim::qt {
 				card->setParent(page);
 				layout->addWidget(card);
 				for (const auto& row : card->rows()) {
-					SearchIndex.push_back({ row.Label, aTitle + " · " + card->title(), pageIndex, row.Target });
+					SearchIndex.push_back({ row.Label, aTitle + ", " + card->title(), pageIndex, row.Target });
 				}
 			}
 			layout->addStretch(1);
@@ -182,7 +183,7 @@ namespace fim::qt {
 			scroller->setWidget(page);
 			Pages->addWidget(scroller);
 			auto* entry = new QListWidgetItem(aTitle, PageList);
-			entry->setSizeHint(QSize(0, 28));
+			entry->setSizeHint(QSize(0, 32));
 		}
 
 		impl(settings_window* aW, host& aH)
@@ -207,7 +208,7 @@ namespace fim::qt {
 			sidebarLayout->setContentsMargins(8, 12, 8, 8);
 			sidebarLayout->setSpacing(8);
 			sidebar->setFixedWidth(kSidebarWidth);
-			SearchEdit = new QLineEdit(sidebar);
+			SearchEdit = new quiet_field(sidebar);
 			SearchEdit->setObjectName("settingsSearch");
 			SearchEdit->setAccessibleName("Search settings");
 			SearchEdit->setPlaceholderText("Search settings");
@@ -217,6 +218,7 @@ namespace fim::qt {
 			PageList     = new QListWidget(SidebarStack);
 			PageList->setObjectName("settingsPages");
 			PageList->setAccessibleName("Settings sections");
+			PageList->setItemDelegate(new detail_delegate(PageList));
 			ResultList = new QListWidget(SidebarStack);
 			ResultList->setObjectName("settingsSearchResults");
 			ResultList->setAccessibleName("Matching settings");
@@ -227,11 +229,11 @@ namespace fim::qt {
 			style_muted(noMatch);
 			for (auto* list : { PageList, ResultList }) {
 				list->setFrameShape(QFrame::NoFrame);
-				list->setSpacing(1);
 				auto palette = list->palette();
 				palette.setColor(QPalette::Base, Qt::transparent);
 				list->setPalette(palette);
 				list->viewport()->setAutoFillBackground(false);
+				list->viewport()->setBackgroundRole(QPalette::Window);
 				enable_row_accessibility(list);
 			}
 			SidebarStack->addWidget(PageList);
@@ -251,7 +253,7 @@ namespace fim::qt {
 			root->addLayout(content, 1);
 
 			auto* searchCard = new settings_card("searchCard", "Search", Window);
-			Mode             = new QComboBox(searchCard);
+			Mode             = new quiet_combo(searchCard);
 			Mode->setObjectName("defaultSearchMode");
 			Mode->addItems({ "All words", "Exact phrase", "Any word" });
 			enable_row_accessibility(Mode->view());
@@ -275,7 +277,7 @@ namespace fim::qt {
 			add_page("Search & playback", { searchCard, playbackCard });
 
 			auto* importCard = new settings_card("importCard", "YouTube import", Window);
-			Language         = new QLineEdit(importCard);
+			Language         = new quiet_field(importCard);
 			Language->setObjectName("defaultCaptionLanguage");
 			Language->setMaxLength(16);
 			Language->setPlaceholderText("en");
@@ -288,7 +290,7 @@ namespace fim::qt {
 			importCard->add_row("Show video thumbnails", Thumbnails,
 								"Fetches a video's thumbnail from YouTube's image server the first time it is shown, then keeps it in the library folder. When off, only thumbnails already kept are shown.");
 			auto* exportCard = new settings_card("exportCard", "Transcript export", Window);
-			Format           = new QComboBox(exportCard);
+			Format           = new quiet_combo(exportCard);
 			Format->setObjectName("defaultExportFormat");
 			Format->addItem("Markdown (.md)", "md");
 			Format->addItem("Plain text (.txt)", "txt");
@@ -306,7 +308,7 @@ namespace fim::qt {
 			auto* directory = libraryCard->add_value_row("Library folder", q(Host.data_directory()), reveal);
 			directory->setObjectName("libraryDirectory");
 			Filename = libraryCard->add_value_row("Preferences file", { }, nullptr,
-												  "Each Qt library keeps its own preferences; the Rust library stays separate.");
+												  "Each library folder keeps its own preferences.");
 			Filename->setObjectName("settingsFilename");
 			auto* chessCard = new settings_card("chessCard", "Chess index", Window);
 			auto* cleanup   = new quiet_button("Free space…", chessCard);

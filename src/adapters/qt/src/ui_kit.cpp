@@ -1,15 +1,21 @@
 #include "fim/ui_kit.hpp"
 #include "fim/appearance.hpp"
 
+#include <QAbstractItemModel>
+#include <QAbstractItemView>
+#include <QApplication>
 #include <QFocusEvent>
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidgetItem>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolTip>
 #include <QVBoxLayout>
@@ -22,11 +28,13 @@ namespace fim::qt {
 	namespace {
 
 		constexpr int    kLabelColumnWidth = 190;
+		constexpr int    kMenuMarkWidth    = 14;
 		constexpr int    kTileGap          = 14;
 		constexpr int    kTileNameGap      = 6;
 		constexpr int    kTileRowGap       = 12;
-		constexpr double kCornerRadius     = 6.0;
-		constexpr double kChipRadius       = 4.0;
+		constexpr double kCornerRadius     = 8.0;
+		constexpr double kChipRadius       = 6.0;
+		constexpr int    kControlHeight    = 28;
 		constexpr double kCaptionScale     = 0.85;
 
 		QFont demi_bold(QFont aFont)
@@ -63,7 +71,245 @@ namespace fim::qt {
 			}
 		};
 
+		/// Black on white and white on black leave soft fills with nothing to be soft against, so those themes outline.
+		bool needs_outline(const QPalette& aPalette)
+		{
+			return contrast_ratio(aPalette.color(QPalette::Window), aPalette.color(QPalette::WindowText)) > 19.0;
+		}
+
+		/// Ink thin enough to tint whatever is underneath: a page, a card header or the masthead.
+		QColor tint(QColor aInk, double aStrength)
+		{
+			aInk.setAlphaF(static_cast<float>(aStrength));
+			return aInk;
+		}
+
+		void paint_face(QPainter& aPainter, const QRectF& aRect, const QColor& aFill, const QColor& aBorder, double aBorderWidth = 1.0)
+		{
+			const double inset = aBorder.alpha() == 0 ? 0.0 : aBorderWidth / 2.0;
+			aPainter.setPen(aBorder.alpha() == 0 ? QPen(Qt::NoPen) : QPen(aBorder, aBorderWidth));
+			aPainter.setBrush(aFill);
+			aPainter.drawRoundedRect(aRect.adjusted(inset, inset, -inset, -inset), kChipRadius, kChipRadius);
+		}
+
+		void paint_chevron(QPainter& aPainter, const QPointF& aTip, const QColor& aInk)
+		{
+			aPainter.setPen(QPen(aInk, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+			aPainter.drawPolyline(QPolygonF({ aTip + QPointF(-4.0, -4.0), aTip, aTip + QPointF(4.0, -4.0) }));
+		}
+
+		/// A status ink that stays readable on the row it lands on.
+		QColor tone_ink(int aTone, const QColor& aInk, const QColor& aQuiet, const QColor& aGround)
+		{
+			const auto&  theme = current_theme_colors();
+			const QColor ink   = aTone == static_cast<int>(row_tone::good) ? theme.Positive
+				: aTone == static_cast<int>(row_tone::bad)                 ? theme.Negative
+				: aTone == static_cast<int>(row_tone::quiet)               ? aQuiet
+																		   : aInk;
+			return contrast_ratio(ink, aGround) >= 4.5 ? ink : aInk;
+		}
+
+		constexpr int kDetailInsetX = 12;
+		constexpr int kDetailInsetY = 7;
+		constexpr int kDetailGap    = 2;
+
+		// Follows the viewport and the row count, so a view never has to remember to toggle its own hint.
+		class empty_hint final : public QLabel
+		{
+		public:
+			empty_hint(QAbstractItemView* aView, const QString& aText)
+				: QLabel(aText, aView->viewport())
+				, View(aView)
+			{
+				setTextFormat(Qt::PlainText);
+				setWordWrap(true);
+				setAlignment(Qt::AlignCenter);
+				setMargin(kCardGap);
+				setAttribute(Qt::WA_TransparentForMouseEvents, true);
+				style_muted(this);
+				aView->viewport()->installEventFilter(this);
+				const auto* model  = aView->model();
+				const auto  follow = [this]() { sync(); };
+				connect(model, &QAbstractItemModel::modelReset, this, follow);
+				connect(model, &QAbstractItemModel::rowsInserted, this, follow);
+				connect(model, &QAbstractItemModel::rowsRemoved, this, follow);
+				sync();
+			}
+
+		protected:
+			bool eventFilter(QObject* aWatched, QEvent* aEvent) override
+			{
+				if (aEvent->type() == QEvent::Resize) {
+					sync();
+				}
+				return QLabel::eventFilter(aWatched, aEvent);
+			}
+
+		private:
+			void sync()
+			{
+				setGeometry(View->viewport()->rect());
+				setVisible(View->model()->rowCount() == 0);
+			}
+
+			QAbstractItemView* View;
+		};
+
 	} // namespace
+
+	void pad_text(QLineEdit* aEdit)
+	{
+		aEdit->setTextMargins(6, 0, 6, 0);
+	}
+
+	QLabel* make_empty_hint(QAbstractItemView* aView, const QString& aText)
+	{
+		return new empty_hint(aView, aText);
+	}
+
+	void style_flush(QAbstractItemView* aView)
+	{
+		aView->setFrameShape(QFrame::NoFrame);
+		aView->viewport()->setBackgroundRole(QPalette::Window);
+	}
+
+	void style_paper(QAbstractScrollArea* aView)
+	{
+		// The viewport stays clear so the sheet painted on the view itself shows through, corners included.
+		class sheet_painter final : public QObject
+		{
+		public:
+			explicit sheet_painter(QAbstractScrollArea* aArea)
+				: QObject(aArea)
+				, Area(aArea)
+			{
+				aArea->installEventFilter(this);
+			}
+
+			bool eventFilter(QObject* aWatched, QEvent* aEvent) override
+			{
+				if (aWatched == Area && aEvent->type() == QEvent::Paint) {
+					QPainter painter(Area);
+					painter.setRenderHint(QPainter::Antialiasing, true);
+					const auto&  pal     = Area->palette();
+					const bool   focused = Area->hasFocus();
+					const QColor edge    = focused ? pal.color(QPalette::Accent) : blend(pal.color(QPalette::Window), pal.color(QPalette::WindowText), needs_outline(pal) ? 1.0 : 0.1);
+					paint_face(painter, Area->rect(), pal.color(QPalette::Base), edge, focused ? 1.5 : 1.0);
+				} else if (aEvent->type() == QEvent::FocusIn || aEvent->type() == QEvent::FocusOut) {
+					Area->update();
+				}
+				return QObject::eventFilter(aWatched, aEvent);
+			}
+
+		private:
+			QAbstractScrollArea* Area;
+		};
+		aView->setFrameShape(QFrame::NoFrame);
+		aView->setAttribute(Qt::WA_MacShowFocusRect, false);
+		aView->viewport()->setAutoFillBackground(false);
+		new sheet_painter(aView);
+	}
+
+	QSize detail_delegate::sizeHint(const QStyleOptionViewItem& aOption, const QModelIndex& aIndex) const
+	{
+		const int  line   = aOption.fontMetrics.height();
+		const bool detail = !aIndex.data(kDetailRole).toString().isEmpty();
+		return { 1, (2 * kDetailInsetY) + line + (detail ? kDetailGap + line : 0) };
+	}
+
+	QColor paint_row_ground(QPainter* aPainter, const QStyleOptionViewItem& aOption)
+	{
+		const auto&  palette  = aOption.palette;
+		const bool   selected = aOption.state.testFlag(QStyle::State_Selected);
+		const bool   hovered  = aOption.state.testFlag(QStyle::State_MouseOver);
+		const auto   group    = aOption.state.testFlag(QStyle::State_Enabled) ? QPalette::Active : QPalette::Disabled;
+		const auto*  view     = qobject_cast<const QAbstractItemView*>(aOption.widget);
+		const QColor page     = palette.color(group, view != nullptr ? view->viewport()->backgroundRole() : QPalette::Window);
+		const QColor accent   = palette.color(group, QPalette::Accent);
+		const QColor ground   = selected ? palette.color(group, QPalette::Highlight) : hovered ? blend(page, palette.color(group, QPalette::WindowText), 0.05)
+																							   : page;
+		const QRectF face     = QRectF(aOption.rect).adjusted(0.0, 1.0, 0.0, -1.0);
+		aPainter->setRenderHint(QPainter::Antialiasing, true);
+		if (selected || hovered) {
+			// Tables fill the whole selected cell before asking for the row; put the page back behind the round corners.
+			aPainter->fillRect(aOption.rect, page);
+			aPainter->setPen(Qt::NoPen);
+			aPainter->setBrush(ground);
+			aPainter->drawRoundedRect(face, kChipRadius, kChipRadius);
+		}
+		if (selected) {
+			// The wash is pale on purpose; the bar is what marks the row for anyone who cannot see the wash.
+			aPainter->setBrush(accent);
+			aPainter->drawRoundedRect(QRectF(face.left() + 3.0, face.top() + 8.0, 3.0, face.height() - 16.0), 1.5, 1.5);
+		}
+		if (aOption.state.testFlag(QStyle::State_HasFocus)) {
+			aPainter->setPen(QPen(accent, 1.5));
+			aPainter->setBrush(Qt::NoBrush);
+			aPainter->drawRoundedRect(face.adjusted(0.75, 0.75, -0.75, -0.75), kChipRadius, kChipRadius);
+		}
+		return ground;
+	}
+
+	void detail_delegate::paint(QPainter* aPainter, const QStyleOptionViewItem& aOption, const QModelIndex& aIndex) const
+	{
+		const auto&  palette  = aOption.palette;
+		const bool   selected = aOption.state.testFlag(QStyle::State_Selected);
+		const auto   group    = aOption.state.testFlag(QStyle::State_Enabled) ? QPalette::Active : QPalette::Disabled;
+		const QColor ink      = palette.color(group, selected ? QPalette::HighlightedText : QPalette::WindowText);
+		aPainter->save();
+		aPainter->setClipRect(aOption.rect);
+		const QColor ground = paint_row_ground(aPainter, aOption);
+		const QColor quiet  = selected ? blend(ground, ink, 0.8) : palette.color(group, QPalette::PlaceholderText);
+
+		const QRect   box    = aOption.rect.adjusted(kDetailInsetX, kDetailInsetY, -kDetailInsetX, -kDetailInsetY);
+		const int     line   = aOption.fontMetrics.height();
+		const QString detail = aIndex.data(kDetailRole).toString();
+		const int     block  = line + (detail.isEmpty() ? 0 : kDetailGap + line);
+		const QRect   first(box.left(), box.top() + ((box.height() - block) / 2), box.width(), line);
+		const QRect   second = first.translated(0, line + kDetailGap);
+		const auto    text   = [&](const QRect& aBox, Qt::Alignment aAlign, const QString& aText, const QColor& aInk) {
+			aPainter->setPen(aInk);
+			aPainter->drawText(aBox, static_cast<int>(Qt::AlignVCenter | aAlign) | Qt::TextSingleLine, aPainter->fontMetrics().elidedText(aText, Qt::ElideRight, aBox.width()));
+		};
+		const auto leftOf = [&](const QRect& aLine, int aReserved) {
+			return QStyle::visualRect(aOption.direction, aLine, QRect(aLine.left(), aLine.top(), aLine.width() - aReserved, aLine.height()));
+		};
+
+		const auto trailing = aIndex.data(kTrailingRole).toString();
+		aPainter->setFont(aOption.font);
+		const int reserved = trailing.isEmpty() ? 0 : aOption.fontMetrics.horizontalAdvance(trailing) + kDetailInsetX;
+		if (!trailing.isEmpty()) {
+			text(first, Qt::AlignTrailing, trailing, tone_ink(aIndex.data(kToneRole).toInt(), ink, quiet, ground));
+		}
+		aPainter->setFont(detail.isEmpty() ? aOption.font : demi_bold(aOption.font));
+		text(leftOf(first, reserved), Qt::AlignLeading, aIndex.data().toString(), ink);
+		aPainter->setFont(aOption.font);
+		if (!detail.isEmpty()) {
+			const auto aside = aIndex.data(kAsideRole).toString();
+			const int  room  = aside.isEmpty() ? 0 : aOption.fontMetrics.horizontalAdvance(aside) + kDetailInsetX;
+			text(leftOf(second, room), Qt::AlignLeading, detail, quiet);
+			if (!aside.isEmpty()) {
+				text(second, Qt::AlignTrailing, aside, quiet);
+			}
+		}
+		aPainter->restore();
+	}
+
+	void style_display(QLabel* aLabel)
+	{
+		QFont font = aLabel->font();
+		font.setPointSizeF(font.pointSizeF() * 1.55);
+		font.setWeight(QFont::DemiBold);
+		aLabel->setFont(font);
+		aLabel->setTextFormat(Qt::PlainText);
+	}
+
+	void style_lead(QLineEdit* aField)
+	{
+		QFont font = aField->font();
+		font.setPointSizeF(font.pointSizeF() * 1.15);
+		aField->setFont(font);
+	}
 
 	void style_page_title(QLabel* aLabel)
 	{
@@ -119,7 +365,7 @@ namespace fim::qt {
 	QSize quiet_button::sizeHint() const
 	{
 		const QSize text = fontMetrics().size(Qt::TextShowMnemonic, this->text());
-		return { text.width() + 24, std::max(text.height() + 10, 26) };
+		return { text.width() + 24 + (menu() != nullptr ? kMenuMarkWidth : 0), std::max(text.height() + 10, kControlHeight) };
 	}
 
 	QSize quiet_button::minimumSizeHint() const
@@ -134,37 +380,223 @@ namespace fim::qt {
 		const QPalette& pal    = palette();
 		const QColor    ground = pal.color(QPalette::Window);
 		const QColor    ink    = pal.color(QPalette::WindowText);
-		const QRectF    face   = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 		const bool      active = isEnabled();
+		const bool      firm   = needs_outline(pal);
 
-		QColor fill   = Qt::transparent;
-		QColor border = pal.color(QPalette::Mid);
+		QColor fill   = tint(ink, !active ? 0.035 : isDown() ? 0.2
+								 : underMouse()              ? 0.13
+															 : 0.075);
+		QColor border = firm ? pal.color(QPalette::Mid) : QColor(Qt::transparent);
 		QColor text   = pal.color(active ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
 		if (Emphasized && active) {
 			fill   = pal.color(QPalette::Accent);
-			border = fill;
+			border = Qt::transparent;
 			text   = contrast_ratio(ground, fill) >= contrast_ratio(ink, fill) ? ground : ink;
-			if (isDown()) {
-				fill = blend(fill, ink, 0.18);
-			} else if (underMouse()) {
-				fill = blend(fill, ink, 0.08);
-			}
-		} else if (active && isDown()) {
-			fill = blend(ground, ink, 0.14);
-		} else if (active && (underMouse() || isChecked())) {
-			fill = blend(ground, ink, 0.07);
+			fill   = blend(fill, ink, isDown() ? 0.18 : underMouse() ? 0.08
+																	 : 0.0);
+		} else if (active && isChecked()) {
+			fill = tint(pal.color(QPalette::Accent), 0.22);
 		}
 
-		painter.setPen(QPen(border, 1.0));
-		painter.setBrush(fill);
-		painter.drawRoundedRect(face, kChipRadius, kChipRadius);
+		paint_face(painter, rect(), fill, border);
+		if (hasFocus()) {
+			// Inset from an emphasized face, so the ring still shows when it shares the accent.
+			painter.setPen(QPen(Emphasized && active ? text : pal.color(QPalette::Accent),
+								1.5));
+			painter.setBrush(Qt::NoBrush);
+			painter.drawRoundedRect(QRectF(rect()).adjusted(2.0, 2.0, -2.0, -2.0), kChipRadius - 1.5, kChipRadius - 1.5);
+		}
+		painter.setPen(text);
+		if (menu() == nullptr) {
+			painter.drawText(rect(), Qt::AlignCenter | Qt::TextShowMnemonic, this->text());
+			return;
+		}
+		// A small chevron says the button opens a list rather than acting at once.
+		painter.drawText(rect().adjusted(0, 0, -kMenuMarkWidth, 0), Qt::AlignCenter | Qt::TextShowMnemonic, this->text());
+		paint_chevron(painter, QPointF(width() - 15.0, (height() / 2.0) + 2.0), text);
+	}
+
+	// ---- quiet_header ----
+
+	quiet_header::quiet_header(QWidget* aParent)
+		: QHeaderView(Qt::Horizontal, aParent)
+	{
+		setHighlightSections(false);
+		setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+		viewport()->setBackgroundRole(QPalette::Window);
+	}
+
+	void quiet_header::paintSection(QPainter* aPainter, const QRect& aRect, int aLogicalIndex) const
+	{
+		const auto own   = model()->headerData(aLogicalIndex, orientation(), Qt::TextAlignmentRole);
+		const auto align = own.isValid() ? Qt::Alignment(own.toInt()) : defaultAlignment();
+		const auto text  = model()->headerData(aLogicalIndex, orientation(), Qt::DisplayRole).toString();
+		const auto box   = aRect.adjusted(4, 0, -4, 0);
+		aPainter->setPen(palette().color(QPalette::PlaceholderText));
+		aPainter->drawText(box, static_cast<int>(align) | Qt::TextSingleLine, aPainter->fontMetrics().elidedText(text, Qt::ElideRight, box.width()));
+	}
+
+	QSize quiet_header::sectionSizeFromContents(int aLogicalIndex) const
+	{
+		// Room for the whole label and a clear gap before the next column, now that no line divides them.
+		const auto text = model()->headerData(aLogicalIndex, orientation(), Qt::DisplayRole).toString();
+		const auto size = QHeaderView::sectionSizeFromContents(aLogicalIndex);
+		return { std::max(size.width(), fontMetrics().horizontalAdvance(text) + 8) + 12, size.height() };
+	}
+
+	// ---- quiet_status_bar ----
+
+	quiet_status_bar::quiet_status_bar(QWidget* aParent)
+		: QStatusBar(aParent)
+	{
+		setSizeGripEnabled(false);
+		setContentsMargins(0, 0, kPaneMargin, 0);
+	}
+
+	void quiet_status_bar::paintEvent(QPaintEvent* /*aEvent*/)
+	{
+		if (currentMessage().isEmpty()) {
+			return;
+		}
+		// Permanent widgets keep the trailing end; a message uses what they leave.
+		int free = width() - kPaneMargin;
+		for (const auto* child : findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+			if (child->isVisible()) {
+				free = std::min(free, child->x() - kCardGap);
+			}
+		}
+		const QRect box(kPaneMargin, 0, std::max(0, free - kPaneMargin), height());
+		QPainter    painter(this);
+		painter.setPen(palette().color(QPalette::WindowText));
+		painter.drawText(box, static_cast<int>(Qt::AlignVCenter | Qt::AlignLeft) | Qt::TextSingleLine, fontMetrics().elidedText(currentMessage(), Qt::ElideRight, box.width()));
+	}
+
+	// ---- quiet_combo ----
+
+	quiet_combo::quiet_combo(QWidget* aParent)
+		: QComboBox(aParent)
+	{
+		setAttribute(Qt::WA_Hover, true);
+		setAttribute(Qt::WA_LayoutUsesWidgetRect, true);
+	}
+
+	QSize quiet_combo::sizeHint() const
+	{
+		return { QComboBox::sizeHint().width(), std::max(fontMetrics().height() + 10, kControlHeight) };
+	}
+
+	QSize quiet_combo::minimumSizeHint() const
+	{
+		return { QComboBox::minimumSizeHint().width(), sizeHint().height() };
+	}
+
+	void quiet_combo::paintEvent(QPaintEvent* /*aEvent*/)
+	{
+		QPainter painter(this);
+		painter.setRenderHint(QPainter::Antialiasing, true);
+		const QPalette& pal    = palette();
+		const QColor    ink    = pal.color(QPalette::WindowText);
+		const bool      active = isEnabled();
+		const QColor    text   = pal.color(active ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
+		paint_face(painter, rect(), tint(ink, !active ? 0.035 : underMouse() ? 0.13
+																			 : 0.075),
+				   needs_outline(pal) ? pal.color(QPalette::Mid) : QColor(Qt::transparent));
 		if (hasFocus()) {
 			painter.setPen(QPen(pal.color(QPalette::Accent), 1.5));
 			painter.setBrush(Qt::NoBrush);
-			painter.drawRoundedRect(face.adjusted(1.5, 1.5, -1.5, -1.5), kChipRadius - 1.0, kChipRadius - 1.0);
+			painter.drawRoundedRect(QRectF(rect()).adjusted(2.0, 2.0, -2.0, -2.0), kChipRadius - 1.5, kChipRadius - 1.5);
 		}
+		const QRect words = QStyle::visualRect(layoutDirection(), rect(), rect().adjusted(12, 0, -26, 0));
 		painter.setPen(text);
-		painter.drawText(rect(), Qt::AlignCenter | Qt::TextShowMnemonic, this->text());
+		painter.drawText(words, static_cast<int>(Qt::AlignVCenter | Qt::AlignLeading) | Qt::TextSingleLine, fontMetrics().elidedText(currentText(), Qt::ElideRight, words.width()));
+		paint_chevron(painter, QPointF(layoutDirection() == Qt::RightToLeft ? 14.0 : width() - 14.0, (height() / 2.0) + 2.0), text);
+	}
+
+	// ---- quiet_field ----
+
+	quiet_field::quiet_field(QWidget* aParent)
+		: quiet_field({ }, aParent)
+	{
+	}
+
+	quiet_field::quiet_field(const QString& aText, QWidget* aParent)
+		: QLineEdit(aText, aParent)
+	{
+		setFrame(false);
+		setAttribute(Qt::WA_MacShowFocusRect, false);
+		setAttribute(Qt::WA_LayoutUsesWidgetRect, true);
+		pad_text(this);
+		// The style fills the whole rectangle with Base; clear, it leaves the rounded face painted underneath.
+		QPalette clear;
+		clear.setColor(QPalette::Base, Qt::transparent);
+		setPalette(clear);
+	}
+
+	QSize quiet_field::sizeHint() const
+	{
+		return { QLineEdit::sizeHint().width(), std::max(fontMetrics().height() + 10, kControlHeight) };
+	}
+
+	QSize quiet_field::minimumSizeHint() const
+	{
+		return { QLineEdit::minimumSizeHint().width(), sizeHint().height() };
+	}
+
+	void quiet_field::paintEvent(QPaintEvent* aEvent)
+	{
+		{
+			QPainter painter(this);
+			painter.setRenderHint(QPainter::Antialiasing, true);
+			const QPalette pal = QApplication::palette();
+			paint_face(painter, rect(), isEnabled() ? pal.color(QPalette::Base) : pal.color(QPalette::Window), pal.color(hasFocus() ? QPalette::Accent : QPalette::Mid), hasFocus() ? 1.5 : 1.0);
+		}
+		QLineEdit::paintEvent(aEvent);
+	}
+
+	// ---- masthead ----
+
+	masthead::masthead(QWidget* aParent)
+		: QWidget(aParent)
+	{
+		follow_theme();
+	}
+
+	void masthead::follow_theme()
+	{
+		setPalette(derive_palette(masthead_colors(current_theme_colors())));
+		// A field is a piece of the page set into the strip, so its text stays in the page's ink.
+		for (auto* field : findChildren<QLineEdit*>()) {
+			auto page = QApplication::palette();
+			page.setColor(QPalette::Base, Qt::transparent);
+			field->setPalette(page);
+		}
+	}
+
+	bool masthead::event(QEvent* aEvent)
+	{
+		if (aEvent->type() == QEvent::Polish) {
+			window()->installEventFilter(this);
+			follow_theme();
+		}
+		return QWidget::event(aEvent);
+	}
+
+	bool masthead::eventFilter(QObject* aWatched, QEvent* aEvent)
+	{
+		// This widget's own palette is explicit, so a theme change reaches the window but stops short of here.
+		if (aEvent->type() == QEvent::PaletteChange || aEvent->type() == QEvent::ApplicationPaletteChange) {
+			follow_theme();
+		}
+		return QWidget::eventFilter(aWatched, aEvent);
+	}
+
+	void masthead::paintEvent(QPaintEvent* /*aEvent*/)
+	{
+		QPainter painter(this);
+		painter.fillRect(rect(), palette().color(QPalette::Window));
+		if (needs_outline(palette())) {
+			painter.fillRect(QRect(0, height() - 1, width(), 1), palette().color(QPalette::WindowText));
+		}
 	}
 
 	// ---- nav_tab_button ----
@@ -173,7 +605,7 @@ namespace fim::qt {
 	{
 		// Measured in the checked weight so choosing a tab never shifts its neighbours.
 		const QSize text = QFontMetrics(demi_bold(font())).size(Qt::TextShowMnemonic, this->text());
-		return { text.width() + 28, text.height() + 20 };
+		return { text.width() + 28, text.height() + 26 };
 	}
 
 	QSize nav_tab_button::minimumSizeHint() const

@@ -3,6 +3,7 @@
 #include "fim/chess.hpp"
 #include "fim/chess_service.hpp"
 #include "fim/models.hpp"
+#include "fim/ui_kit.hpp"
 #include "fim/youtube_dialog.hpp"
 #include <QAbstractListModel>
 #include <QComboBox>
@@ -15,11 +16,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QLocale>
 #include <QPushButton>
 #include <QSplitter>
 #include <QTextEdit>
 #include <QVBoxLayout>
 #include <array>
+#include <map>
 
 namespace fim::qt {
 	namespace {
@@ -45,6 +48,31 @@ namespace fim::qt {
 			}
 			return aV.isString() ? aV.toString() : QString::number(aV.toInteger());
 		}
+		/// What a match policy promises about a board, in the words the Match menu uses.
+		QString match_text(const QString& aClass)
+		{
+			static const std::map<QString, QString> names{
+				{ "exact_legal", "Same position" },
+				{ "fen_identity", "Same position and move counters" },
+				{ "placement", "Same pieces only" },
+				{ "related", "Declared tag" },
+			};
+			const auto found = names.find(aClass);
+			return found == names.end() ? QStringLiteral("To review") : found->second;
+		}
+		/// What went wrong and what to do about it. The code stays in view for anything reported elsewhere.
+		QString error_text(const std::string& aError)
+		{
+			static const std::map<std::string, QString> advice{
+				{ "invalid_position", "That is not a complete FEN. Paste all six fields, or choose Same pieces only to search by the board alone" },
+				{ "related_requires_declared_tag", "Enter a tag to search for" },
+				{ "invalid_uuid", "That is not a run ID. Select a moment, then choose Review selected to fill it in" },
+				{ "unknown_run", "No recorded run has that ID. Select a moment, then choose Review selected to fill it in" },
+				{ "stale_cursor", "The index changed since this page was read. Choose Refresh to start again from the first page" },
+			};
+			const auto found = advice.find(aError);
+			return found == advice.end() ? q(aError) + "." : found->second + " (" + q(aError) + ").";
+		}
 		class occurrence_model final : public QAbstractListModel
 		{
 		public:
@@ -69,10 +97,29 @@ namespace fim::qt {
 				if (aRole == Qt::UserRole) {
 					return identity(r);
 				}
-				if (aRole != Qt::DisplayRole && aRole != Qt::AccessibleTextRole && aRole != Qt::ToolTipRole) {
+				const auto  when   = q(timecode(r.value("anchor_ms").toInteger()));
+				const auto  title  = r.value("title").toString();
+				QStringList detail = { match_text(r.value("match_class").toString()) };
+				if (const auto branch = r.value("branch_purpose").toString(); !branch.isEmpty() && branch != "unknown") {
+					detail << branch;
+				}
+				if (const auto unknown = r.value("unknown_fields").toArray().size(); unknown > 0) {
+					detail << (unknown == 1 ? QStringLiteral("1 detail unknown") : QString::number(unknown) + " details unknown");
+				}
+				switch (aRole) {
+				case Qt::DisplayRole:
+					return title;
+				case kDetailRole:
+					return detail.join(", ");
+				case kTrailingRole:
+					return when;
+				case Qt::AccessibleTextRole:
+					return QStringList{ title, when, detail.join(", ") }.join(", ");
+				case Qt::ToolTipRole:
+					return Qt::convertFromPlainText(QStringList{ title, when, detail.join(", "), r.value("reason").toString(r.value("review_reason").toString()) }.join('\n'));
+				default:
 					return { };
 				}
-				return q(timecode(r.value("anchor_ms").toInteger())) + " · " + r.value("title").toString() + "\n" + r.value("match_class").toString("Review observation") + " · " + r.value("branch_purpose").toString("unknown") + "\n" + r.value("reason").toString(r.value("review_reason").toString());
 			}
 			void apply(QJsonArray aNext)
 			{
@@ -118,9 +165,10 @@ namespace fim::qt {
 		QComboBox *                                 Mode, *Scope;
 		QListView*                                  Results;
 		QTextEdit*                                  Details;
-		QLabel *                                    Status, *Coverage;
-		QPushButton *                               Find, *Review, *Refresh, *Previous, *Next, *Open, *Correct, *Cancel;
-		std::vector<QPushButton*>                   Commands;
+		QLabel *                                    Status, *Coverage, *Hint;
+		QWidget*                                    Tools;
+		quiet_button *                              Find, *Review, *Refresh, *Previous, *Next, *Open, *Correct, *Cancel;
+		std::vector<quiet_button*>                  Commands;
 		std::vector<std::string>                    PageArgs;
 		std::vector<QString>                        Cursors{ QString{ } };
 		QString                                     NextCursor, WantedId, WantedObservation;
@@ -135,124 +183,184 @@ namespace fim::qt {
 			, Host(aH)
 			, Service(aH.data_directory())
 		{
-			Window->setWindowTitle("Chess study · experimental");
+			Window->setWindowTitle("Chess study (experimental)");
 			Window->setObjectName("chessStudy");
-			Window->resize(1100, 780);
-			auto* layout = new QVBoxLayout(Window);
-			auto* notice = new QLabel("Query retained observed boards. Automatic recognition is unqualified. "
-									  "A match identifies an observed board; instructional context needs review.",
-									  Window);
-			notice->setWordWrap(true);
-			layout->addWidget(notice);
-			auto* form = new QFormLayout;
-			form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+			Window->resize(1000, 720);
+			// Below this the list shows a single moment once the review tools are open.
+			Window->setMinimumSize(760, 580);
+			auto* outer = new QVBoxLayout(Window);
+			outer->setContentsMargins(0, 0, 0, 0);
+			outer->setSpacing(0);
+
+			// The one task most visits are for: a position in, the moments that show it out.
+			auto* strip = new masthead(Window);
+			outer->addWidget(strip);
+			auto* ask = new QHBoxLayout(strip);
+			ask->setContentsMargins(kPaneMargin, 12, kPaneMargin, 12);
+			ask->setSpacing(10);
+			auto* layout = new QVBoxLayout;
+			layout->setContentsMargins(kPaneMargin, 12, kPaneMargin, 12);
+			layout->setSpacing(10);
+			outer->addLayout(layout, 1);
 			Query = line("chessPosition", "FEN, placement, or declared related tag", 512);
-			Query->setPlaceholderText("Paste a position from your existing game workflow");
-			form->addRow("&Position / tag", Query);
-			Mode = new QComboBox(Window);
+			Query->setPlaceholderText("Paste a FEN from your game");
+			Query->setClearButtonEnabled(true);
+			Query->setMinimumHeight(36);
+			Mode = new quiet_combo(Window);
 			Mode->setObjectName("chessMode");
 			Mode->setAccessibleName("Chess match policy");
-			Mode->addItem("Exact legal state", "exact");
-			Mode->addItem("Six-field FEN identity", "fen-identity");
-			Mode->addItem("Placement (hidden state ignored)", "placement");
-			Mode->addItem("Related (declared tag only)", "related");
+			const auto offer = [this](const char* aName, const char* aValue, const char* aHelp) {
+				Mode->addItem(aName, aValue);
+				Mode->setItemData(Mode->count() - 1, aHelp, Qt::ToolTipRole);
+			};
+			offer("Same position", "exact", "Same pieces, side to move, castling rights and en passant square");
+			offer("Same position and move counters", "fen-identity", "All six FEN fields match");
+			offer("Same pieces only", "placement", "Ignores whose move it is, castling and en passant. Accepts the first FEN field alone.");
+			offer("Declared tag", "related", "Finds positions that carry this tag. It says nothing about the board.");
+			Mode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+			Mode->setMinimumContentsLength(16);
 			enable_row_accessibility(Mode->view());
-			form->addRow("&Match", Mode);
+			ask->addWidget(Query, 1);
+			Mode->setMinimumHeight(36);
+			ask->addWidget(Mode);
+			Find = button("Find position", "chessFind", ask, [this] { search(); });
+			Find->set_emphasized(true);
+			Find->setMinimumHeight(36);
+
 			auto* scopeRow = new QHBoxLayout;
-			Scope          = new QComboBox(Window);
+			Scope          = new quiet_combo(Window);
 			Scope->setObjectName("chessScope");
 			Scope->setAccessibleName("Retained chess source scope");
-			Scope->addItem("All retained", "");
-			for (const auto* kind : { "video", "playlist", "channel" }) {
-				Scope->addItem(q(kind), q(kind));
-			}
+			Scope->addItem("All indexed videos", "");
+			Scope->addItem("One video", "video");
+			Scope->addItem("One playlist", "playlist");
+			Scope->addItem("One channel", "channel");
 			enable_row_accessibility(Scope->view());
 			ScopeUrl = line("chessScopeUrl", "Retained source URL", 2048);
-			ScopeUrl->setPlaceholderText("Video, playlist or channel URL; queries stay offline");
+			ScopeUrl->setPlaceholderText("Its YouTube address. Searches stay on this computer.");
+			auto* tools = new quiet_button("Review tools", Window);
+			tools->setObjectName("chessTools");
+			tools->setCheckable(true);
+			tools->setToolTip("Check, correct or import recorded positions");
 			scopeRow->addWidget(Scope);
 			scopeRow->addWidget(ScopeUrl, 1);
-			form->addRow("Scope", scopeRow);
-			ScopeUrl->setEnabled(false);
-			QObject::connect(Scope, &QComboBox::currentIndexChanged, Window,
-							 [this] { ScopeUrl->setEnabled(Scope->currentIndex() != 0); });
-			Run = line("chessRun", "Retained extraction or import run UUID", 36);
-			form->addRow("&Review run", Run);
-			layout->addLayout(form);
-			auto* actions   = new QHBoxLayout;
-			Find            = button("Find position", "chessFind", actions, [this] { search(); });
-			Review          = button("Review selected", "chessReview", actions, [this] { review_run(true); });
-			auto* reviewAll = button("Review run", "chessReviewRun", actions, [this] { review_run(false); });
-			Refresh         = button("Refresh page", "chessRefresh", actions, [this] { request_page(); });
-			layout->addLayout(actions);
-			auto* tools  = new QHBoxLayout;
-			auto* import = button("Import observations…", "chessImport", tools, [this] {
+			scopeRow->addStretch();
+			scopeRow->addWidget(tools);
+			layout->addLayout(scopeRow);
+			ScopeUrl->hide();
+			QObject::connect(Scope, &QComboBox::currentIndexChanged, Window, [this] {
+				ScopeUrl->setVisible(Scope->currentIndex() != 0);
+				if (ScopeUrl->isVisible()) {
+					ScopeUrl->setFocus();
+				}
+			});
+
+			// Everything that maintains the recorded positions, out of the way until it is wanted.
+			Tools            = new QWidget(Window);
+			auto* toolLayout = new QVBoxLayout(Tools);
+			toolLayout->setContentsMargins(0, 0, 0, 0);
+			auto* runRow = new QHBoxLayout;
+			Run          = line("chessRun", "Retained extraction or import run UUID", 36);
+			Run->setPlaceholderText("Run ID. Review selected fills it in.");
+			auto* runLabel = new QLabel("&Run", Tools);
+			runLabel->setBuddy(Run);
+			runRow->addWidget(runLabel);
+			runRow->addWidget(Run, 1);
+			Review          = button("Review selected", "chessReview", runRow, [this] { review_run(true); });
+			auto* reviewAll = button("Review run", "chessReviewRun", runRow, [this] { review_run(false); });
+			auto* resume    = button("Republish run", "chessResume", runRow,
+									 [this] { request({ "resume", "--run", Run->text().toStdString() }); });
+			toolLayout->addLayout(runRow);
+			auto* intakeRow = new QHBoxLayout;
+			Correct         = button("Correct selected…", "chessCorrect", intakeRow, [this] { correction(); });
+			auto* import    = button("Import observations…", "chessImport", intakeRow, [this] {
 				auto path = QFileDialog::getOpenFileName(Window, "Import retained observations", { },
 														 "JSON (*.json)");
 				if (!path.isEmpty()) {
 					request({ "import-observations", path.toStdString() });
 				}
 			});
-			auto* resume = button("Republish run", "chessResume", tools,
-								  [this] { request({ "resume", "--run", Run->text().toStdString() }); });
-			auto* intake = button("Source intake…", "chessIntake", tools, [this] {
+			auto* intake    = button("Add from YouTube…", "chessIntake", intakeRow, [this] {
 				auto* dialog = new you_tube_dialog(Host, Host.settings().Values.CaptionLanguage, Window);
 				dialog->setAttribute(Qt::WA_DeleteOnClose);
 				dialog->show();
 			});
-			Cancel       = button("Cancel", "chessCancel", tools, [this] {
-				Service.cancel();
-				CurrentReview = false;
-				set_busy(false);
-				Status->setText(
-					"Cancelled. Published data remains queryable; refresh before correcting.");
-				Correct->setEnabled(false);
-			});
-			Commands     = { Find, Review, reviewAll, Refresh, import, resume, intake };
-			layout->addLayout(tools);
-			Coverage = new QLabel(
-				"Only selected indexed footage is covered. Discovery does not index a whole source.",
-				Window);
-			Coverage->setObjectName("chessCoverage");
-			Coverage->setWordWrap(true);
-			Coverage->setTextFormat(Qt::PlainText);
-			layout->addWidget(Coverage);
+			intakeRow->addStretch();
+			toolLayout->addLayout(intakeRow);
+			layout->addWidget(Tools);
+			Tools->hide();
+			QObject::connect(tools, &QPushButton::toggled, Tools, &QWidget::setVisible);
+
 			auto* split = new QSplitter(Window);
 			Results     = new QListView(split);
 			Results->setObjectName("chessResults");
 			Results->setAccessibleName("Observed chess positions and repeated timestamps");
 			Model = new occurrence_model(Results);
 			Results->setModel(Model);
+			Results->setItemDelegate(new detail_delegate(Results));
+			style_flush(Results);
 			Results->setEditTriggers(QAbstractItemView::NoEditTriggers);
 			Results->setSelectionMode(QAbstractItemView::SingleSelection);
-			Results->setAlternatingRowColors(true);
+			Results->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+			Results->setResizeMode(QListView::Adjust);
 			enable_row_accessibility(Results);
-			Details = new QTextEdit(split);
+			Hint          = make_empty_hint(Results, "Moments that show your position appear here.");
+			auto* right   = new QWidget(split);
+			auto* reading = new QVBoxLayout(right);
+			reading->setContentsMargins(kPaneGap, 0, 0, 0);
+			Details = new QTextEdit(right);
+			style_paper(Details);
 			Details->setObjectName("chessDetails");
 			Details->setAccessibleName("Position evidence, unknown fields, branch and caption context");
 			Details->setReadOnly(true);
-			split->setSizes({ 470, 570 });
+			Details->document()->setDocumentMargin(14);
+			Details->setPlaceholderText("Choose a moment to see how well it matches, what was said around it and the recorded evidence.");
+			reading->addWidget(Details, 1);
+			split->setSizes({ 440, 520 });
+			split->setChildrenCollapsible(false);
 			layout->addWidget(split, 1);
-			auto* pages = new QHBoxLayout;
-			Previous    = button("Previous page", "chessPrevious", pages, [this] {
-				Cursors.pop_back();
-				request_page();
-			});
-			Next        = button("Next page", "chessNext", pages, [this] {
-				Cursors.push_back(NextCursor);
-				request_page();
-			});
-			Open        = button("Open at time", "chessOpen", pages, [this] {
+
+			auto* actions = new QHBoxLayout;
+			Open          = button("Play", "chessOpen", actions, [this] {
 				const auto r = selected();
 				Host.open_source(r.value("playback_uri").toString().toStdString(),
 								 r.value("anchor_ms").toInteger());
 			});
-			Correct     = button("Correct selected…", "chessCorrect", pages, [this] { correction(); });
-			layout->addLayout(pages);
-			Status = new QLabel("Enter a position or review a retained run.", Window);
+			Refresh       = button("Refresh", "chessRefresh", actions, [this] { request_page(); });
+			actions->addStretch();
+			Previous = button("Previous page", "chessPrevious", actions, [this] {
+				Cursors.pop_back();
+				request_page();
+			});
+			Next     = button("Next page", "chessNext", actions, [this] {
+				Cursors.push_back(NextCursor);
+				request_page();
+			});
+			layout->addLayout(actions);
+
+			Coverage = new QLabel("Most positions are read from video automatically, and recognition can be wrong, so check the video before you rely on a match. "
+								  "A match shows the board appeared. It does not mean the video teaches that position.",
+								  Window);
+			Coverage->setObjectName("chessCoverage");
+			Coverage->setWordWrap(true);
+			Coverage->setTextFormat(Qt::PlainText);
+			style_muted(Coverage);
+			layout->addWidget(Coverage);
+			auto* statusRow = new QHBoxLayout;
+			Status          = new QLabel("Paste a position, then choose Find position.", Window);
 			Status->setObjectName("chessStatus");
 			Status->setTextFormat(Qt::PlainText);
 			Status->setWordWrap(true);
-			layout->addWidget(Status);
+			statusRow->addWidget(Status, 1);
+			Cancel = button("Cancel", "chessCancel", statusRow, [this] {
+				Service.cancel();
+				CurrentReview = false;
+				set_busy(false);
+				Status->setText("Cancelled. Your indexed positions are unchanged. Refresh before correcting one.");
+				Correct->setEnabled(false);
+			});
+			layout->addLayout(statusRow);
+			Commands = { Find, Review, reviewAll, Refresh, import, resume, intake };
 			QObject::connect(Query, &QLineEdit::returnPressed, Window, [this] {
 				if (!Busy) {
 					search();
@@ -274,18 +382,20 @@ namespace fim::qt {
 		}
 		QLineEdit* line(const char* aName, const char* aAccessible, int aCap)
 		{
-			auto* v = new QLineEdit(Window);
+			auto* v = new quiet_field(Window);
 			v->setObjectName(aName);
 			v->setAccessibleName(aAccessible);
 			v->setMaxLength(aCap);
 			return v;
 		}
 		template <class F>
-		QPushButton* button(const char* aText, const char* aName, QHBoxLayout* aLayout, F aAction)
+		quiet_button* button(const char* aText, const char* aName, QHBoxLayout* aLayout, F aAction)
 		{
-			auto* v = new QPushButton(aText, Window);
+			auto* v = new quiet_button(aText, Window);
 			v->setObjectName(aName);
 			v->setAccessibleName(aText);
+			// Return in a field searches; no other button may claim it.
+			v->setAutoDefault(false);
 			aLayout->addWidget(v);
 			QObject::connect(v, &QPushButton::clicked, Window, aAction);
 			return v;
@@ -309,13 +419,19 @@ namespace fim::qt {
 				b->setEnabled(!aValue);
 			}
 			Cancel->setEnabled(aValue);
+			Cancel->setVisible(aValue);
 			Previous->setEnabled(!aValue && Cursors.size() > 1);
 			Next->setEnabled(!aValue && !NextCursor.isEmpty());
-			Open->setEnabled(!aValue && !selected().isEmpty() && !selected().value("playback_uri").toString().isEmpty());
+			Previous->setVisible(Cursors.size() > 1 || !NextCursor.isEmpty());
+			Next->setVisible(Previous->isVisibleTo(Window));
+			const bool playable = !selected().value("playback_uri").toString().isEmpty();
+			Open->setEnabled(!aValue && playable);
+			Open->setText(playable ? "Play from " + q(timecode(selected().value("anchor_ms").toInteger())) : QStringLiteral("Play"));
 			const bool compact = selected().value("evidence_storage").toString() == "positions";
 			Review->setEnabled(!aValue && !compact);
-			Review->setToolTip(compact ? "Frame data was not retained for this position." : "");
+			Review->setToolTip(compact ? "Frame data was not kept for this position." : "Load the selected position with its evidence, ready to correct");
 			Correct->setEnabled(!aValue && Reviewing && CurrentReview && selected().contains("base_revision"));
+			Correct->setToolTip(Correct->isEnabled() ? "Record the right value for a field the recognizer got wrong" : "Choose Review selected first");
 			Refresh->setEnabled(!aValue && !PageArgs.empty());
 		}
 		void request(std::vector<std::string> aArgs, bool aKeepIdentity = false)
@@ -328,7 +444,7 @@ namespace fim::qt {
 			}
 			RequestedCommand = aArgs.empty() ? std::string{ } : aArgs.front();
 			set_busy(true);
-			Status->setText("Working…");
+			Status->setText("Looking through your indexed videos…");
 			Service.request(std::move(aArgs));
 		}
 		void request_page(bool aKeepIdentity = false)
@@ -345,6 +461,11 @@ namespace fim::qt {
 		}
 		void search()
 		{
+			if (Query->text().trimmed().isEmpty()) {
+				Status->setText(Mode->currentData() == "related" ? "Enter a tag first." : "Paste a position first.");
+				Query->setFocus();
+				return;
+			}
 			Reviewing = false;
 			Cursors   = { QString{ } };
 			PageArgs  = { "query", "--mode", Mode->currentData().toString().toStdString(), "--limit",
@@ -383,13 +504,26 @@ namespace fim::qt {
 			}
 			request_page();
 		}
+		/// Why the list is empty, with the next thing worth trying.
+		[[nodiscard]] QString no_rows_text() const
+		{
+			if (Reviewing) {
+				return "This run has no observations.";
+			}
+			const auto mode = Mode->currentData().toString();
+			if (mode == "related") {
+				return "No indexed position carries this tag.";
+			}
+			return mode == "placement" ? "No indexed video shows this board." : "No indexed video shows this position.\n\nSame pieces only finds more, because it ignores whose move it is.";
+		}
 		void complete(const chess_completion& aC)
 		{
 			set_busy(false);
 			if (!aC.Error.empty()) {
 				CurrentReview = false;
-				Status->setText(q(aC.Error) + ". Published data is preserved. Refresh from the first "
-											  "page if the cursor is stale.");
+				// Only a request that writes can leave anyone wondering what it left behind.
+				const bool reading = RequestedCommand == "query" || RequestedCommand == "review";
+				Status->setText(error_text(aC.Error) + (reading ? "" : " Your indexed positions are unchanged."));
 				if (aC.Error == "stale_cursor") {
 					Cursors = { QString{ } };
 					NextCursor.clear();
@@ -433,7 +567,7 @@ namespace fim::qt {
 			}
 			const auto rows = o.value(Reviewing ? "records" : "hits").toArray();
 			if (rows.size() > 50) {
-				Status->setText("Rejected an oversized result page.");
+				Status->setText("The index returned more than one page can hold, so nothing was shown. Try again.");
 				return;
 			}
 			Model->apply(rows);
@@ -448,29 +582,30 @@ namespace fim::qt {
 				}
 			}
 			Results->setCurrentIndex(Model->index(chosen < 0 && Model->rowCount() ? 0 : chosen));
-			QString warning = Reviewing ? "Review includes retained observations; unsupported boards "
-										  "may be absent from queries."
-										: "Selected indexed footage only; retained membership does not "
-										  "imply whole-source coverage.";
+			QString note = Reviewing ? "This shows every recorded observation, including boards too uncertain for a search to return."
+									 : "Recognition can be wrong, and a match does not mean the video teaches this position, so check the video. Only indexed videos are searched. A channel or playlist may be partly indexed.";
 			if (o.value("review_includes_unpublished").toBool()) {
-				warning += "\nReview contains unpublished changes. Queries use the last published generation.";
+				note += "\nSome changes here are not published yet. Searches still use the last published version.";
 			}
 			for (const auto& v : o.value("coverage").toArray()) {
 				const auto covered = v.toObject();
-				warning += "\nSelected footage: " + QString::number(covered.value("observations").toInteger()) + " retained observations; " + QString::number(covered.value("unsupported_occurrences").toInteger()) + " unsupported occurrences; " + QString::number(covered.value("unprocessed_windows").toArray().size()) + " windows without retained observations";
+				const auto count   = [&covered](const char* aName) { return QLocale().toString(covered.value(aName).toInteger()); };
+				note += "\nIndexed here: " + count("observations") + " observations, " + count("unsupported_occurrences") + " boards that could not be read, " + QLocale().toString(covered.value("unprocessed_windows").toArray().size()) + " stretches with nothing recorded.";
 				if (covered.value("stale").toBool()) {
-					warning += "; staging differs from published generation";
+					note += " Newer results are waiting to be published.";
 				}
 				if (covered.contains("extraction")) {
-					warning += "; extraction coverage is partial and recognition unqualified";
+					note += " Only part of the video was read, and recognition is unverified.";
 				}
 			}
 			if (o.value("scope_status") == "missing_indexed_coverage") {
-				warning += "\nNo indexed coverage for this scope.";
+				note += "\nNo indexed coverage for this source.";
 			}
-			Coverage->setText(warning);
-			Status->setText(
-				QString::number(rows.size()) + " rows on this page. " + o.value("message").toString() + (Reviewing ? " Corrections: " + QString::number(o.value("correction_count").toInteger()) : ""));
+			Coverage->setText(note);
+			Hint->setText(no_rows_text());
+			const auto shown   = rows.size() == 1 ? QStringLiteral("1 moment") : QString::number(rows.size()) + " moments";
+			const auto message = o.value("message").toString();
+			Status->setText(shown + (NextCursor.isEmpty() && Cursors.size() == 1 ? " found." : " on this page.") + (message.isEmpty() ? QString{ } : " " + message) + (Reviewing ? " Corrections: " + QString::number(o.value("correction_count").toInteger()) : ""));
 			set_busy(false);
 			show_selected();
 		}
@@ -482,9 +617,24 @@ namespace fim::qt {
 				set_busy(Busy);
 				return;
 			}
-			QString text = r.value("match_class").toString("Review observation") + "\n" + r.value("reason").toString() + "\n";
+			// What it means first, then what was said around it, then the record as it is stored.
+			QString text = match_text(r.value("match_class").toString()) + " at " + q(timecode(r.value("anchor_ms").toInteger())) + "\n" + r.value("title").toString() + "\n";
+			if (const auto index = Mode->findText(match_text(r.value("match_class").toString())); index >= 0) {
+				text += Mode->itemData(index, Qt::ToolTipRole).toString() + "\n";
+			}
 			if (r.value("evidence_storage").toString() == "positions") {
-				text += "Positions only. For frame review and corrections, index the source in a new library with detailed frame evidence enabled.\n";
+				text += "\nPositions only. Frames were not kept for this video. To review frames and make corrections, index it in a new library with detailed frame evidence turned on.\n";
+			}
+			if (const auto cues = r.value("context").toArray(); !cues.isEmpty()) {
+				text += "\nCaptions nearby (not checked against the board)\n";
+				for (const auto& v : cues) {
+					const auto cue = v.toObject();
+					text += q(timecode(cue.value("start_ms").toInteger())) + "–" + q(timecode(cue.value("end_ms").toInteger())) + " " + cue.value("text").toString() + "\n";
+				}
+			}
+			text += "\nRecorded evidence\n";
+			if (const auto policy = r.value("match_class").toString(); !policy.isEmpty()) {
+				text += "Match: " + policy + "\nReason: " + r.value("reason").toString() + "\n";
 			}
 			const auto p = r.value("position").toObject(), state = p.value("state").toObject();
 			for (const auto* f : fields) {
@@ -492,10 +642,6 @@ namespace fim::qt {
 				text += q(f) + ": " + state_text(state.value(f)) + " [" + ev.value("status").toString() + "; " + ev.value("origin").toString() + "; " + values(ev.value("references").toArray()) + "]\n";
 			}
 			text += "Orientation: " + p.value("orientation").toString() + "\nUnknown fields: " + values(r.value("unknown_fields").toArray()) + "\nConflicts: " + values(r.value("conflicting_fields").toArray()) + "\nEvidence: " + r.value("confidence_status").toString() + "\nReview reason: " + r.value("review_reason").toString() + "\nBranch: " + r.value("branch_purpose").toString() + " (" + r.value("branch_status").toString() + ") / " + r.value("branch_boundary").toString() + "\nContinuity: " + r.value("continuity").toString() + "\nSource time: " + q(timecode(r.value("anchor_ms").toInteger())) + " ± " + QString::number(r.value("uncertainty_ms").toInteger()) + " ms\nContext: " + r.value("context_status").toString() + "\nInstruction: " + r.value("instruction_status").toString() + "\nSource: " + r.value("canonical_url").toString() + "\n";
-			for (const auto& v : r.value("context").toArray()) {
-				const auto cue = v.toObject();
-				text += "\n" + q(timecode(cue.value("start_ms").toInteger())) + "–" + q(timecode(cue.value("end_ms").toInteger())) + " " + cue.value("text").toString();
-			}
 			Details->setPlainText(text);
 			set_busy(Busy);
 		}
@@ -523,7 +669,7 @@ namespace fim::qt {
 		const auto                oldState = original.value("state").toObject();
 		std::array<QLineEdit*, 6> edits{ };
 		for (std::size_t i = 0; i < fields.size(); ++i) {
-			auto* edit = new QLineEdit(&editor);
+			auto* edit = new quiet_field(&editor);
 			edits[i]   = edit;
 			edit->setObjectName(q(fields[i]));
 			edit->setAccessibleName(q(fields[i]));
@@ -537,15 +683,15 @@ namespace fim::qt {
 			}
 			form->addRow(q(fields[i]), edit);
 		}
-		auto* orientation = new QComboBox(&editor);
+		auto* orientation = new quiet_combo(&editor);
 		orientation->setObjectName("correctionOrientation");
 		orientation->setAccessibleName("Reviewed orientation");
 		orientation->addItems({ "unknown", "white_bottom", "black_bottom", "conflicted" });
 		orientation->setCurrentText(original.value("orientation").toString());
 		enable_row_accessibility(orientation->view());
 		form->addRow("Orientation", orientation);
-		auto *reason = new QLineEdit(&editor), *reviewer = new QLineEdit(&editor),
-			 *evidence = new QLineEdit(&editor);
+		auto *reason = new quiet_field(&editor), *reviewer = new quiet_field(&editor),
+			 *evidence = new quiet_field(&editor);
 		reason->setObjectName("correctionReason");
 		reviewer->setObjectName("correctionReviewer");
 		evidence->setObjectName("correctionEvidence");

@@ -315,6 +315,73 @@ private slots:
 		action->trigger();
 		QCOMPARE(main.findChildren<QDialog*>("chessStudy").size(), 1);
 	}
+	void study_presentation()
+	{
+		QTemporaryDir directory;
+		fim::run_chess_cli(directory.path().toStdString(), { "import-observations", FIM_CHESS_FIXTURE });
+		fim::host            host(directory.path().toStdString());
+		fim::qt::chess_study study(host);
+		study.show();
+		auto*      query    = study.findChild<QLineEdit*>("chessPosition");
+		auto*      mode     = study.findChild<QComboBox*>("chessMode");
+		auto*      scope    = study.findChild<QComboBox*>("chessScope");
+		auto*      scopeUrl = study.findChild<QLineEdit*>("chessScopeUrl");
+		auto*      results  = study.findChild<QListView*>("chessResults");
+		auto*      status   = study.findChild<QLabel*>("chessStatus");
+		auto*      coverage = study.findChild<QLabel*>("chessCoverage");
+		auto*      hint     = results->viewport()->findChild<QLabel*>();
+		const auto button   = [&](const char* aName) { return study.findChild<QPushButton*>(aName); };
+		QVERIFY(query && mode && scope && scopeUrl && results && status && coverage && hint);
+
+		// Finding a position leads. Upkeep, an unused address, paging and Cancel stay out of the way until they apply.
+		for (const auto* name : { "chessRun", "chessScopeUrl" }) {
+			QVERIFY(!study.findChild<QLineEdit*>(name)->isVisible());
+		}
+		for (const auto* name : { "chessImport", "chessCorrect", "chessResume", "chessIntake", "chessPrevious", "chessNext", "chessCancel" }) {
+			QVERIFY2(!button(name)->isVisible(), name);
+		}
+		button("chessTools")->click();
+		QVERIFY(button("chessImport")->isVisible() && button("chessCorrect")->isVisible());
+		QVERIFY(!button("chessCorrect")->isEnabled() && button("chessCorrect")->toolTip().contains("Review selected"));
+		scope->setCurrentIndex(1);
+		QVERIFY(scopeUrl->isVisible());
+		scope->setCurrentIndex(0);
+		QVERIFY(!scopeUrl->isVisible());
+
+		// Nothing to search for asks for it, without running anything.
+		QVERIFY(hint->isVisible());
+		button("chessFind")->click();
+		QVERIFY(button("chessFind")->isEnabled());
+		QCOMPARE(status->text(), QString("Paste a position first."));
+
+		// Half a FEN says what is missing and keeps its code.
+		query->setText(start_fen().section(' ', 0, 0));
+		button("chessFind")->click();
+		QVERIFY(button("chessCancel")->isVisible());
+		QTRY_VERIFY_WITH_TIMEOUT(button("chessFind")->isEnabled(), 5000);
+		QVERIFY(!button("chessCancel")->isVisible());
+		QVERIFY(status->text().contains("not a complete FEN") && status->text().contains("invalid_position"));
+
+		// Results say what the match means, when it happens and that the video should be checked.
+		query->setText(start_fen());
+		QTest::keyClick(query, Qt::Key_Return);
+		QTRY_VERIFY_WITH_TIMEOUT(results->model()->rowCount() > 1, 5000);
+		QVERIFY(!hint->isVisible());
+		QVERIFY(results->currentIndex().data(Qt::AccessibleTextRole).toString().contains("Same position"));
+		QVERIFY(button("chessOpen")->text().startsWith("Play from 00:"));
+		QVERIFY(coverage->text().contains("check the video"));
+
+		// Nothing found suggests a looser match only where there is one.
+		query->setText("8/8/8/8/8/k7/8/K7 w - - 0 1");
+		button("chessFind")->click();
+		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 0, 5000);
+		QVERIFY(hint->isVisible() && hint->text().contains("Same pieces only"));
+		QCOMPARE(button("chessOpen")->text(), QString("Play"));
+		mode->setCurrentIndex(2);
+		button("chessFind")->click();
+		QTRY_VERIFY_WITH_TIMEOUT(button("chessFind")->isEnabled(), 5000);
+		QVERIFY(hint->isVisible() && !hint->text().contains("Same pieces only"));
+	}
 	void bounded_pages()
 	{
 		QTemporaryDir directory;

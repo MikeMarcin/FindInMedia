@@ -11,12 +11,12 @@
 namespace fim {
 	std::string media_report::summary() const
 	{
-		auto message = fmt::format("Captions · {} ready, {} unfinished", Completed, Failed);
+		auto message = fmt::format("Captions: {} ready, {} unfinished", Completed, Failed);
 		if (ChessDone || ChessFailed) {
-			message += fmt::format("   Chess · {} ready, {} failed", ChessDone, ChessFailed);
+			message += fmt::format(". Chess: {} ready, {} failed", ChessDone, ChessFailed);
 		}
 		if (ChessPending) {
-			message += fmt::format(" · {} chess videos pending", ChessPending);
+			message += fmt::format(", {} chess videos pending", ChessPending);
 		}
 		if (Cancelled) {
 			message += ". Cancelled. Completed work is saved";
@@ -58,9 +58,9 @@ namespace fim {
 				if (aUpdate.State == "done" || aUpdate.State == "skipped") {
 					++aTotal.ChessDone;
 				}
-				auto message = fmt::format("Chess · {} of {} finished on this page", aTotal.ChessDone + aTotal.ChessFailed - initial, aBatch.Items.size());
+				auto message = fmt::format("Chess: {} of {} finished on this page", aTotal.ChessDone + aTotal.ChessFailed - initial, aBatch.Items.size());
 				if (aUpdate.State == "extracting" || aUpdate.State == "acquiring") {
-					message += " · " + aUpdate.Detail;
+					message += ". " + aUpdate.Detail;
 				}
 				aProgress(aBatch, message);
 			};
@@ -204,7 +204,7 @@ namespace fim {
 							attempted |= !aBatch.ActiveCaption.empty();
 							const auto done   = std::count_if(aBatch.Items.begin(), aBatch.Items.end(), [](const auto& aItem) { return aItem.State != "pending"; });
 							const auto queued = aBatch.Items.size() - static_cast<std::size_t>(done);
-							aNotify(aBatch, fmt::format("Captions · {} processed, {} queued on this page", processed + done, queued));
+							aNotify(aBatch, fmt::format("Captions: {} processed, {} queued on this page", processed + done, queued));
 						};
 						batch.CaptionsPaused = false;
 						batch                = run_caption_batch(aCatalog, aLibrary, std::move(batch), aStop, onPage, aRequest.Downloader, automaticRetry || retry.Attempts > 0);
