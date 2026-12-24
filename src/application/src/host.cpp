@@ -83,6 +83,8 @@ namespace fim {
 		media_id                        LastScope{ };
 		std::string                     LastSourceScope;
 		bool                            LastCaptionVariants{ };
+		bool                            Truncated{ }; // The last search found more than it listed.
+		media_id                        Surveyed{ }; // The item whose matches were last asked for.
 
 		impl(host* aHost, std::string aData)
 			: Owner(aHost)
@@ -526,6 +528,11 @@ namespace fim {
 		Impl->LastScope           = aScope;
 		Impl->LastSourceScope     = aSourceScope;
 		Impl->LastCaptionVariants = aCaptionVariants;
+		Impl->Truncated           = false;
+		Impl->Surveyed            = 0;
+		Impl->Session.cancel(channel::moments);
+		Impl->Reads.cancel(channel::moments);
+		emit moments_changed({ });
 		Impl->Session.cancel(channel::context);
 		Impl->Reads.cancel(channel::context);
 		emit context_changed({ });
@@ -559,6 +566,7 @@ namespace fim {
 				if (aError.empty()) {
 					aError = aPage.Warning;
 				}
+				aHost.Impl->Truncated = aPage.HasMore;
 				emit aHost.search_changed(
 					{ std::move(aPage.Hits), aPage.HasMore, false, aQuery, std::move(aError) });
 			});
@@ -591,6 +599,34 @@ namespace fim {
 			[](host& aHost, context_projection aContext, std::string aError) {
 				aContext.Error = std::move(aError);
 				emit aHost.context_changed(aContext);
+			});
+		// After the transcript, so reading never waits for the count.
+		if (!Impl->Truncated || Impl->Surveyed == aMediaId) {
+			return;
+		}
+		query query;
+		try {
+			query = plan_query(Impl->LastQuery, Impl->LastMode, aMediaId, max_results, Impl->LastCaptionVariants);
+		} catch (const error&) {
+			return;
+		}
+		Impl->Surveyed = aMediaId;
+		Impl->enqueue<moments_projection>(
+			Impl->Reads, channel::moments,
+			[state, query, aMediaId](std::stop_token aStop) {
+				const auto         page = state->read().search(query, aStop);
+				moments_projection found{ aMediaId, { }, page.HasMore };
+				for (const auto& hit : page.Hits) {
+					found.Marks.push_back({ hit.Key.CueOrdinal, hit.StartMs });
+				}
+				return found;
+			},
+			[](host& aHost, moments_projection aFound, std::string aError) {
+				if (aError.empty()) {
+					emit aHost.moments_changed(aFound);
+				} else {
+					aHost.Impl->Surveyed = 0;
+				}
 			});
 	}
 	void host::import_files(std::vector<std::string> aPaths, bool aChess)

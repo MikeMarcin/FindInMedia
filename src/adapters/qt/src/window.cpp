@@ -50,6 +50,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <set>
 
 namespace fim::qt {
 	namespace {
@@ -270,12 +271,10 @@ namespace fim::qt {
 								   opt.fontMetrics.elidedText(badge + q(hit->Title), Qt::ElideRight, text.width()));
 				// The excerpt starts just before the match, so the matched words are always in view.
 				const std::string_view spoken(hit->Text);
-				const auto             begin   = static_cast<std::size_t>(std::clamp<std::int64_t>(hit->MatchBegin, 0, static_cast<std::int64_t>(spoken.size())));
-				const auto             end     = static_cast<std::size_t>(std::clamp<std::int64_t>(hit->MatchEnd, static_cast<std::int64_t>(begin), static_cast<std::int64_t>(spoken.size())));
-				const auto             full    = q(spoken);
-				const auto             before  = q(spoken.substr(0, begin)).size();
-				const auto             matched = q(spoken.substr(begin, end - begin)).size();
-				auto                   start   = std::max<qsizetype>(0, before - 48);
+				const auto             begin  = static_cast<std::size_t>(std::clamp<std::int64_t>(hit->MatchBegin, 0, static_cast<std::int64_t>(spoken.size())));
+				const auto             full   = q(spoken);
+				const auto             before = q(spoken.substr(0, begin)).size();
+				auto                   start  = std::max<qsizetype>(0, before - 48);
 				if (start > 0) {
 					if (const auto space = full.indexOf(' ', start); space >= 0 && space < before) {
 						start = space + 1;
@@ -295,13 +294,23 @@ namespace fim::qt {
 				QTextOption wrap;
 				wrap.setWrapMode(QTextOption::WordWrap);
 				layout.setTextOption(wrap);
-				if (matched > 0) {
-					QTextLayout::FormatRange emphasis;
-					emphasis.start  = static_cast<int>(before - start + shift);
-					emphasis.length = static_cast<int>(matched);
-					emphasis.format = match_format();
-					layout.setFormats({ emphasis });
+				// Every searched word in view is marked, not only the one the moment starts at.
+				QList<QTextLayout::FormatRange> marks;
+				std::size_t                     read{ };
+				qsizetype                       at{ };
+				for (const auto& mark : hit->Marks) {
+					if (mark.Begin < read || mark.End < mark.Begin || mark.End > spoken.size()) {
+						break;
+					}
+					at += q(spoken.substr(read, mark.Begin - read)).size();
+					const auto length = q(spoken.substr(mark.Begin, mark.End - mark.Begin)).size();
+					if (at >= start && at + length <= start + 420) {
+						marks.push_back({ static_cast<int>(at - start + shift), static_cast<int>(length), match_format() });
+					}
+					at += length;
+					read = mark.End;
 				}
+				layout.setFormats(marks);
 				const auto ellipsis = opt.fontMetrics.horizontalAdvance(QStringLiteral(" …"));
 				const int  maxLines = std::max(1, (text.height() - lineH - 3) / lineH);
 				double     y{ };
@@ -552,8 +561,15 @@ namespace fim::qt {
 				setFocusPolicy(Qt::StrongFocus);
 				setAccessibleName("Matches in this recording");
 			}
-			/// Matches as (result row, moment) in time order, over a recording of aLength.
-			void set_matches(std::vector<std::pair<int, milliseconds>> aMatches, milliseconds aLength)
+			/// One match on the strip.
+			struct match
+			{
+				int          Row = -1; ///< Its result row, or -1 when the list does not reach it.
+				int          Ordinal{ };
+				milliseconds Time{ };
+			};
+			/// Matches in time order, over a recording of aLength.
+			void set_matches(std::vector<match> aMatches, milliseconds aLength)
 			{
 				Matches = std::move(aMatches);
 				Length  = aLength;
@@ -564,7 +580,7 @@ namespace fim::qt {
 				Moment = aMoment;
 				describe();
 			}
-			void set_on_chosen(std::function<void(int)> aCallback)
+			void set_on_chosen(std::function<void(const match&)> aCallback)
 			{
 				OnChosen = std::move(aCallback);
 			}
@@ -591,7 +607,7 @@ namespace fim::qt {
 				painter.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
 				painter.setPen(Qt::NoPen);
 				for (std::size_t index = 0; index < Matches.size(); ++index) {
-					const double x    = x_of(Matches[index].second);
+					const double x    = x_of(Matches[index].Time);
 					const double wide = static_cast<int>(index) == Hovered ? 5.0 : 3.0;
 					painter.setBrush(theme.Trim);
 					painter.drawRect(QRectF(x - wide / 2.0, track.top() + 2.0, wide, track.height() - 4.0));
@@ -616,7 +632,7 @@ namespace fim::qt {
 				}
 				Hovered = index;
 				setCursor(index >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
-				setToolTip(index >= 0 ? "Match at " + q(timecode(Matches[static_cast<std::size_t>(index)].second)) : QString{ });
+				setToolTip(index >= 0 ? "Match at " + q(timecode(Matches[static_cast<std::size_t>(index)].Time)) : QString{ });
 				update();
 			}
 			void leaveEvent(QEvent* aEvent) override
@@ -632,8 +648,8 @@ namespace fim::qt {
 			void keyPressEvent(QKeyEvent* aEvent) override
 			{
 				// Left and Right walk the matches from wherever the needle is.
-				const auto after  = std::ranges::find_if(Matches, [this](const auto& aMatch) { return aMatch.second > Moment; });
-				const auto at     = std::ranges::find_if(Matches, [this](const auto& aMatch) { return aMatch.second >= Moment; });
+				const auto after  = std::ranges::find_if(Matches, [this](const auto& aMatch) { return aMatch.Time > Moment; });
+				const auto at     = std::ranges::find_if(Matches, [this](const auto& aMatch) { return aMatch.Time >= Moment; });
 				const int  next   = after == Matches.end() ? -1 : static_cast<int>(after - Matches.begin());
 				const int  before = static_cast<int>(at - Matches.begin()) - 1;
 				if (aEvent->key() == Qt::Key_Right) {
@@ -663,7 +679,7 @@ namespace fim::qt {
 				int    best  = -1;
 				double reach = 8.0;
 				for (std::size_t index = 0; index < Matches.size(); ++index) {
-					if (const double away = std::abs(x_of(Matches[index].second) - aX); away < reach) {
+					if (const double away = std::abs(x_of(Matches[index].Time) - aX); away < reach) {
 						reach = away;
 						best  = static_cast<int>(index);
 					}
@@ -673,7 +689,7 @@ namespace fim::qt {
 			void choose(int aIndex)
 			{
 				if (aIndex >= 0 && OnChosen) {
-					OnChosen(Matches[static_cast<std::size_t>(aIndex)].first);
+					OnChosen(Matches[static_cast<std::size_t>(aIndex)]);
 				}
 			}
 			void describe()
@@ -683,11 +699,11 @@ namespace fim::qt {
 				update();
 			}
 
-			std::vector<std::pair<int, milliseconds>> Matches;
-			milliseconds                              Length{ };
-			milliseconds                              Moment{ };
-			int                                       Hovered = -1;
-			std::function<void(int)>                  OnChosen;
+			std::vector<match>                Matches;
+			milliseconds                      Length{ };
+			milliseconds                      Moment{ };
+			int                               Hovered = -1;
+			std::function<void(const match&)> OnChosen;
 		};
 		QLabel* label(QString aText, QWidget* aParent, bool aHeading = false)
 		{
@@ -767,6 +783,7 @@ namespace fim::qt {
 		QAction*                                  YoutubeAction;
 		QAction*                                  ExportAction;
 		context_projection                        Context;
+		moments_projection                        Moments;
 		media_id                                  Scope{ };
 		std::size_t                               LibraryOffset{ };
 		std::int64_t                              LibraryTotal{ };
@@ -1056,9 +1073,15 @@ namespace fim::qt {
 			Timeline = new match_timeline(moment);
 			Timeline->setObjectName("matchTimeline");
 			Timeline->hide();
-			Timeline->set_on_chosen([this](int aRow) {
-				Results->setCurrentIndex(ResultModel->index(aRow));
-				Results->scrollTo(ResultModel->index(aRow), QAbstractItemView::EnsureVisible);
+			Timeline->set_on_chosen([this](const match_timeline::match& aMatch) {
+				if (aMatch.Row >= 0) {
+					Results->setCurrentIndex(ResultModel->index(aMatch.Row));
+					Results->scrollTo(ResultModel->index(aMatch.Row), QAbstractItemView::EnsureVisible);
+					return;
+				}
+				// The list stops short of this match, so no row stands for it.
+				Results->setCurrentIndex({ });
+				Host.show_context(Context.Media.Id, aMatch.Ordinal);
 			});
 			rightLayout->addWidget(Timeline);
 			ContextTitle = label("Transcript", moment);
@@ -1482,6 +1505,12 @@ namespace fim::qt {
 				HintTimer->stop();
 				show_context(aP);
 			});
+			QObject::connect(&Host, &host::moments_changed, Window, [this](const moments_projection& aP) {
+				Moments = aP;
+				if (aP.MediaId) {
+					show_timeline();
+				}
+			});
 			QObject::connect(&Host, &host::operation_changed, Window,
 							 [this](const operation_projection& aP) {
 								 Progress->setRange(0, aP.Permille < 0 ? 0 : 1000);
@@ -1631,8 +1660,6 @@ namespace fim::qt {
 			ContextTitle->setToolTip(aP.Media.Provenance.Engine.empty()
 										 ? QString{ }
 										 : q(aP.Media.Provenance.Engine + ", " + aP.Media.Provenance.Language));
-			ContextMeta->setText(aP.Media.Id ? q(timecode(aP.Media.DurationMs)) + " long, " + QString::number(aP.Media.CueCount) + (aP.Media.CueCount == 1 ? " caption" : " captions")
-											 : QString{ });
 			Open->setEnabled(aP.Media.Id && !aP.Media.PlaybackUri.empty());
 			Open->setToolTip(
 				aP.Media.PlaybackUri.empty()
@@ -1691,14 +1718,32 @@ namespace fim::qt {
 		/// Marks this recording's matches on its timeline, with the needle at the moment shown.
 		void show_timeline()
 		{
-			std::vector<std::pair<int, milliseconds>> found;
+			std::vector<match_timeline::match> found;
 			for (int row = 0; row < ResultModel->rowCount(); ++row) {
-				if (const auto* hit = ResultModel->at(row); hit && hit->Key.MediaId == Context.Media.Id) {
-					found.emplace_back(row, hit->StartMs);
+				if (const auto* hit = ResultModel->at(row); Context.Media.Id && hit && hit->Key.MediaId == Context.Media.Id) {
+					found.push_back({ row, hit->Key.CueOrdinal, hit->StartMs });
 				}
 			}
-			std::ranges::sort(found, { }, &std::pair<int, milliseconds>::second);
-			Timeline->set_matches(Context.Media.Id ? std::move(found) : decltype(found){ }, Context.Media.DurationMs);
+			const bool surveyed = Context.Media.Id && Moments.MediaId == Context.Media.Id;
+			if (surveyed) {
+				std::set<int> listed;
+				for (const auto& match : found) {
+					listed.insert(match.Ordinal);
+				}
+				for (const auto& mark : Moments.Marks) {
+					if (!listed.contains(mark.Ordinal)) {
+						found.push_back({ -1, mark.Ordinal, mark.Time });
+					}
+				}
+			}
+			std::ranges::sort(found, { }, &match_timeline::match::Time);
+			auto meta = Context.Media.Id ? q(timecode(Context.Media.DurationMs)) + " long, " + QString::number(Context.Media.CueCount) + (Context.Media.CueCount == 1 ? " caption" : " captions")
+										 : QString{ };
+			if (!found.empty()) {
+				meta += ", " + QString::number(found.size()) + (surveyed && Moments.HasMore ? "+ matches" : (found.size() == 1 ? " match" : " matches"));
+			}
+			ContextMeta->setText(meta);
+			Timeline->set_matches(std::move(found), Context.Media.DurationMs);
 			Timeline->set_moment(context_time());
 			Timeline->setVisible(Timeline->has_matches());
 		}

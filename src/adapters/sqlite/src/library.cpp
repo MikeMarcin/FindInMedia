@@ -340,13 +340,26 @@ PRAGMA user_version=1;
 			}
 		}
 		std::vector<std::pair<match_class, std::string>> probes{ { match_class::exact, plan.Match } };
+		if (!plan.Nearby.empty()) {
+			// Look first where the words are close, so scattered ones cannot use up the passages a search may read.
+			probes.insert(probes.begin(), { match_class::exact, plan.Nearby });
+		}
 		if (plan.CaptionVariants) {
 			execute(db, "CREATE VIRTUAL TABLE IF NOT EXISTS temp.query_vocabulary "
 						"USING fts5vocab(main,fim_fts,instance)");
 			const auto        lexical = plan_caption_variants(plan, { });
 			const std::string first(1, lexical.Word.front());
 			const std::string after(1, static_cast<char>(lexical.Word.front() + 1));
-			statement         vocabulary(db, R"sql(
+			// Only a scope needs to know where each word occurs; the whole library has a list of its distinct words.
+			const bool scoped = plan.MediaId != 0 || aScope;
+			execute(db, "CREATE VIRTUAL TABLE IF NOT EXISTS temp.library_vocabulary USING fts5vocab(main,fim_fts,row)");
+			statement vocabulary(db, !scoped ? R"sql(
+SELECT v.term FROM temp.library_vocabulary v
+WHERE ?1=0 AND ?2=0 AND v.term>=?3 AND v.term<?4 AND v.doc>0
+AND length(CAST(v.term AS BLOB)) BETWEEN 3 AND 12
+ORDER BY v.term LIMIT 4096
+)sql"
+											 : R"sql(
 SELECT DISTINCT v.term FROM temp.query_vocabulary v JOIN passages p ON p.id=v.doc
 WHERE (?1=0 OR p.media_id=?1) AND (?2=0 OR EXISTS(
  SELECT 1 FROM query_scope qs JOIN media m ON m.id=qs.id AND m.source_key=qs.source_key
@@ -394,7 +407,7 @@ ORDER BY fim_fts.rank LIMIT ?4
 																	  "AND ordinal BETWEEN ?2 AND ?3 ORDER BY ordinal");
 		std::vector<found_passage>                       passages;
 		std::vector<candidate>                           candidates;
-		std::size_t                                      places{ }; // Passages that contributed a moment.
+		std::size_t                                      places{ }; // Passages whose best moment can fill the page.
 		std::set<std::pair<media_id, int>>               captions;
 		std::set<std::tuple<media_id, int, std::size_t>> words;
 		for (const auto& [matchClass, match] : probes) {
@@ -430,7 +443,11 @@ ORDER BY fim_fts.rank LIMIT ?4
 					cues.push_back({ static_cast<int>(retained.integer(0)), retained.integer(1), retained.integer(2), retained.text(3) });
 				}
 				retained.reset();
-				auto        reading = read_passage(indexed, cues, unpack_matches(rows.bytes(4)), plan.Terms);
+				auto matches = unpack_matches(rows.bytes(4));
+				if (match == plan.Nearby) {
+					std::erase_if(matches, [&](term_match& aMatch) { return (aMatch.Term -= plan.Terms) < 0; });
+				}
+				auto        reading = read_passage(indexed, cues, matches, plan.Terms);
 				std::size_t place{ };
 				for (const auto& moment : reading.Moments) {
 					// Passages overlap, so the same words can turn up twice.
@@ -442,7 +459,8 @@ ORDER BY fim_fts.rank LIMIT ?4
 					}
 				}
 				if (place) {
-					++places;
+					// The proximity probe is done only when enough words are truly together, not merely near.
+					places += match != plan.Nearby || reading.Moments.front().Together;
 					passages.push_back({ mediaId, rows.real(3), rows.text(5), rows.text(6), std::move(reading.Text), std::move(reading.Marks) });
 				}
 			}

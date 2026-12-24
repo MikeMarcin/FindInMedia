@@ -34,6 +34,18 @@ namespace fim {
 		bool             HasEarlier{ };
 		bool             HasLater{ };
 	};
+	/// \brief Where the current search matches in one recording, beyond the results listed.
+	struct moments_projection
+	{
+		struct mark
+		{
+			int          Ordinal{ };
+			milliseconds Time{ };
+		};
+		media_id          MediaId{ };
+		std::vector<mark> Marks;
+		bool              HasMore{ };
+	};
 	/// \brief Progress of the current long-running operation.
 	struct operation_projection
 	{

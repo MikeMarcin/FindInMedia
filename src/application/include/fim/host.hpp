@@ -20,6 +20,8 @@ namespace fim {
 		/// \brief Loads a page of the media list.
 		void load_library(std::size_t aOffset = 0);
 		/// \brief Loads the transcript around a cue of a media item.
+		///
+		/// When the current search found more than it listed, moments_changed follows with every match in this item.
 		void show_context(media_id aMedia, int aOrdinal = 0);
 		/// \brief Imports caption files from local paths.
 		void import_files(std::vector<std::string> aPaths, bool aChess = false);
@@ -78,6 +80,7 @@ namespace fim {
 		void search_changed(const fim::search_projection& aProjection);
 		void library_changed(const fim::library_projection& aProjection);
 		void context_changed(const fim::context_projection& aProjection);
+		void moments_changed(const fim::moments_projection& aProjection);
 		void operation_changed(const fim::operation_projection& aProjection);
 		void source_changed(const fim::source_projection& aProjection);
 		void collections_changed(const fim::collections_projection& aProjection);

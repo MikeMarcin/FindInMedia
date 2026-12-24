@@ -1943,6 +1943,87 @@ private slots:
 		QTest::keyClick(query, Qt::Key_Escape);
 		QVERIFY(query->text().isEmpty());
 	}
+	void strip_covers_the_recording()
+	{
+		QTemporaryDir directory;
+		{
+			fim::library library((directory.path() + "/library.sqlite3").toStdString());
+			fim::track   talk;
+			for (int n = 0; n < 160; ++n) {
+				talk.Cues.push_back({ n, n * 60'000, n * 60'000 + 3000, "castle here, then the café and another castle" });
+			}
+			library.import_track({ "talk", "Long talk", "https://www.youtube.com/watch?v=abcdefghijk" }, talk);
+			library.import_track({ "notes", "Notes", "" }, { { { 0, 3000, 4000, "rook endings" } }, { } });
+		}
+		fim::host       host(directory.path().toStdString());
+		fim::qt::window window(host);
+		window.resize(1240, 800);
+		window.show();
+		auto* query    = window.findChild<QLineEdit*>("search");
+		auto* results  = window.findChild<QListView*>("results");
+		auto* timeline = window.findChild<QWidget*>("matchTimeline");
+		auto* play     = window.findChild<QPushButton*>("openAtTime");
+		QVERIFY(query && results && timeline && play);
+		QTRY_VERIFY_WITH_TIMEOUT(host.settings().Ready, 5000);
+		QSignalSpy surveys(&host, &fim::host::moments_changed);
+		query->setText("castle");
+		QTest::keyClick(query, Qt::Key_Return);
+		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 100, 5000);
+		// The list stops at its limit; the strip does not.
+		QTRY_VERIFY_WITH_TIMEOUT(timeline->accessibleDescription().startsWith("160 matches"), 5000);
+		QTest::mouseClick(timeline, Qt::LeftButton, Qt::NoModifier, QPoint(timeline->width() - 7, timeline->height() / 2));
+		QTRY_COMPARE_WITH_TIMEOUT(play->text(), QString("Play from 02:39:00"), 5000);
+		QVERIFY(!results->currentIndex().isValid());
+		QVERIFY(timeline->accessibleDescription().startsWith("160 matches"));
+		QTest::keyClick(timeline, Qt::Key_Left);
+		QTRY_COMPARE_WITH_TIMEOUT(play->text(), QString("Play from 02:38:00"), 5000);
+		QTest::keyClick(timeline, Qt::Key_Right);
+		QTRY_COMPARE_WITH_TIMEOUT(play->text(), QString("Play from 02:39:00"), 5000);
+		// Walking to a listed match selects its row again.
+		QTest::mouseClick(timeline, Qt::LeftButton, Qt::NoModifier, QPoint(6, timeline->height() / 2));
+		QTRY_COMPARE_WITH_TIMEOUT(play->text(), QString("Play from 00:00:00"), 5000);
+		QVERIFY(results->currentIndex().isValid());
+		// One recording is surveyed once per search, however often the selection moves.
+		const auto surveyed = std::count_if(surveys.begin(), surveys.end(), [](const auto& aCall) { return aCall.at(0).template value<fim::moments_projection>().MediaId != 0; });
+		QCOMPARE(surveyed, 1);
+
+		// An excerpt marks each searched word that matched, accents and all.
+		query->setText("castle cafe");
+		QTest::keyClick(query, Qt::Key_Return);
+		QTRY_VERIFY_WITH_TIMEOUT(results->model()->rowCount() == 100 && results->model()->index(0, 0).data().toString().contains("café"), 5000);
+		QTest::qWait(50);
+		const auto marked_runs = [&] {
+			const auto image = results->viewport()->grab(results->visualRect(results->model()->index(1, 0))).toImage();
+			const auto ink   = fim::qt::current_theme_colors().Marker;
+			int        best{ };
+			for (int y = 0; y < image.height(); ++y) {
+				int  runs{ };
+				bool inside{ };
+				int  gap{ };
+				for (int x = 0; x < image.width(); ++x) {
+					const auto at   = image.pixelColor(x, y);
+					const bool here = std::abs(at.red() - ink.red()) < 4 && std::abs(at.green() - ink.green()) < 4 && std::abs(at.blue() - ink.blue()) < 4;
+					gap             = here ? 0 : gap + 1;
+					runs += here && !inside;
+					inside = here || (inside && gap < 12);
+				}
+				best = std::max(best, runs);
+			}
+			return best;
+		};
+		QVERIFY(marked_runs() >= 2);
+
+		// A search that lists everything has nothing more to ask.
+		surveys.clear();
+		query->setText("rook");
+		QTest::keyClick(query, Qt::Key_Return);
+		QTRY_COMPARE_WITH_TIMEOUT(results->model()->rowCount(), 1, 5000);
+		QTRY_VERIFY_WITH_TIMEOUT(timeline->accessibleDescription().startsWith("1 match"), 5000);
+		QTest::qWait(50);
+		for (const auto& call : surveys) {
+			QCOMPARE(call.at(0).value<fim::moments_projection>().MediaId, fim::media_id{ });
+		}
+	}
 	void scrolling_captions_read_once()
 	{
 		QTemporaryDir directory;

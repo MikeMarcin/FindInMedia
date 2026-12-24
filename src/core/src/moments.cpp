@@ -60,6 +60,7 @@ namespace fim {
 			}
 			std::stable_sort(found.begin(), found.end(), [](const auto& aA, const auto& aB) { return aA.first > aB.first; });
 			std::vector<moment> moments;
+			moments.reserve(found.size());
 			for (auto& entry : found) {
 				moments.push_back(entry.second);
 			}

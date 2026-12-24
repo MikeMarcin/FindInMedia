@@ -497,9 +497,11 @@ namespace fim {
 			}
 		}
 		const bool every = aMode == search_mode::all_words && terms.size() > 1;
+		// The words close together, then each on its own: a proximity match alone would not report the rest of them.
+		nearby = every ? "NEAR(" + nearby + ", 20) AND " + match : std::string{ };
 		return { std::string(aText),
 				 std::move(match),
-				 every ? "NEAR(" + nearby + ", 20)" : std::string{ },
+				 std::move(nearby),
 				 every ? static_cast<int>(terms.size()) : 1,
 				 aMode,
 				 std::clamp<std::size_t>(aLimit, 1, max_results),

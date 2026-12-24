@@ -120,7 +120,9 @@ namespace fim {
 	{
 		std::string Literal;
 		std::string Match;
-		std::string Nearby; ///< Finds the words of an all-words search close together; empty when that has no meaning.
+		/// Finds the words of an all-words search close together; empty when that has no meaning. Its first Terms
+		/// phrases are the close words and the next Terms are every occurrence of the same words.
+		std::string Nearby;
 		int         Terms{ 1 }; ///< How many distinct index terms a match must hold.
 		search_mode Mode{ search_mode::all_words };
 		std::size_t Limit{ 100 };
@@ -207,6 +209,7 @@ namespace fim {
 		discovery,
 		collections,
 		previews,
+		moments,
 		count
 	};
 	/// \brief Identifies one request on a channel so stale completions can be discarded.

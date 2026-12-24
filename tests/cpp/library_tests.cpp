@@ -110,6 +110,54 @@ int main()
 			CHECK(library.list_media(3, 3).Media[0].Id != library.list_media(0, 3).Media[0].Id);
 		}
 		{
+			// Breadth first: with more places than results, each place gives its best moment and none takes a second.
+			fim::library library(":memory:");
+			fim::track   talk;
+			for (int i = 0; i < 80; ++i) { // Four mentions close together in each minute.
+				const auto at = i / 4 * 60'000LL + i % 4 * 5000;
+				talk.Cues.push_back({ i, at, at + 1000, "castle" });
+			}
+			for (int i = 0; i < 12; ++i) {
+				library.import_track({ "talk" + std::to_string(i), "Talk", "" }, talk);
+			}
+			std::set<std::pair<fim::media_id, fim::milliseconds>> places;
+			const auto                                            broad = library.search(fim::plan_query("castle", fim::search_mode::all_words, 0, 200));
+			for (const auto& hit : broad.Hits) {
+				places.emplace(hit.Key.MediaId, hit.StartMs / 60'000);
+			}
+			CHECK(broad.Hits.size() == 200 && broad.HasMore);
+			CHECK(places.size() == 200);
+			// With room to spare, every mention in the recording is there.
+			CHECK(library.search(fim::plan_query("castle", fim::search_mode::all_words, 3, 200)).Hits.size() == 80);
+		}
+		{
+			// Words said together come first even when more passages hold them apart than a search may read.
+			fim::library library(":memory:");
+			std::string  long_line;
+			for (int i = 0; i < 300; ++i) {
+				long_line += "filler ";
+			}
+			fim::track apart;
+			for (int i = 0; i < 2300; ++i) {
+				const auto at = i * 60'000LL;
+				apart.Cues.push_back({ 3 * i, at, at + 1000, "alpha" });
+				apart.Cues.push_back({ 3 * i + 1, at + 1000, at + 2000, long_line.substr(0, 25 * 7) });
+				apart.Cues.push_back({ 3 * i + 2, at + 2000, at + 3000, "omega" });
+			}
+			library.import_track({ "apart", "Apart", "" }, apart);
+			const auto together = library.import_track({ "together", "Together", "" },
+													   { { { 0, 1000, 2000, "omega " + long_line }, { 1, 3000, 4000, "alpha then omega" } }, { } });
+			const auto page     = library.search(fim::plan_query("alpha omega", fim::search_mode::all_words, 0, 50));
+			CHECK(page.Hits.size() == 50 && page.HasMore);
+			CHECK(page.Hits.front().Key.MediaId == together.Id);
+			CHECK(page.Hits.front().StartMs == 3000);
+			CHECK(page.Hits.front().Together && !page.Hits[1].Together);
+			CHECK(page.Hits.front().Marks.size() == 3);
+			CHECK(page.CandidatePassages <= fim::max_search_candidates);
+			// Scattered words are still found when nothing closer fills the page.
+			CHECK(library.search(fim::plan_query("omega alpha", fim::search_mode::all_words, 1, 50)).Hits.size() == 50);
+		}
+		{
 			// Scrolling captions long enough for several overlapping passages, first as the previous version indexed them.
 			const auto scrolling = temp / "scrolling.sqlite3";
 			fim::track track;

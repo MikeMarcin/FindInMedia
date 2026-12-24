@@ -15,6 +15,12 @@ CLI TSV rows append the match class and actual word; ordinary TSV rows stay the 
 Recovery observes at most 4,096 scoped vocabulary terms, admits eight spellings,
 and shares 2,001 candidate passages across at most three probes. A limit warning
 means expansion is incomplete, including when no results are returned.
+
+Each result is a moment: a caption where the words were said. A recording that says
+them ten times gives ten results. All words opens where the words are closest
+together and lists those moments first. A broad search fills its page with as many
+different places as it can before returning to one for a second mention.
+
 Select a timestamped result to read the surrounding transcript. Export the
 transcript as text, Markdown, VTT or SRT. Scrolling captions, such as YouTube's
 automatic ones, show each line two or three times; FindInMedia reads them once in
@@ -25,10 +31,10 @@ atomically and keeps its identity.
 The desktop leads with the media: library items and search results show a
 picture, and the selected moment appears large above its transcript — press it, or
 **Play from** its time, to play from there. Results and transcript highlight the
-words you searched for. A strip under the picture marks every result from that
-recording along its length: click a mark to go to it, or use Left and Right to
-step through them. A local video linked to its captions shows the frame at each
-moment, read with `ffmpeg`. A YouTube video shows its thumbnail, fetched once with
+words you searched for. A strip under the picture marks every match in that
+recording along its length, up to 200, even when the result list stops sooner:
+click a mark to go to it, or use Left and Right to step through them. A local video
+linked to its captions shows the frame at each moment, read with `ffmpeg`. A YouTube video shows its thumbnail, fetched once with
 `curl` from YouTube's image server and kept in the library's `thumbnails` folder;
 turn that off under Settings ▸ YouTube import ▸ Show video thumbnails. Captions
 with no linked media show a caption mark instead. Without `ffmpeg` or `curl` the
