@@ -1,10 +1,12 @@
 #include "fim/library.hpp"
+#include "fim/shelf_store.hpp"
 #include "fim/source_catalog.hpp"
 #ifdef FIM_YOUTUBE
 	#include "fim/chess_service.hpp"
 	#include "fim/diagnostics.hpp"
 	#include "fim/local_asr.hpp"
 	#include "fim/media_import.hpp"
+	#include "fim/shelf_landing.hpp"
 	#include "fim/video_acquisition.hpp"
 	#include "fim/youtube_sources.hpp"
 	#include <QCoreApplication>
@@ -71,6 +73,29 @@ namespace {
 		}
 		return n;
 	}
+	/// An empty name, say from an unset variable, must not quietly mean every shelf.
+	std::string shelf_name(std::string aName)
+	{
+		if (aName.empty()) {
+			throw fim::error("--shelf needs a name");
+		}
+		return aName;
+	}
+	/// The shelf a name stands for, and the reader prepared to keep to it. With one shelf there is nothing to keep apart.
+	template <class TReader>
+	fim::shelf_id shelf_scope(TReader& aReader, const std::filesystem::path& aDirectory, const std::string& aName)
+	{
+		if (aName.empty()) {
+			return fim::all_shelves;
+		}
+		const auto shelves = fim::read_shelves(aDirectory);
+		const auto shelf   = fim::shelf_named(shelves, aName).Id;
+		if (shelves.size() == 1) {
+			return fim::all_shelves;
+		}
+		aReader.use_shelves(fim::shelves_path(aDirectory));
+		return shelf;
+	}
 #ifdef FIM_YOUTUBE
 	std::string collections_json(const std::vector<fim::collection>& aCollections)
 	{
@@ -122,10 +147,11 @@ namespace {
 	void help()
 	{
 		std::cout << "FindInMedia — local spoken-media search\n\n"
-					 "fim [--data-dir PATH] import CAPTION [--title TITLE] [--media PATH_OR_URL]\n"
+					 "fim [--data-dir PATH] import CAPTION [--title TITLE] [--media PATH_OR_URL] [--shelf NAME]\n"
 					 "fim [--data-dir PATH] search QUERY [--phrase|--any] [--caption-variants] "
-					 "[--media ID] [--limit N]\n"
-					 "fim [--data-dir PATH] list [--offset N]\n"
+					 "[--media ID] [--shelf NAME] [--limit N]\n"
+					 "fim [--data-dir PATH] list [--shelf NAME] [--offset N]\n"
+					 "fim [--data-dir PATH] shelves [--add NAME]\n"
 					 "fim [--data-dir PATH] transcribe MEDIA [--language LANG] --json\n"
 					 "fim [--data-dir PATH] transcript ID [--format txt|md|vtt|srt] [--as-captioned]\n"
 					 "fim [--data-dir PATH] doctor\n"
@@ -134,8 +160,8 @@ namespace {
 					 "fim [--data-dir PATH] chess compact [--discard-evidence] --json\n"
 					 "fim [--data-dir PATH] source resolve --url URL [--offset N|--playlist] --json\n"
 					 "fim [--data-dir PATH] import-youtube URL [--selection FILE|--limit N|--all] [--chess] [--include-tabs] "
-					 "[--language en] [--refresh] --json\n"
-					 "fim [--data-dir PATH] import-youtube --resume BATCH --json\n"
+					 "[--language en] [--refresh] [--shelf NAME] --json\n"
+					 "fim [--data-dir PATH] import-youtube --resume BATCH [--shelf NAME] --json\n"
 					 "fim [--data-dir PATH] source acquire --selection PILOT_JSON --json\n"
 					 "fim [--data-dir PATH] collections [--offset N] --json\n"
 					 "Search scopes: --scope-video URL, --scope-playlist URL, --scope-channel URL\n";
@@ -266,7 +292,7 @@ int main(int argc, char** argv)
 			return 0;
 		}
 		if (command == "import-youtube") {
-			std::string url, language = "en", selection, resume, program;
+			std::string url, language, selection, resume, program, shelfName;
 			std::size_t limit{ }, offset{ };
 			bool        refresh{ }, playlist{ }, all{ }, chess{ }, includeTabs{ };
 			for (std::size_t i = 0; i < args.size(); ++i) {
@@ -278,6 +304,8 @@ int main(int argc, char** argv)
 					includeTabs = true;
 				} else if (args[i] == "--language" && i + 1 < args.size()) {
 					language = args[++i];
+				} else if (args[i] == "--shelf" && i + 1 < args.size()) {
+					shelfName = shelf_name(args[++i]);
 				} else if (args[i] == "--selection" && i + 1 < args.size()) {
 					selection = args[++i];
 				} else if (args[i] == "--resume" && i + 1 < args.size()) {
@@ -301,6 +329,15 @@ int main(int argc, char** argv)
 			}
 			fim::source_catalog catalog(directory / "youtube-sources.sqlite");
 			fim::caption_batch  batch;
+			fim::shelf          shelf{ fim::library_shelf, { }, { }, false, 0 };
+			if (!shelfName.empty()) {
+				shelf = fim::shelf_named(fim::read_shelves(directory), shelfName);
+			}
+			fim::shelf_landing landing(directory, shelf.Id);
+			const bool         languageGiven = !language.empty() && language != "en";
+			if (language.empty()) {
+				language = shelf.CaptionLanguage.empty() ? "en" : shelf.CaptionLanguage;
+			}
 			if (includeTabs && !all) {
 				throw fim::error("--include-tabs requires --all");
 			}
@@ -335,13 +372,19 @@ int main(int argc, char** argv)
 					}
 				}
 				interrupt_scope interruption;
-				const auto      report = fim::import_media(directory, catalog, library, std::move(request), interruption.token(), [](const fim::caption_batch&, const std::string& aMessage) { std::cerr << aMessage << '\n'; });
+				const auto      report = fim::import_media(directory, catalog, library, std::move(request), interruption.token(), [&landing](const fim::caption_batch& aBatch, const std::string& aMessage) {
+					landing.land(fim::arrived_recordings(aBatch));
+					std::cerr << aMessage << '\n';
+				});
+				if (const auto placed = landing.summary(); !shelfName.empty() && !placed.empty()) {
+					std::cerr << placed.substr(1) << '\n';
+				}
 				std::cout << QJsonDocument(QJsonObject{ { "completed", report.Completed }, { "unfinished", report.Failed }, { "chess_ready", report.ChessDone }, { "chess_failed", report.ChessFailed }, { "rate_limited", report.Limited }, { "cancelled", report.Cancelled }, { "last_batch", QString::fromStdString(report.LastBatch) } }).toJson().toStdString();
 				return report.Cancelled || report.Failed || report.ChessFailed ? 1 : 0;
 			}
 
 			if (!resume.empty()) {
-				if (!url.empty() || !selection.empty() || limit || offset || refresh || playlist || language != "en") {
+				if (!url.empty() || !selection.empty() || limit || offset || refresh || playlist || languageGiven) {
 					throw fim::error("Resume uses the frozen batch selection and language");
 				}
 				batch = catalog.batch(resume);
@@ -366,7 +409,8 @@ int main(int argc, char** argv)
 			}
 			batch = fim::run_caption_batch(
 				catalog, library, std::move(batch), { },
-				[](const auto& aB) {
+				[&landing](const auto& aB) {
+					landing.land(fim::arrived_recordings(aB));
 					std::size_t done{ };
 					for (const auto& i : aB.Items) {
 						done += i.State != "pending";
@@ -375,6 +419,9 @@ int main(int argc, char** argv)
 							  << " (batch " << aB.Id << ")\n";
 				},
 				program);
+			if (const auto placed = landing.summary(); !shelfName.empty() && !placed.empty()) {
+				std::cerr << placed.substr(1) << '\n';
+			}
 			std::cout << fim::caption_batch_json(batch);
 			return std::any_of(batch.Items.begin(), batch.Items.end(),
 							   [](const auto& aI) {
@@ -443,7 +490,7 @@ int main(int argc, char** argv)
 				throw fim::error("import needs a caption path");
 			}
 			auto        path = utf8_path(args.front());
-			std::string title, uri;
+			std::string title, uri, shelfName;
 			for (std::size_t i = 1; i < args.size(); ++i) {
 				if (i + 1 == args.size()) {
 					throw fim::error("Missing import option value");
@@ -452,11 +499,19 @@ int main(int argc, char** argv)
 					title = args[++i];
 				} else if (args[i] == "--media") {
 					uri = args[++i];
+				} else if (args[i] == "--shelf") {
+					shelfName = shelf_name(args[++i]);
 				} else {
 					throw fim::error("Unknown import option: " + args[i]);
 				}
 			}
+			const auto shelf = shelfName.empty() ? fim::library_shelf : fim::shelf_named(fim::read_shelves(directory), shelfName).Id;
 			const auto media = fim::import_caption_file(library, path, title, uri);
+			if (shelf != fim::library_shelf) {
+				if (!fim::shelf_store(fim::shelves_path(directory)).land({ fim::recording_of(media.SourceKey) }, shelf).empty()) {
+					std::cerr << "Already on another shelf, so it stays there.\n";
+				}
+			}
 			std::cout << media.Id << "\t" << media.Title << "\t" << media.CueCount
 					  << " captions\n";
 		} else if (command == "search") {
@@ -468,6 +523,7 @@ int main(int argc, char** argv)
 			fim::media_id media{ };
 			std::size_t   limit = 100;
 			std::string   sourceScope;
+			std::string   shelfName;
 			bool          captionVariants{ };
 			bool          phraseRequested{ };
 			for (std::size_t i = 1; i < args.size(); ++i) {
@@ -480,6 +536,8 @@ int main(int argc, char** argv)
 					captionVariants = true;
 				} else if (args[i] == "--media" && i + 1 < args.size()) {
 					media = integer(args[++i]);
+				} else if (args[i] == "--shelf" && i + 1 < args.size()) {
+					shelfName = shelf_name(args[++i]);
 				} else if ((args[i] == "--scope-video" || args[i] == "--scope-playlist" || args[i] == "--scope-channel") && i + 1 < args.size()) {
 					if (!sourceScope.empty()) {
 						throw fim::error("Use one source scope");
@@ -505,8 +563,9 @@ int main(int argc, char** argv)
 				fim::source_catalog catalog(directory / "youtube-sources.sqlite");
 				bindings = catalog.bindings(sourceScope);
 			}
-			auto page = library.search(fim::plan_query(text, mode, media, limit, captionVariants),
-									   { }, sourceScope.empty() ? nullptr : &bindings);
+			const auto shelf = shelf_scope(library, directory, shelfName);
+			auto       page  = library.search(fim::plan_query(text, mode, media, limit, captionVariants),
+											  { }, sourceScope.empty() ? nullptr : &bindings, shelf);
 			if (!page.Warning.empty()) {
 				std::cerr << page.Warning << "\n";
 			}
@@ -526,15 +585,38 @@ int main(int argc, char** argv)
 			}
 		} else if (command == "list") {
 			std::size_t offset{ };
-			if (!args.empty()) {
-				if (args.size() != 2 || args[0] != "--offset") {
-					throw fim::error("Use list [--offset N]");
+			std::string shelfName;
+			for (std::size_t i = 0; i < args.size(); i += 2) {
+				if (i + 1 < args.size() && args[i] == "--offset") {
+					offset = static_cast<std::size_t>(integer(args[i + 1], true));
+				} else if (i + 1 < args.size() && args[i] == "--shelf") {
+					shelfName = shelf_name(args[i + 1]);
+				} else {
+					throw fim::error("Use list [--shelf NAME] [--offset N]");
 				}
-				offset = static_cast<std::size_t>(integer(args[1], true));
 			}
-			for (const auto& media : library.list_media(offset).Media) {
+			const auto shelf = shelf_scope(library, directory, shelfName);
+			for (const auto& media : library.list_media(offset, 100, shelf).Media) {
 				std::cout << media.Id << "\t" << media.Title << "\t" << media.CueCount << "\t"
 						  << fim::timecode(media.DurationMs) << "\n";
+			}
+		} else if (command == "shelves") {
+			if (args.size() == 2 && args[0] == "--add") {
+				fim::shelf draft;
+				draft.Name = args[1];
+				draft      = fim::plan_shelf(draft, fim::read_shelves(directory));
+				fim::shelf_store(fim::shelves_path(directory)).save(draft);
+			} else if (!args.empty()) {
+				throw fim::error("Use shelves [--add NAME]");
+			}
+			const auto                            shelves = fim::read_shelves(directory);
+			std::map<fim::shelf_id, std::int64_t> items{ { fim::library_shelf, library.list_media(0, 1).Total } };
+			if (std::filesystem::exists(fim::shelves_path(directory))) {
+				library.use_shelves(fim::shelves_path(directory));
+				items = library.shelf_items();
+			}
+			for (const auto& shelf : shelves) {
+				std::cout << shelf.Name << "\t" << items[shelf.Id] << "\n";
 			}
 		} else if (command == "transcript") {
 			if (args.empty()) {

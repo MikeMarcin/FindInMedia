@@ -62,6 +62,24 @@ with tempfile.TemporaryDirectory(prefix='fim-youtube-test-') as name:
     assert len(run('search', 'rollback', '--scope-channel', 'https://www.youtube.com/@Fixture/playlists').stdout.splitlines()) == 2
     spanish = json.loads(run('import-youtube', 'https://youtu.be/abcdefghijk', '--language', 'es', '--downloader', str(fixture), '--json').stdout)
     assert spanish['imported'] == 1 and db.execute('SELECT count(*) FROM media').fetchone()[0] == 3
+    # A channel's videos land on the named shelf with its caption language. A video on another shelf stays there.
+    shelved = root/'shelved'; shelved.mkdir()
+    for shelf in ('Chess', 'Golf'):
+        run('shelves', '--add', shelf, data=shelved)
+    with sqlite3.connect(shelved/'shelves.sqlite') as habits:
+        habits.execute("UPDATE shelves SET caption_language='es' WHERE name='Chess'")
+    habits.close()
+    tool = ('--downloader', str(fixture), '--json')
+    run('import-youtube', 'https://youtu.be/abcdefghijk', '--shelf', 'Golf', *tool, data=shelved)
+    landed = run('import-youtube', playlist, '--limit', '2', '--shelf', 'chess', *tool, data=shelved)
+    assert json.loads(landed.stdout)['imported'] == 2
+    assert '1 on Chess. 1 already on Golf stayed there.' in landed.stderr
+    keys = lambda path: sorted(row[0].split('#')[1] for row in sqlite3.connect(path).execute('SELECT source_key FROM media'))
+    assert keys(shelved/'library.sqlite3') == ['captions=en', 'captions=es', 'captions=es']
+    assert run('shelves', data=shelved).stdout == 'Library\t0\nChess\t1\nGolf\t2\n'
+    assert len(run('search', 'rollback', '--shelf', 'Chess', data=shelved).stdout.splitlines()) == 1
+    assert len(run('search', 'rollback', '--shelf', 'Golf', '--scope-playlist', playlist, data=shelved).stdout.splitlines()) == 2
+    run('import-youtube', playlist, '--shelf', 'Go', *tool, data=shelved, ok=False)
     # Acquisition uses real controlled processes, immutable selected membership and private files.
     acquisition = root/'acquisition-selection.json'
     plan = {'schema':'findinmedia.pilot-selection.v1','access_basis':'original controlled fixture',

@@ -319,6 +319,17 @@ PRAGMA application_id=0x46494d43; PRAGMA user_version=1;
 		return s.step() ? s.text(0) : std::string{ };
 	}
 
+	std::map<std::string, std::string> store::source_addresses()
+	{
+		Impl->check_owner();
+		statement                          rows(Impl->Db, "SELECT source_id,coalesce(nullif(json_extract(payload,'$.canonical_url'),''),"
+														  "json_extract(payload,'$.playback_uri'),'') FROM sources");
+		std::map<std::string, std::string> addresses;
+		while (rows.step()) {
+			addresses.emplace(rows.text(0), rows.text(1));
+		}
+		return addresses;
+	}
 	index_coverage store::public_source_coverage(std::string_view aSource)
 	{
 		Impl->check_owner();

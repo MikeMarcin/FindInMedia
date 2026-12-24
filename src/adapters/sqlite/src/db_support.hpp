@@ -1,6 +1,8 @@
 #ifndef FIM_SRC_ADAPTERS_SQLITE_SRC_DB_SUPPORT_HPP
 #define FIM_SRC_ADAPTERS_SQLITE_SRC_DB_SUPPORT_HPP
-#include "fim/core.hpp"
+#include "fim/shelves.hpp"
+#include <filesystem>
+#include <new>
 #include <sqlite3.h>
 #include <stop_token>
 namespace fim::sqlite_detail {
@@ -122,6 +124,32 @@ namespace fim::sqlite_detail {
 		sqlite3*        Db;
 		std::stop_token Stop;
 	};
+	/// Lets a connection filter by shelf: the shelves file as schema "shelving", and fim_recording(source key).
+	inline void attach_shelves(sqlite3* aDb, const std::filesystem::path& aShelves)
+	{
+		statement attached(aDb, "SELECT 1 FROM pragma_database_list WHERE name='shelving'");
+		if (attached.step()) {
+			return;
+		}
+		check(sqlite3_create_function_v2(
+				  aDb, "fim_recording", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr,
+				  [](sqlite3_context* aContext, int, sqlite3_value** aValues) {
+					  try {
+						  const auto* key       = reinterpret_cast<const char*>(sqlite3_value_text(aValues[0]));
+						  const auto  recording = recording_of(key ? key : "");
+						  sqlite3_result_text(aContext, recording.data(), static_cast<int>(recording.size()),
+											  SQLITE_TRANSIENT); // NOLINT(performance-no-int-to-ptr): SQLite's documented copy sentinel
+					  } catch (const std::bad_alloc&) {
+						  sqlite3_result_error_nomem(aContext);
+					  }
+				  },
+				  nullptr, nullptr, nullptr),
+			  aDb);
+		const auto name = aShelves.u8string();
+		statement  attach(aDb, "ATTACH DATABASE ?1 AS shelving");
+		attach.bind(1, std::string_view(reinterpret_cast<const char*>(name.data()), name.size()));
+		attach.step();
+	}
 
 } // namespace fim::sqlite_detail
 

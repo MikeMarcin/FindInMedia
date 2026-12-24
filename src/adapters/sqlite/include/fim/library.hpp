@@ -2,8 +2,10 @@
 #define FIM_SRC_ADAPTERS_SQLITE_INCLUDE_FIM_LIBRARY_HPP
 
 #include "fim/core.hpp"
+#include "fim/shelves.hpp"
 #include "fim/sources.hpp"
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <stop_token>
 
@@ -55,13 +57,17 @@ namespace fim {
 		library& operator=(const library&) = delete;
 		/// \brief Imports or replaces the captions of a source and returns its media item.
 		media import_track(const import_spec& aSource, const track& aTrack, std::stop_token aStop = { });
-		/// \brief Runs a planned query, optionally scoped to some media.
+		/// \brief Reads shelves from a file shelf_store has opened, so that search and list can keep to one.
+		void use_shelves(const std::filesystem::path& aShelves);
+		/// \brief Media items on each shelf that has any; needs use_shelves.
+		std::map<shelf_id, std::int64_t> shelf_items();
+		/// \brief Runs a planned query, optionally scoped to some media and to one shelf.
 		search_page search(const query& aQuery, std::stop_token aStop = { },
-						   const std::vector<media_binding>* aScope = nullptr);
+						   const std::vector<media_binding>* aScope = nullptr, shelf_id aShelf = all_shelves);
 		/// \brief The media item imported from a source key, if any.
 		std::optional<media> find_source(std::string_view aSourceKey);
 		/// \brief A page of media items ordered by title, case-insensitively.
-		media_page list_media(std::size_t aOffset = 0, std::size_t aLimit = 100);
+		media_page list_media(std::size_t aOffset = 0, std::size_t aLimit = 100, shelf_id aShelf = all_shelves);
 		/// \brief One media item; throws fim::error when absent.
 		media media(media_id aId);
 		/// \brief The lines around a caption: up to aBefore ahead of it, aLimit in all.

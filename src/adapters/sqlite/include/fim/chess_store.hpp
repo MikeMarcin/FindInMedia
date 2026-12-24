@@ -107,6 +107,8 @@ namespace fim::chess {
 		std::vector<std::string> public_catalog(std::string_view aCreator, std::string_view aAfter, std::size_t aLimit);
 		/// \brief Resolve a published source creator for filtering active generations.
 		std::string public_creator(std::string_view aSource);
+		/// \brief Where each indexed source came from: its YouTube address, else its local path.
+		std::map<std::string, std::string> source_addresses();
 		/// \brief Measure coverage using only active, published segments on the original timeline.
 		index_coverage public_source_coverage(std::string_view aSource);
 

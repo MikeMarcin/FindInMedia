@@ -5,6 +5,7 @@
 #include "fim/media_tools.hpp"
 #include "fim/models.hpp"
 #include "fim/settings_store.hpp"
+#include "fim/shelf_store.hpp"
 #include "fim/window.hpp"
 #include "fim/youtube_dialog.hpp"
 #include "fim/youtube_sources.hpp"
@@ -1163,6 +1164,142 @@ private slots:
 		QTRY_VERIFY(host.imports().Ready);
 		QCOMPARE(host.imports().Jobs.size(), 3U);
 		QVERIFY(host.imports().Warning.empty());
+	}
+	void shelves_keep_subjects_apart()
+	{
+		QTemporaryDir directory;
+		const auto    data    = directory.filePath("data").toStdString();
+		const auto    oldPath = qgetenv("PATH");
+		const auto    restore = qScopeGuard([&] {qputenv("PATH",oldPath);qunsetenv("FIM_FIXTURE_HOLD"); });
+		const auto    tool    = directory.filePath("yt-dlp");
+		QVERIFY(QFile::copy(QString::fromUtf8(FIM_FIXTURES) + "/../cpp/youtube_fixture.py", tool));
+		QVERIFY(QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+		qputenv("PATH", directory.path().toUtf8() + ":" + oldPath);
+		const auto  file     = fim::shelves_path(data);
+		const auto  simple   = std::string(FIM_FIXTURES) + "/simple.vtt";
+		const auto  other    = std::string(FIM_FIXTURES) + "/scrolling.vtt";
+		auto        playlist = fim::resolve_youtube_source("https://www.youtube.com/playlist?list=PLfixture");
+		const auto  first    = playlist.Entries[0].Source.Url;
+		const auto  second   = playlist.Entries[1].Source.Url;
+		const auto  id       = [](const fim::host& aHost, const char* aName) { return fim::shelf_named(aHost.shelves().Shelves, aName).Id; };
+		std::string queued;
+		{
+			fim::host host(data);
+			QTRY_VERIFY(host.shelves().Ready && host.imports().Ready);
+			QCOMPARE(host.shelves().Shelves.size(), 1U);
+			QCOMPARE(host.shelves().Current, fim::library_shelf);
+			host.import_files({ simple });
+			QTRY_COMPARE(host.imports().Jobs.front().State, fim::import_state::complete);
+			// With one shelf an import neither mentions shelves nor makes a file.
+			QVERIFY(!QString::fromStdString(host.imports().Jobs.front().Message).contains("Library"));
+			QVERIFY(!std::filesystem::exists(file));
+			QVERIFY(!host.save_shelf({ 0, "  ", "", false, 0 }).empty());
+			QVERIFY(host.save_shelf({ 0, "Golf", "", false, 0 }).empty());
+			QTRY_COMPARE(host.shelves().Shelves.size(), 2U);
+			QVERIFY(host.save_shelf({ 0, "Chess", "de", true, 0 }).empty());
+			QTRY_COMPARE(host.shelves().Shelves.size(), 3U);
+			const auto golf  = id(host, "golf");
+			const auto chess = id(host, "chess");
+			QCOMPARE(host.shelves().Current, chess);
+			QTRY_COMPARE(fim::find_shelf(host.shelves().Shelves, fim::library_shelf)->Items, 1);
+
+			// A recording on Golf before the playlist is imported for Chess.
+			host.choose_shelf(golf);
+			host.move_recordings({ first + "#captions=en" }, golf);
+			QTRY_COMPARE(fim::shelf_store(file).placements().size(), 1U);
+			// Queued on Chess, then the app moves on to Golf and closes before the import starts.
+			host.choose_shelf(chess);
+			qputenv("FIM_FIXTURE_HOLD", "yes");
+			QVERIFY(host.import_collection(playlist, { first, second }, "en"));
+			queued = host.imports().Jobs.back().Id;
+			host.pause_import(queued);
+			host.choose_shelf(golf);
+			QTRY_COMPARE(host.imports().Jobs.back().State, fim::import_state::paused);
+		}
+		qunsetenv("FIM_FIXTURE_HOLD");
+		fim::host  host(data);
+		QSignalSpy lists(&host, &fim::host::library_changed);
+		QSignalSpy searches(&host, &fim::host::search_changed);
+		QSignalSpy sources(&host, &fim::host::collections_changed);
+		QTRY_VERIFY(host.shelves().Ready && host.imports().Ready);
+		const auto golf  = id(host, "golf");
+		const auto chess = id(host, "chess");
+		QCOMPARE(host.shelves().Current, golf);
+		const auto job = [&] { return *std::ranges::find(host.imports().Jobs, queued, &fim::import_job::Id); };
+		QCOMPARE(job().Shelf, chess);
+		host.resume_import(queued);
+		QTRY_COMPARE(job().State, fim::import_state::complete);
+		QVERIFY2(job().Message.ends_with(" 1 on Chess. 1 already on Golf stayed there."), job().Message.c_str());
+		QTRY_COMPARE(fim::find_shelf(host.shelves().Shelves, chess)->Items, 1);
+		QCOMPARE(fim::find_shelf(host.shelves().Shelves, golf)->Items, 1);
+		QTRY_COMPARE(fim::shelf_store(file).remembered(playlist.Source.Url), chess);
+
+		// The list, a search and the sources follow the shelf, and All shelves shows everything.
+		const auto listed = [&] { return lists.isEmpty() ? std::int64_t{ -1 } : lists.last().front().value<fim::library_projection>().Total; };
+		const auto found  = [&] { return searches.isEmpty() ? std::size_t{ 99 } : searches.last().front().value<fim::search_projection>().Hits.size(); };
+		QTRY_COMPARE(listed(), 1);
+		host.search("rollback");
+		QTRY_COMPARE(found(), 1U);
+		host.choose_shelf(fim::all_shelves);
+		QTRY_COMPARE(listed(), 3);
+		QTRY_COMPARE(found(), 3U);
+		host.choose_shelf(fim::library_shelf);
+		QTRY_COMPARE(found(), 1U);
+		QTRY_VERIFY(!sources.isEmpty() && sources.last().front().value<fim::collections_projection>().Collections.empty());
+		QTRY_COMPARE(listed(), 1);
+
+		// Everything from a source moves together, and importing it again proposes the new shelf.
+		host.move_source(playlist.Source.Url, golf);
+		QTRY_COMPARE(fim::find_shelf(host.shelves().Shelves, golf)->Items, 2);
+		QCOMPARE(fim::shelf_store(file).remembered(playlist.Source.Url), golf);
+
+		// Files imported while every shelf shows go to Library; deleting a shelf returns its recordings there.
+		host.choose_shelf(fim::all_shelves);
+		host.import_files({ other });
+		QCOMPARE(host.imports().Jobs.back().Shelf, fim::library_shelf);
+		QTRY_COMPARE(host.imports().Jobs.back().State, fim::import_state::complete);
+		host.choose_shelf(golf);
+		host.delete_shelf(golf);
+		QTRY_COMPARE(host.shelves().Shelves.size(), 2U);
+		QCOMPARE(host.shelves().Current, fim::library_shelf);
+		QTRY_COMPARE(fim::find_shelf(host.shelves().Shelves, fim::library_shelf)->Items, 4);
+		QTRY_COMPARE(listed(), 4);
+	}
+	void reading_shelves_creates_nothing()
+	{
+		QTemporaryDir directory;
+		fim::host     host(directory.path().toStdString());
+		QTRY_VERIFY(host.shelves().Ready && host.imports().Ready);
+		QCOMPARE(host.shelves().Shelves.front().Items, 0);
+		QVERIFY(QDir(directory.path()).entryList({ "*.sqlite*" }, QDir::Files).isEmpty());
+	}
+	void damaged_shelves_hide_nothing()
+	{
+		QTemporaryDir directory;
+		{
+			fim::library library(directory.filePath("library.sqlite3").toStdString());
+			library.import_track({ "one", "One", "" }, { { { 0, 0, 1000, "rollback" } }, { } });
+		}
+		const QByteArray damaged(4096, 'x');
+		QFile            file(directory.filePath("shelves.sqlite"));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		QCOMPARE(file.write(damaged), damaged.size());
+		file.close();
+		fim::host  host(directory.path().toStdString());
+		QSignalSpy lists(&host, &fim::host::library_changed);
+		QTRY_VERIFY(host.shelves().Ready && host.imports().Ready);
+		QVERIFY(!host.shelves().Error.empty());
+		QCOMPARE(host.shelves().Current, fim::all_shelves);
+		QVERIFY(!host.save_shelf({ 0, "Golf", "", false, 0 }).empty());
+		host.load_library();
+		QTRY_VERIFY(!lists.isEmpty() && lists.last().front().value<fim::library_projection>().Total == 1);
+		// Importing goes on, and says what it could not do.
+		host.import_files({ std::string(FIM_FIXTURES) + "/simple.vtt" });
+		QTRY_COMPARE(host.imports().Jobs.back().State, fim::import_state::complete);
+		QVERIFY(QString::fromStdString(host.imports().Jobs.back().Message).contains("not put on a shelf"));
+		QTRY_COMPARE(lists.last().front().value<fim::library_projection>().Total, 2);
+		QVERIFY(file.open(QIODevice::ReadOnly));
+		QCOMPARE(file.readAll(), damaged);
 	}
 	void unattended_queue()
 	{

@@ -83,6 +83,9 @@ namespace fim {
 			value.insert("captions_only", request.CaptionsOnly);
 			value.insert("retry_at", static_cast<qint64>(request.Retry.At));
 			value.insert("rate_limits", request.Retry.Attempts);
+			if (aJob.Shelf != library_shelf) {
+				value.insert("shelf", static_cast<qint64>(aJob.Shelf));
+			}
 			if (!request.Page.Source.Url.empty()) {
 				value.insert("page", QJsonDocument::fromJson(QByteArray::fromStdString(source_page_json(request.Page))).object());
 			}
@@ -125,6 +128,7 @@ namespace fim {
 			job.Compact            = aValue.value("compact").toBool();
 			job.DiscardEvidence    = job.Compact && aValue.value("discard_evidence").toBool();
 			job.Limited            = aValue.value("limited").toBool();
+			job.Shelf              = std::max<shelf_id>(library_shelf, aValue.value("shelf").toInteger(library_shelf));
 			job.Files              = strings(aValue.value("files"), 32);
 			job.BatchId            = str(aValue, "batch");
 			job.Current.Id         = str(aValue, "current");

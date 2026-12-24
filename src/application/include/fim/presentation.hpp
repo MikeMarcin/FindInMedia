@@ -2,7 +2,9 @@
 #define FIM_SRC_APPLICATION_INCLUDE_FIM_PRESENTATION_HPP
 
 #include "fim/core.hpp"
+#include "fim/shelves.hpp"
 #include "fim/sources.hpp"
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +62,22 @@ namespace fim {
 		source_page Page;
 		bool        Busy{ };
 		std::string Error;
+		/// The shelf this channel or playlist was last imported or moved to.
+		std::optional<shelf_id> Shelf;
+	};
+	/// \brief The shelves of the library and the one being shown.
+	struct shelves_projection
+	{
+		std::vector<shelf> Shelves{ { library_shelf, "Library", "", false, 0 } };
+		shelf_id           Current{ library_shelf };
+		bool               Ready{ };
+		/// Why shelves cannot be read. The app then shows every recording and changes nothing.
+		std::string Error;
+
+		/// \brief The shelf being shown, or null while every one is.
+		const shelf* current() const { return find_shelf(Shelves, Current); }
+		/// \brief Where an import goes unless told otherwise.
+		shelf_id landing() const { return current() ? Current : library_shelf; }
 	};
 	/// \brief A page of imported collections.
 	struct collections_projection

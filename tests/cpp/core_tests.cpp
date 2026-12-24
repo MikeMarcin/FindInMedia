@@ -1,5 +1,6 @@
 #include "fim/core.hpp"
 #include "fim/moments.hpp"
+#include "fim/shelves.hpp"
 #include "fim/sources.hpp"
 #include <iostream>
 
@@ -304,5 +305,64 @@ int main()
 	selections[0].EndMs = 1200000;
 	selections[1].EndMs = 1201000;
 	CHECK(rejects([&] { fim::validate_pilot_selection(selections); }));
+	{
+		// One recording, whichever caption language, sidecar or local transcript names it.
+		const std::string video = "https://www.youtube.com/watch?v=abcdefghijk";
+		CHECK(fim::recording_of(video) == video);
+		CHECK(fim::recording_of(video + "#captions=pt-BR") == video);
+		CHECK(fim::recording_of("/talks/v1.2/Rollback.en.vtt") == "/talks/v1.2/Rollback.en");
+		CHECK(fim::recording_of("/talks/Rollback.mp4") == "/talks/Rollback");
+		CHECK(fim::recording_of("/talks/Rollback.vtt") == "/talks/Rollback");
+		CHECK(fim::recording_of("/talks/Rollback.mp4#local-asr") == "/talks/Rollback");
+		CHECK(fim::recording_of("/talks/v1.2/Rollback") == "/talks/v1.2/Rollback");
+		CHECK(fim::recording_of("/talks/.hidden") == "/talks/.hidden");
+		CHECK(fim::recording_of("C:\\talks.d\\Rollback") == "C:\\talks.d\\Rollback");
+		CHECK(fim::recording_of("/talks/C# basics.mp4") == "/talks/C# basics");
+	}
+	{
+		const std::vector<fim::shelf> shelves{ { fim::library_shelf, "Library", "", false, 0 }, { 2, "Chess", "de", true, 0 } };
+		const auto                    named = [&](std::string aName, fim::shelf_id aId = 0) { return fim::plan_shelf({ aId, std::move(aName), "", false, 0 }, shelves); };
+		CHECK(named("  Golf swing ").Name == "Golf swing");
+		CHECK(named("chess", 2).Name == "chess");
+		CHECK(named("Everything", fim::library_shelf).Name == "Everything");
+		std::string wide;
+		for (std::size_t i = 0; i < fim::max_shelf_name; ++i) {
+			wide += "é";
+		}
+		CHECK(named(wide).Name == wide);
+		for (const auto& refused : { std::string(" "), std::string("CHESS"), std::string("all Shelves"), std::string("two\nlines"), std::string("\xff"), wide + "é" }) {
+			CHECK(rejects([&] { named(refused); }));
+		}
+		CHECK(rejects([&] { named("Gone", 9); }));
+		CHECK(rejects([&] { fim::plan_shelf({ 0, "Golf", "not a language", false, 0 }, shelves); }));
+		std::vector<fim::shelf> full;
+		full.reserve(fim::max_shelves);
+		for (std::size_t i = 0; i < fim::max_shelves; ++i) {
+			full.push_back({ static_cast<fim::shelf_id>(i + 1), "Shelf " + std::to_string(i), "", false, 0 });
+		}
+		CHECK(rejects([&] { fim::plan_shelf({ 0, "One more", "", false, 0 }, full); }));
+		CHECK(fim::plan_shelf({ 1, "Renamed", "", false, 0 }, full).Name == "Renamed");
+		CHECK(fim::shelf_named(shelves, "cHess").Id == 2);
+		CHECK(rejects([&] { fim::shelf_named(shelves, "Golf"); }));
+		CHECK(!fim::find_shelf(shelves, fim::all_shelves));
+	}
+	{
+		fim::caption_batch batch;
+		const auto         add = [&](const char* aId, const char* aCaptions, const char* aChess) {
+			fim::batch_item item;
+			item.Entry.Source.Url = std::string("https://www.youtube.com/watch?v=") + aId;
+			item.State            = aCaptions;
+			item.ChessState       = aChess;
+			batch.Items.push_back(std::move(item));
+		};
+		add("aaaaaaaaaaa", "imported", "");
+		add("bbbbbbbbbbb", "skipped", "");
+		add("ccccccccccc", "failed", "");
+		add("ddddddddddd", "pending", "");
+		add("eeeeeeeeeee", "failed", "extracting");
+		add("fffffffffff", "failed", "failed");
+		const auto arrived = fim::arrived_recordings(batch);
+		CHECK(arrived.size() == 3 && arrived.back().ends_with("eeeeeeeeeee"));
+	}
 	return failures ? 1 : 0;
 }

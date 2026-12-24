@@ -1,4 +1,6 @@
 #include "fim/library.hpp"
+#include "fim/shelf_store.hpp"
+#include "fim/source_catalog.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -326,6 +328,108 @@ int main()
 			CHECK(page.Hits.empty());
 			CHECK(page.HasMore);
 			CHECK(page.Warning.find("incomplete") != std::string::npos);
+		}
+		{
+			// A shelf keeps list, counts, search and spellings to its own recordings.
+			const auto        root    = temp / "shelved";
+			const auto        file    = fim::shelves_path(root);
+			const std::string video   = "https://www.youtube.com/watch?v=abcdefghijk";
+			const auto        library = std::make_unique<fim::library>(root / "library.sqlite3");
+			library->import_track({ video + "#captions=en", "Endgames", "" }, { { { 0, 0, 1000, "bishop tempo" } }, { } });
+			library->import_track({ video + "#captions=de", "Endspiele", "" }, { { { 0, 0, 1000, "bishop zugzwang" } }, { } });
+			library->import_track({ "/swing/driver.vtt", "Driver", "" }, { { { 0, 0, 1000, "slow tempo" } }, { } });
+			library->import_track({ "/talks/queue.vtt", "Queues", "" }, { { { 0, 0, 1000, "steady tempo" } }, { } });
+			CHECK(fim::read_shelves(root).size() == 1);
+			CHECK(!std::filesystem::exists(file));
+			fim::shelf_store store(file);
+			const auto       chess = store.save({ 0, " Chess ", "de", true, 0 });
+			const auto       golf  = store.save({ 0, "Golf", "", false, 0 });
+			CHECK(chess.Name == "Chess" && chess.Id != golf.Id);
+			CHECK(fim::read_shelves(root) == store.shelves());
+			CHECK(rejects([&] { store.save({ 0, "golf", "", false, 0 }); }));
+			store.move({ fim::recording_of(video) }, chess.Id);
+			store.move({ fim::recording_of("/swing/driver.mp4") }, golf.Id);
+			library->use_shelves(file);
+			library->use_shelves(file);
+			const auto found = [&](const char* aWord, fim::shelf_id aShelf, bool aVariants = false) {
+				std::set<std::string> titles;
+				for (const auto& hit : library->search(fim::plan_query(aWord, fim::search_mode::all_words, 0, 100, aVariants), { }, nullptr, aShelf).Hits) {
+					titles.insert(hit.Title);
+				}
+				return titles;
+			};
+			using titles = std::set<std::string>;
+			CHECK(found("tempo", chess.Id) == titles{ "Endgames" });
+			CHECK(found("tempo", golf.Id) == titles{ "Driver" });
+			CHECK(found("tempo", fim::library_shelf) == titles{ "Queues" });
+			CHECK(found("tempo", fim::all_shelves) == (titles{ "Endgames", "Driver", "Queues" }));
+			// A spelling that only occurs on another shelf is not offered.
+			CHECK(found("bisho", chess.Id, true) == (titles{ "Endgames", "Endspiele" }));
+			CHECK(found("bisho", golf.Id, true).empty());
+			CHECK((library->shelf_items() == std::map<fim::shelf_id, std::int64_t>{ { fim::library_shelf, 1 }, { chess.Id, 2 }, { golf.Id, 1 } }));
+			CHECK(library->list_media(0, 1, chess.Id).Total == 2);
+			CHECK(library->list_media(1, 1, chess.Id).Media.front().Title == "Endspiele");
+			CHECK(library->list_media(0, 100).Total == 4);
+			// Landing fills Library's gaps and leaves another shelf's recordings alone.
+			CHECK(store.land({ "/talks/queue", "/swing/driver", "/new" }, chess.Id) == std::vector<fim::shelf_id>{ golf.Id });
+			CHECK(store.placements().at("/talks/queue") == chess.Id && store.placements().at("/swing/driver") == golf.Id);
+			CHECK(store.land({ "/talks/queue", "/swing/driver" }, chess.Id).size() == 1);
+			CHECK(store.land({ "/swing/driver" }, golf.Id).empty());
+			store.remember("https://www.youtube.com/@golf/videos", golf.Id);
+			CHECK(store.remembered("https://www.youtube.com/@golf/videos") == golf.Id);
+			store.choose(golf.Id);
+			CHECK(fim::shelf_store(file).current() == golf.Id);
+			CHECK(rejects([&] { store.choose(99); }));
+			CHECK(rejects([&] { store.remove(fim::library_shelf); }));
+			store.remove(golf.Id);
+			CHECK(store.current() == fim::library_shelf);
+			CHECK(!store.remembered("https://www.youtube.com/@golf/videos"));
+			CHECK(found("tempo", fim::library_shelf) == titles{ "Driver" });
+			CHECK(library->list_media(0, 100).Total == 4);
+			// An import that outlives its shelf leaves its recordings on Library, never on a later shelf.
+			CHECK(store.land({ "/late" }, golf.Id).empty() && !store.placements().contains("/late"));
+			CHECK(store.save({ 0, "Later", "", false, 0 }).Id > golf.Id);
+			store.choose(fim::all_shelves);
+			CHECK(store.current() == fim::all_shelves);
+		}
+		{
+			// Nine nearer spellings on Library cannot crowd out the one spoken on this shelf.
+			const auto   root = temp / "crowded";
+			fim::library library(root / "library.sqlite3");
+			fim::track   near;
+			for (const auto* word : { "map", "mep", "mop", "mup", "myp", "maip", "meip", "moip", "muip" }) {
+				const auto at = static_cast<int>(near.Cues.size());
+				near.Cues.push_back({ at, at * 60'000LL, at * 60'000LL + 1000, word });
+			}
+			library.import_track({ "/near.vtt", "Near", "" }, near);
+			library.import_track({ "/far.vtt", "Far", "" }, { { { 0, 0, 1000, "meep" } }, { } });
+			fim::shelf_store store(fim::shelves_path(root));
+			const auto       golf = store.save({ 0, "Golf", "", false, 0 });
+			store.move({ "/far" }, golf.Id);
+			library.use_shelves(fim::shelves_path(root));
+			const auto query = fim::plan_query("mip", fim::search_mode::all_words, 0, 100, true);
+			CHECK(library.search(query).Hits.size() == 8);
+			const auto here = library.search(query, { }, nullptr, golf.Id);
+			CHECK(here.Hits.size() == 1 && here.Hits.front().Title == "Far" && !here.HasMore);
+			CHECK(library.search(query, { }, nullptr, fim::library_shelf).Hits.size() == 8);
+		}
+		{
+			// Someone else's, a newer or a damaged file is refused with every byte in place.
+			const auto refused = [&](const char* aName) {
+				const auto file   = temp / aName;
+				const auto before = read_bytes(file);
+				CHECK(rejects([&] { fim::shelf_store store(file); }));
+				CHECK(!before.empty() && read_bytes(file) == before);
+				CHECK(!std::filesystem::exists(file.string() + "-wal"));
+			};
+			sql(temp / "foreign.sqlite", "CREATE TABLE mine(value TEXT); INSERT INTO mine VALUES('kept')");
+			refused("foreign.sqlite");
+			sql(temp / "other.sqlite", "PRAGMA application_id=7; CREATE TABLE mine(value TEXT)");
+			refused("other.sqlite");
+			sql(temp / "newer.sqlite", "PRAGMA application_id=0x46494d48; PRAGMA user_version=2; CREATE TABLE shelves(later TEXT)");
+			refused("newer.sqlite");
+			std::ofstream(temp / "damaged.sqlite") << std::string(4096, 'x');
+			refused("damaged.sqlite");
 		}
 		sql(legacy, "CREATE TABLE rust_data(value TEXT); INSERT INTO rust_data VALUES('retained')");
 		const auto legacyBytes = read_bytes(legacy);

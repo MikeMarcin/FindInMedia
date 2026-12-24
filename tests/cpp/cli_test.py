@@ -58,4 +58,38 @@ with tempfile.TemporaryDirectory(prefix="fim-cli-") as temporary:
     spelling.write_text("WEBVTT\n\n00:00:30.000 --> 00:00:35.000\nunrelated caption\n", encoding="utf-8")
     run("import", str(spelling))
     assert not run("search", "mips", "--caption-variants").stdout
+with tempfile.TemporaryDirectory(prefix="fim-cli-shelves-") as temporary:
+    def run(*args, success=True):
+        result = subprocess.run([str(exe), "--data-dir", temporary, *args], capture_output=True, text=True)
+        assert (result.returncode == 0) == success, (args, result.stdout, result.stderr)
+        return result
+    shelves = Path(temporary) / "shelves.sqlite"
+    run("import", str(fixtures / "simple.vtt"), "--title", "Talk")
+    assert run("shelves").stdout == "Library\t1\n"
+    assert run("list", "--shelf", "library").stdout == run("list").stdout
+    # Nothing is written beside the library until a shelf is made.
+    assert "no shelf named Golf" in run("search", "rollback", "--shelf", "Golf", success=False).stderr
+    assert "no shelf named Golf" in run("import", str(fixtures / "scrolling.vtt"), "--shelf", "Golf", success=False).stderr
+    assert "needs a name" in run("search", "rollback", "--shelf", "", success=False).stderr
+    assert len(run("list").stdout.splitlines()) == 1 and not shelves.exists()
+    assert run("shelves", "--add", "Golf").stdout == "Library\t1\nGolf\t0\n"
+    run("shelves", "--add", "GOLF", success=False)
+    swing = Path(temporary) / "swing.vtt"
+    swing.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nno rollback in the swing\n", encoding="utf-8")
+    assert not run("import", str(swing), "--title", "Swing", "--shelf", "golf").stderr
+    titles = lambda *args: sorted(line.split("\t")[2] for line in run("search", "rollback", *args).stdout.splitlines())
+    assert titles() == ["Swing", "Talk"]
+    assert titles("--shelf", "Golf") == ["Swing"] and titles("--shelf", "Library") == ["Talk"]
+    assert run("list", "--shelf", "Golf", "--offset", "0").stdout.split("\t")[1] == "Swing"
+    # Neither a plain import nor one for another shelf takes a recording away.
+    run("shelves", "--add", "Talks")
+    assert run("import", str(swing), "--title", "Swing").stdout
+    assert "stays there" in run("import", str(swing), "--title", "Swing", "--shelf", "Talks").stderr
+    assert run("shelves").stdout == "Library\t1\nGolf\t1\nTalks\t0\n"
+    # A damaged side file stops only what names a shelf.
+    for side in ("-wal", "-shm"):
+        Path(str(shelves) + side).unlink(missing_ok=True)
+    shelves.write_bytes(b"x" * 4096)
+    run("list", "--shelf", "Golf", success=False)
+    assert titles() == ["Swing", "Talk"] and shelves.read_bytes() == b"x" * 4096
 print("CLI import, reopen, cross-cue search, reimport, export and failure paths pass")

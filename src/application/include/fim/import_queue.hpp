@@ -2,6 +2,7 @@
 #define FIM_IMPORT_QUEUE_HPP
 
 #include "fim/media_import.hpp"
+#include "fim/shelves.hpp"
 
 namespace fim {
 	/// \brief Lifecycle of a single desktop request, including all its pages.
@@ -33,6 +34,8 @@ namespace fim {
 		int                       Permille{ -1 };
 		bool                      Limited{ }, Compact{ }, DiscardEvidence{ };
 		std::int64_t              Created{ };
+		/// Where its recordings go. all_shelves stands for the current one until the host has read which that is.
+		shelf_id Shelf{ library_shelf };
 
 		/// \brief Record a changed page, retaining its checkpoint and earlier failures.
 		bool update(const caption_batch& aBatch);

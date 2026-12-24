@@ -2,6 +2,7 @@
 #define FIM_SRC_APPLICATION_INCLUDE_FIM_CHESS_SERVICE_HPP
 #include "fim/core.hpp"
 #include <QObject>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <stop_token>
@@ -34,6 +35,8 @@ namespace fim {
 		struct impl;
 		std::unique_ptr<impl> Impl;
 	};
+	/// \brief The recordings with chess positions from a channel, playlist or video, on the calling thread.
+	std::vector<std::string> chess_recordings(const std::filesystem::path& aDirectory, const std::string& aUrl);
 	/// \brief Runs one chess command for the CLI and returns its JSON output.
 	///
 	/// CLI composition uses the same effect on an owning worker, with a terminal join.

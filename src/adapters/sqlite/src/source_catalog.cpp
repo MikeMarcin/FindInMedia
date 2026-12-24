@@ -147,16 +147,26 @@ PRAGMA application_id=0x46494d53;PRAGMA user_version=1;
 		}
 		tx.commit();
 	}
-	std::vector<collection> source_catalog::collections(std::size_t aOffset)
+	void source_catalog::use_shelves(const std::filesystem::path& aShelves)
+	{
+		attach_shelves(Impl->Db, aShelves);
+	}
+	std::vector<collection> source_catalog::collections(std::size_t aOffset, shelf_id aShelf)
 	{
 		if (aOffset > 1'000'000) {
 			throw error("Collection offset exceeds its limit");
 		}
-		statement s(Impl->Db,
-					"SELECT c.id,c.kind,c.url,c.title,c.creator,count(DISTINCT i.url) FROM collections "
-					"c LEFT JOIN members m ON m.collection_id=c.id LEFT JOIN imports i ON i.url=m.url "
-					"GROUP BY c.id ORDER BY c.title,c.id LIMIT 50 OFFSET ?1");
+		statement s(Impl->Db, aShelf == all_shelves ? "SELECT c.id,c.kind,c.url,c.title,c.creator,count(DISTINCT i.url) FROM collections "
+													  "c LEFT JOIN members m ON m.collection_id=c.id LEFT JOIN imports i ON i.url=m.url "
+													  "GROUP BY c.id ORDER BY c.title,c.id LIMIT 50 OFFSET ?1"
+													: "SELECT c.id,c.kind,c.url,c.title,c.creator,count(DISTINCT i.url) FROM collections "
+													  "c JOIN members m ON m.collection_id=c.id JOIN imports i ON i.url=m.url "
+													  "WHERE coalesce((SELECT shelf_id FROM shelving.placements WHERE recording=i.url),1)=?2 "
+													  "GROUP BY c.id ORDER BY c.title,c.id LIMIT 50 OFFSET ?1");
 		s.bind(1, static_cast<std::int64_t>(aOffset));
+		if (aShelf != all_shelves) {
+			s.bind(2, aShelf);
+		}
 		std::vector<collection> result;
 		while (s.step()) {
 			result.push_back({ s.text(0), s.text(1), s.text(2), s.text(3), s.text(4),

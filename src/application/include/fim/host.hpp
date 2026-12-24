@@ -5,6 +5,7 @@
 #include "fim/presentation.hpp"
 #include <QObject>
 #include <memory>
+#include <optional>
 
 namespace fim {
 	/// \brief Owns jobs, effects and cancellation for the desktop presentation.
@@ -14,16 +15,30 @@ namespace fim {
 	public:
 		explicit host(std::string aDataDirectory, QObject* aParent = nullptr);
 		~host() override;
-		/// \brief Searches the library; results arrive through search_changed.
+		/// \brief The shelves and the one being shown. Observe shelves_changed for updates.
+		const shelves_projection& shelves() const;
+		/// \brief Reads the shelves and how much is on each.
+		void load_shelves();
+		/// \brief Shows one shelf, or all_shelves; the list, sources and last search follow, without a narrower scope.
+		void choose_shelf(shelf_id aShelf);
+		/// \brief Adds a shelf without an identifier and shows it, or updates one. Returns why it cannot, or nothing.
+		std::string save_shelf(shelf aShelf);
+		/// \brief Deletes a shelf; its recordings return to Library.
+		void delete_shelf(shelf_id aShelf);
+		/// \brief Moves the recordings that source keys, media paths or video addresses belong to.
+		void move_recordings(std::vector<std::string> aSources, shelf_id aShelf);
+		/// \brief Moves everything imported from a channel, playlist or video, and proposes the shelf for later imports.
+		void move_source(std::string aUrl, shelf_id aShelf);
+		/// \brief Searches the shelf being shown; results arrive through search_changed.
 		void search(std::string aQuery, search_mode aMode = search_mode::all_words, media_id aScope = 0,
 					std::string aSourceScope = { }, bool aCaptionVariants = false);
-		/// \brief Loads a page of the media list.
+		/// \brief Loads a page of the media list of the shelf being shown.
 		void load_library(std::size_t aOffset = 0);
 		/// \brief Loads the transcript around a cue of a media item.
 		///
 		/// When the current search found more than it listed, moments_changed follows with every match in this item.
 		void show_context(media_id aMedia, int aOrdinal = 0);
-		/// \brief Imports caption files from local paths.
+		/// \brief Imports caption files from local paths onto the shelf being shown.
 		void import_files(std::vector<std::string> aPaths, bool aChess = false);
 		/// \brief Downloads and imports the captions of one YouTube video.
 		void import_youtube(std::string aUrl, std::string aLanguage = "en");
@@ -31,11 +46,13 @@ namespace fim {
 		void cancel_source_discovery();
 		/// \brief Lists a page of the videos a YouTube source names.
 		void resolve_youtube(std::string aUrl, std::size_t aOffset = 0, bool aPlaylistScope = false);
-		/// \brief Starts a caption batch for selected videos of a source page.
+		/// \brief Starts a caption batch for selected videos of a source page, onto the shelf being shown unless another is given.
 		bool import_collection(source_page aPage, std::vector<std::string> aUrls, std::string aLanguage,
-							   bool aRefresh = false, bool aAll = false, bool aChess = false, bool aIncludeTabs = false);
+							   bool aRefresh = false, bool aAll = false, bool aChess = false, bool aIncludeTabs = false,
+							   std::optional<shelf_id> aShelf = { });
 		/// \brief Queue a validated set of complete channels as one admission, preserving input order.
-		bool import_channels(const std::vector<you_tube_source>& aChannels, const std::string& aLanguage, bool aRefresh, bool aChess, bool aIncludeTabs);
+		bool import_channels(const std::vector<you_tube_source>& aChannels, const std::string& aLanguage, bool aRefresh, bool aChess, bool aIncludeTabs,
+							 std::optional<shelf_id> aShelf = { });
 		/// \brief Resumes an interrupted caption batch.
 		void resume_youtube(std::string aBatchId);
 		/// \brief Current and previous desktop imports. Observe imports_changed for updates.
@@ -50,7 +67,7 @@ namespace fim {
 		void dismiss_import(const std::string& aId);
 		/// \brief Schedule chess maintenance through the same serial writer.
 		bool compact_chess(bool aDiscardEvidence = false);
-		/// \brief Loads a page of imported collections.
+		/// \brief Loads a page of imported collections with recordings on the shelf being shown.
 		void load_collections(std::size_t aOffset = 0);
 		/// \brief Exports a media transcript to a file.
 		void export_media(media_id aMedia, std::string aOutput, std::string aFormat);
@@ -77,6 +94,7 @@ namespace fim {
 		/// \brief Shows the data directory in the system file manager.
 		void reveal_data_directory();
 	signals:
+		void shelves_changed(const fim::shelves_projection& aProjection);
 		void search_changed(const fim::search_projection& aProjection);
 		void library_changed(const fim::library_projection& aProjection);
 		void context_changed(const fim::context_projection& aProjection);

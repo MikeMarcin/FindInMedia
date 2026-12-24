@@ -187,6 +187,10 @@ def main():
             assert scoped['hits'] and scoped['coverage'] and scoped['scope_status'] == 'selected_indexed_footage'
         missing = query(data, scope_playlist='https://www.youtube.com/playlist?list=PLmissing')
         assert not missing['hits'] and missing['scope_status'] == 'missing_indexed_coverage'
+        # Without a shelves file the only shelf is Library, and asking for it changes nothing.
+        assert query(data, shelf='Library') == query(data)
+        invoke(data, 'chess', 'query', '--fen', START, '--shelf', 'Chess', error='There is no shelf named Chess')
+        assert not (data / 'shelves.sqlite').exists()
         first = query(data, limit=2)
         seen = [h['occurrence_id'] for h in first['hits']]
         page = first
@@ -226,6 +230,19 @@ def main():
         assert len(page['index_generations']) == 40 and len(page['next_cursor']) <= 2048, page
         following = query(large, mode='placement', limit=1, cursor=page['next_cursor'])
         assert following['hits'][0]['occurrence_id'] != page['hits'][0]['occurrence_id']
+
+        # Positions share a shelf with their video, whether or not it has captions.
+        plain = query(large)
+        subprocess.run([BINARY, '--data-dir', str(large), 'shelves', '--add', 'Chess'], check=True, capture_output=True)
+        address = json.loads(sqlite3.connect(large / 'chess-pilot.sqlite').execute('SELECT payload FROM sources').fetchone()[0])['canonical_url']
+        assert query(large) == plain and query(large, shelf='library') == plain
+        assert not query(large, shelf='Chess')['hits']
+        with sqlite3.connect(large / 'shelves.sqlite') as placed:
+            placed.execute('INSERT INTO placements VALUES(?,2)', (address,))
+        placed.close()
+        assert query(large) == plain and query(large, shelf='chess')['hits'] == plain['hits']
+        assert not query(large, shelf='Library')['hits']
+        invoke(large, 'chess', 'query', '--fen', START, '--shelf', '', error='needs a name')
 
         # Actual dwell/branch/anchor projection, plus crash-style DB publication failure.
         m = lifecycle_manifest()

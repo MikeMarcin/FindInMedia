@@ -108,6 +108,15 @@ namespace fim {
 			from -= std::min<std::ptrdiff_t>(from - aMarks.begin(), 8);
 			return { from, from + std::min(aMarks.end() - from, static_cast<std::ptrdiff_t>(max_hit_marks)) };
 		}
+		/// Keeps a statement to the items of one shelf, bound as parameter ?5; nothing for all of them. The list of items
+		/// is worked out once per statement, so a passage costs only a lookup.
+		std::string on_shelf(shelf_id aShelf, std::string_view aItem)
+		{
+			if (aShelf == all_shelves) {
+				return { };
+			}
+			return " AND " + std::string(aItem) + " IN (SELECT s.id FROM media s WHERE coalesce((SELECT shelf_id FROM shelving.placements WHERE recording=fim_recording(s.source_key)),1)=?5) ";
+		}
 		media read_media(statement& aStatement)
 		{
 			return { aStatement.integer(0),
@@ -299,8 +308,23 @@ PRAGMA user_version=1;
 				 aSource.Provenance };
 	}
 
+	void library::use_shelves(const std::filesystem::path& aShelves)
+	{
+		attach_shelves(Impl->Db, aShelves);
+	}
+	std::map<shelf_id, std::int64_t> library::shelf_items()
+	{
+		statement                        rows(Impl->Db, "SELECT coalesce((SELECT shelf_id FROM shelving.placements WHERE recording=fim_recording(source_key)),1) AS shelf,"
+														"count(*) FROM media GROUP BY shelf");
+		std::map<shelf_id, std::int64_t> items;
+		while (rows.step()) {
+			items.emplace(rows.integer(0), rows.integer(1));
+		}
+		return items;
+	}
+
 	search_page library::search(const query& aQuery, std::stop_token aStop,
-								const std::vector<media_binding>* aScope)
+								const std::vector<media_binding>* aScope, shelf_id aShelf)
 	{
 		cancelled(aStop);
 		// Revalidate at the adapter boundary; callers cannot smuggle raw MATCH syntax.
@@ -350,34 +374,68 @@ PRAGMA user_version=1;
 			const auto        lexical = plan_caption_variants(plan, { });
 			const std::string first(1, lexical.Word.front());
 			const std::string after(1, static_cast<char>(lexical.Word.front() + 1));
-			// Only a scope needs to know where each word occurs; the whole library has a list of its distinct words.
+			// A recording or source needs to know where each word occurs. The library has a list of its distinct words,
+			// which also serves a shelf: the few spellings chosen from it are looked up there.
 			const bool scoped = plan.MediaId != 0 || aScope;
 			execute(db, "CREATE VIRTUAL TABLE IF NOT EXISTS temp.library_vocabulary USING fts5vocab(main,fim_fts,row)");
-			statement vocabulary(db, !scoped ? R"sql(
+			const auto wordsIn = !scoped ? std::string(R"sql(
 SELECT v.term FROM temp.library_vocabulary v
 WHERE ?1=0 AND ?2=0 AND v.term>=?3 AND v.term<?4 AND v.doc>0
 AND length(CAST(v.term AS BLOB)) BETWEEN 3 AND 12
 ORDER BY v.term LIMIT 4096
-)sql"
-											 : R"sql(
+)sql")
+										 : R"sql(
 SELECT DISTINCT v.term FROM temp.query_vocabulary v JOIN passages p ON p.id=v.doc
 WHERE (?1=0 OR p.media_id=?1) AND (?2=0 OR EXISTS(
  SELECT 1 FROM query_scope qs JOIN media m ON m.id=qs.id AND m.source_key=qs.source_key
- WHERE qs.id=p.media_id)) AND v.term>=?3 AND v.term<?4
+ WHERE qs.id=p.media_id)) AND v.term>=?3 AND v.term<?4)sql"
+					+ on_shelf(aShelf, "p.media_id") + R"sql(
 AND length(CAST(v.term AS BLOB)) BETWEEN 3 AND 12
 ORDER BY v.term LIMIT 4096
-)sql");
+)sql";
+			statement  vocabulary(db, wordsIn.c_str());
 			vocabulary.bind(1, plan.MediaId);
 			vocabulary.bind(2, aScope ? 1 : 0);
 			vocabulary.bind(3, first);
 			vocabulary.bind(4, after);
+			if (scoped && aShelf != all_shelves) {
+				vocabulary.bind(5, aShelf);
+			}
 			std::vector<std::string> words;
 			while (vocabulary.step()) {
 				cancelled(aStop);
 				words.push_back(vocabulary.text(0));
 			}
 			page.VocabularyObservations = words.size();
-			const auto variants         = plan_caption_variants(plan, words, words.size() == max_variant_vocabulary);
+			const bool capped           = words.size() == max_variant_vocabulary;
+			auto       variants         = plan_caption_variants(plan, words, capped);
+			if (!scoped && aShelf != all_shelves) {
+				const auto            sought = "SELECT 1 FROM fim_fts CROSS JOIN passages p ON p.id=fim_fts.rowid WHERE fim_fts MATCH ?1" + on_shelf(aShelf, "p.media_id") + "LIMIT 1";
+				statement             spoken(db, sought.c_str());
+				std::set<std::string> present;
+				for (bool settled = false; !settled;) {
+					cancelled(aStop);
+					settled = true;
+					for (const auto& word : variants.Spellings) {
+						if (present.contains(word)) {
+							continue;
+						}
+						spoken.bind(1, "\"" + word + "\"");
+						spoken.bind(5, aShelf);
+						if (spoken.step()) {
+							present.insert(word);
+						} else {
+							// It took the place of a spelling that may occur here, so choose again without it.
+							std::erase(words, word);
+							settled = false;
+						}
+						spoken.reset();
+					}
+					if (!settled) {
+						variants = plan_caption_variants(plan, words, capped);
+					}
+				}
+			}
 			probes.emplace_back(match_class::prefix, "\"" + variants.Word + "\"*");
 			std::string spellings;
 			for (const auto& word : variants.Spellings) {
@@ -395,13 +453,14 @@ ORDER BY v.term LIMIT 4096
 			}
 		}
 		// FTS5 sorts by rank itself, so rows arrive best first and only the ones read cost anything.
-		statement                                        rows(db, R"sql(
+		const auto passagesIn = R"sql(
 SELECT p.id,p.media_id,p.text,fim_fts.rank,fim_matches(fim_fts),m.title,m.playback_uri
 FROM fim_fts CROSS JOIN passages p ON p.id=fim_fts.rowid CROSS JOIN media m ON m.id=p.media_id
 WHERE fim_fts MATCH ?1 AND (?2=0 OR p.media_id=?2)
 AND (?3=0 OR EXISTS(SELECT 1 FROM query_scope qs WHERE qs.id=m.id AND qs.source_key=m.source_key))
-ORDER BY fim_fts.rank LIMIT ?4
-)sql");
+)sql" + on_shelf(aShelf, "p.media_id")
+			+ "ORDER BY fim_fts.rank LIMIT ?4";
+		statement                                        rows(db, passagesIn.c_str());
 		statement                                        spans(db, "SELECT ordinal,begin_byte,end_byte FROM spans WHERE passage_id=?1 ORDER BY ordinal");
 		statement                                        retained(db, "SELECT ordinal,start_ms,end_ms,text FROM cues WHERE media_id=?1 "
 																	  "AND ordinal BETWEEN ?2 AND ?3 ORDER BY ordinal");
@@ -420,6 +479,9 @@ ORDER BY fim_fts.rank LIMIT ?4
 			rows.bind(2, plan.MediaId);
 			rows.bind(3, aScope ? 1 : 0);
 			rows.bind(4, static_cast<std::int64_t>(max_search_candidates - page.CandidatePassages));
+			if (aShelf != all_shelves) {
+				rows.bind(5, aShelf);
+			}
 			// A full page of best moments ends the search; expansion always reports how far it looked.
 			while ((plan.CaptionVariants || places <= plan.Limit) && rows.step()) {
 				cancelled(aStop);
@@ -586,14 +648,20 @@ ORDER BY fim_fts.rank LIMIT ?4
 		return { };
 	}
 
-	media_page library::list_media(std::size_t aOffset, std::size_t aLimit)
+	media_page library::list_media(std::size_t aOffset, std::size_t aLimit, shelf_id aShelf)
 	{
-		auto*     db = Impl->Db;
-		statement count(db, "SELECT count(*) FROM media");
+		auto*      db    = Impl->Db;
+		const auto where = " FROM media_with_provenance WHERE true" + on_shelf(aShelf, "id");
+		statement  count(db, ("SELECT count(*)" + where).c_str());
+		if (aShelf != all_shelves) {
+			count.bind(5, aShelf);
+		}
 		count.step();
 		media_page page{ { }, count.integer(0) };
-		statement  statement(db, "SELECT id,title,source_key,playback_uri,cue_count,duration_ms,source_kind,engine,model_sha256,language FROM "
-								 "media_with_provenance ORDER BY title COLLATE NOCASE,id LIMIT ?1 OFFSET ?2");
+		statement  statement(db, ("SELECT id,title,source_key,playback_uri,cue_count,duration_ms,source_kind,engine,model_sha256,language" + where + " ORDER BY title COLLATE NOCASE,id LIMIT ?1 OFFSET ?2").c_str());
+		if (aShelf != all_shelves) {
+			statement.bind(5, aShelf);
+		}
 		statement.bind(1, static_cast<std::int64_t>(std::clamp<std::size_t>(aLimit, 1, 200)));
 		statement.bind(2, static_cast<std::int64_t>(std::min<std::size_t>(aOffset, 10'000'000)));
 		while (statement.step()) {

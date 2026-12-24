@@ -6,6 +6,7 @@
 #include "fim/local_asr.hpp"
 #include "fim/media_import.hpp"
 #include "fim/settings_store.hpp"
+#include "fim/shelf_store.hpp"
 #include "fim/sources.hpp"
 #include "fim/worker.hpp"
 #include <QCryptographicHash>
@@ -1003,7 +1004,7 @@ namespace fim {
 		struct options
 		{
 			std::string Command, Input, Fen, PositionFile, Tag, Mode{ "exact" }, Run, ScopeKind, Scope,
-				Cursor, Config, InlineValue, Observation, PositionValue, ModelOverride, Creator, Source;
+				Cursor, Config, InlineValue, Observation, PositionValue, ModelOverride, Creator, Source, Shelf;
 			std::size_t  Limit{ 50 };
 			milliseconds AfterMs{ -1 };
 			bool         StageOnly{ }, IncludeNext{ }, DiscardEvidence{ };
@@ -1055,6 +1056,11 @@ namespace fim {
 					o.Observation = value();
 				} else if (a == "--creator" && (o.Command == "query" || o.Command == "catalog")) {
 					o.Creator = value();
+				} else if (a == "--shelf" && o.Command == "query") {
+					o.Shelf = value();
+					if (o.Shelf.empty()) {
+						throw error("--shelf needs a name");
+					}
 				} else if (a == "--source-id" && o.Command == "query") {
 					o.Source = value();
 					if (!valid_uuid(o.Source)) {
@@ -1105,6 +1111,28 @@ namespace fim {
 			}
 			return o;
 		}
+		// The store validates the caption library beside it before creating a sidecar, without opening it.
+		// The CLI's existing Library boundary handles captions; chess does not create dummy rows.
+		store::payload_codec retained_codec()
+		{
+			return { [](std::string_view aBytes) {
+						auto value = object(aBytes);
+						return value.value("position").toObject().contains("raw_candidate_ref")
+							? retained_json(value)
+							: std::string(aBytes);
+					},
+					 [](std::string_view aBytes) {
+						 auto value = object(aBytes);
+						 return QJsonDocument::fromJson(QByteArray::fromStdString(std::string(aBytes)))
+									 .object()
+									 .value("schema")
+									 .toString()
+								 == "findinmedia.chess-retained-json.v1"
+							 ? json(value)
+							 : std::string(aBytes);
+					 },
+					 "bounded-zlib-json-and-candidate-ref-v1", position_summary };
+		}
 		std::string execute(const std::filesystem::path& aDirectory, const std::vector<std::string>& aArgs,
 							std::stop_token aStop, const std::function<void(const std::string&)>& aProgress = { }, bool aIndexRequest = false, const source_page* aSelection = nullptr)
 		{
@@ -1114,26 +1142,7 @@ namespace fim {
 			}
 			auto o = index ? options{ } : parse_options(aArgs);
 			stop_now(aStop);
-			// Validate the selected Qt caption store before creating a sidecar, without opening it.
-			// The CLI's existing Library boundary handles captions; chess does not create dummy rows.
-			store store(aDirectory / "chess-pilot.sqlite",
-						{ [](std::string_view aBytes) {
-							 auto value = object(aBytes);
-							 return value.value("position").toObject().contains("raw_candidate_ref")
-								 ? retained_json(value)
-								 : std::string(aBytes);
-						 },
-						  [](std::string_view aBytes) {
-							  auto value = object(aBytes);
-							  return QJsonDocument::fromJson(QByteArray::fromStdString(std::string(aBytes)))
-										  .object()
-										  .value("schema")
-										  .toString()
-									  == "findinmedia.chess-retained-json.v1"
-								  ? json(value)
-								  : std::string(aBytes);
-						  },
-						  "bounded-zlib-json-and-candidate-ref-v1", position_summary });
+			store store(aDirectory / "chess-pilot.sqlite", retained_codec());
 			if (index) {
 				return run_chess_index(aDirectory, aArgs, aStop, aProgress, [&](const std::filesystem::path& aManifest, std::stop_token aBatchStop, const std::function<void(const std::string&)>& aScan) {
 						const auto output = object(execute(aDirectory, { "extract", aManifest.string() }, aBatchStop, aScan, true));
@@ -1414,6 +1423,17 @@ namespace fim {
 					std::erase_if(active, [&](const auto& aGeneration) {
 						return (!o.Source.empty() && o.Source != aGeneration.Source)
 							|| (!o.Creator.empty() && store.public_creator(aGeneration.Source) != o.Creator);
+					});
+				}
+				if (!o.Shelf.empty()) {
+					// Looked up on every page, so a recording moved meanwhile changes the generations and stales the cursor.
+					const auto shelf     = shelf_named(read_shelves(aDirectory), o.Shelf).Id;
+					const auto places    = std::filesystem::exists(shelves_path(aDirectory)) ? shelf_store(shelves_path(aDirectory)).placements() : std::unordered_map<std::string, shelf_id>{ };
+					const auto addresses = store.source_addresses();
+					std::erase_if(active, [&](const auto& aGeneration) {
+						const auto address = addresses.find(aGeneration.Source);
+						const auto place   = address == addresses.end() ? places.end() : places.find(recording_of(address->second));
+						return (place == places.end() ? library_shelf : place->second) != shelf;
 					});
 				}
 				QJsonArray generations;
@@ -1747,6 +1767,22 @@ namespace fim {
 		if (!aStop.stop_requested() && result.value("videos").toArray().empty()) {
 			throw error("No supported chess videos found");
 		}
+	}
+	std::vector<std::string> chess_recordings(const std::filesystem::path& aDirectory, const std::string& aUrl)
+	{
+		const auto file = aDirectory / "chess-pilot.sqlite";
+		if (!std::filesystem::exists(file)) {
+			return { };
+		}
+		store                    store(file, retained_codec());
+		const auto               addresses = store.source_addresses();
+		std::vector<std::string> recordings;
+		for (const auto& generation : store.active(source_kind_name(plan_youtube_source(aUrl).Kind), aUrl)) {
+			if (const auto found = addresses.find(generation.Source); found != addresses.end()) {
+				recordings.push_back(recording_of(found->second));
+			}
+		}
+		return recordings;
 	}
 	std::string run_chess_cli(std::string aDirectory, std::vector<std::string> aArguments,
 							  std::stop_token aStop, const std::function<void(const std::string&)>& aProgress)

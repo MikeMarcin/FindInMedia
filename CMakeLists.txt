@@ -16,7 +16,7 @@ include(GNUInstallDirs)
 install(DIRECTORY third_party/notices/ DESTINATION ${CMAKE_INSTALL_DATADIR}/findinmedia/notices)
 include(cmake/Fmt.cmake)
 
-add_library(fim_core src/core/src/core.cpp src/core/src/moments.cpp src/core/src/sources.cpp src/core/src/chess.cpp src/core/src/chess_extraction.cpp)
+add_library(fim_core src/core/src/core.cpp src/core/src/moments.cpp src/core/src/sources.cpp src/core/src/shelves.cpp src/core/src/chess.cpp src/core/src/chess_extraction.cpp)
 add_library(FindInMedia::core ALIAS fim_core)
 set_target_properties(fim_core PROPERTIES EXPORT_NAME core)
 target_include_directories(fim_core PUBLIC
@@ -43,7 +43,7 @@ install(PACKAGE_INFO FindInMedia EXPORT FindInMediaCore VERSION ${PROJECT_VERSIO
 
 if(FIM_BUILD_LIBRARY)
     include(cmake/Dependencies.cmake)
-    add_library(fim_library src/adapters/sqlite/src/library.cpp src/adapters/sqlite/src/source_catalog.cpp src/adapters/sqlite/src/chess_store.cpp)
+    add_library(fim_library src/adapters/sqlite/src/library.cpp src/adapters/sqlite/src/source_catalog.cpp src/adapters/sqlite/src/shelf_store.cpp src/adapters/sqlite/src/chess_store.cpp)
     target_include_directories(fim_library PUBLIC src/adapters/sqlite/include)
     target_link_libraries(fim_library PUBLIC fim_core PRIVATE fim_sqlite fmt::fmt)
     fim_warnings(fim_library)

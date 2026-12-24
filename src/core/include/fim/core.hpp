@@ -210,6 +210,7 @@ namespace fim {
 		collections,
 		previews,
 		moments,
+		shelves,
 		count
 	};
 	/// \brief Identifies one request on a channel so stale completions can be discarded.
