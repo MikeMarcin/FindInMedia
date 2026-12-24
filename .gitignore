@@ -9,6 +9,14 @@ artifacts/findinmedia_project_source*.md
 # Local MASK deployments and CMake products
 /.agents/skills/*
 !/.agents/skills/publish-release/
+/.agents/skills.json
+/.claude/skills/*
+!/.claude/skills/publish-release/
+/.gemini/skills/
+/.agents/agents/sdd-*.md
+/.claude/agents/sdd-*.md
+/.codex/agents/sdd-*.toml
+/.mask/antigravity/
 .mask/runtime/
 build/
 __pycache__/

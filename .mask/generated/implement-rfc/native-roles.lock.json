@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "6659ab54f4dc8e28fcf71f7c0f43b540289d4c86d62ac5fddf979237cfce9835",
+  "contract_sha256": "8579bf071279a4c626a0eb93b7a6f05f2df108645db943badc389fa3106cd600",
   "coordinate": "agentskills/implement-rfc",
   "input_paths": {
     "execution-selection": ".mask/generated/implement-rfc/execution-selection.json",
@@ -12,52 +12,52 @@
     "project-rules": "46aa72c3b018a5680e3e6d2615b8e6489be8d014048bf9b8608f81f776752d1e"
   },
   "parameters_sha256": "af5c532cc1f9691784b11a327bce2bbca2923eabfab1d9cc6db2fb4919cc170c",
-  "role_inputs_sha256": "0587ceb3f6ae1977f71f2d249591ff73a1fd4ba1cd1b170d64938b3df695df0c",
+  "role_inputs_sha256": "f524c5b15f4fe1c33636f4694a923944cf8314e67fdc39ee9337924972ec0737",
   "roles": [
     {
       "agent": "codex",
-      "name": "rfc-implementer",
-      "sha256": "132049b08654680f2df49f91a99861a8da519b0798cf4e33c52ad10f2e74f5d1"
+      "name": "sdd-implementer",
+      "sha256": "afa0024390c40597e4826ff5148a394535f4f184d23dbaae1c2d7af612f6cb32"
     },
     {
       "agent": "codex",
-      "name": "rfc-integrator",
-      "sha256": "ceddbd132a2d090010a6c4c38c188bbf81e88d570c865f2670d48264c2872341"
+      "name": "sdd-integrator",
+      "sha256": "6cf7a4fa0ef505762e15dfd9a1debfba5c57933778eda54aaf70ecb28d681537"
     },
     {
       "agent": "codex",
-      "name": "rfc-reviewer",
-      "sha256": "cd9e444307275896e63e43488de0ca562ca4423992cae08dc34fdbe10bf44b91"
+      "name": "sdd-reviewer",
+      "sha256": "21d0f5844b1716694cbca2f8e8c0ff4e0af4a31558930e371b2a7f910284080e"
     },
     {
       "agent": "codex",
-      "name": "rfc-reviewer-critical",
-      "sha256": "52e0fca139958592358134d19165bfd8406349ad604725f6918fd3adfd92662a"
+      "name": "sdd-reviewer-critical",
+      "sha256": "ec5d2292a17e6b55283d66b35ce79e53dc88243f873ffb2d53cd46c2e5116d4d"
     },
     {
       "agent": "codex",
-      "name": "rfc-scout",
-      "sha256": "b22f2107ee5dd755096c916536aa800fa53f1149c44c60f027bec237dc91daec"
+      "name": "sdd-scout",
+      "sha256": "e8dc324f57bcce345c1336d7cad92a03828d16e3777e4052a8ca181472eb61cd"
     },
     {
       "agent": "codex",
-      "name": "rfc-test-runner",
-      "sha256": "20c88624c8e6ed7dc9af4dd9642978bbb28d7c7c9fccd1c63831814e4543d5fa"
+      "name": "sdd-test-runner",
+      "sha256": "b006d3a3b501b9fa733a255239d3bf07ff43d6ac605537c788716368bc2da4b5"
     },
     {
       "agent": "codex",
-      "name": "rfc-utility",
-      "sha256": "c6886c7623851c100e7e83b8b333a6dc28ec02cc09a4292e830158d6231b7b5d"
+      "name": "sdd-utility",
+      "sha256": "720c93ac706cb4f1a872b78d482449410290faa72583b7ef8e37d845a472d8ac"
     },
     {
       "agent": "codex",
-      "name": "rfc-worker",
-      "sha256": "5aba509287ee775e8339fa7b6d7b369645b593569af8fc5840e7e1db24807ab6"
+      "name": "sdd-worker",
+      "sha256": "87b7080873cfec4e03943abc0ccfa0812aeca50a9215e15365d62ca94c8a7ff3"
     },
     {
       "agent": "codex",
-      "name": "rfc-worker-deep",
-      "sha256": "d0113cc028ee30bfb92922bd06d7bd96a64a4d248bc5684b058fcd0ac6c9c6cd"
+      "name": "sdd-worker-deep",
+      "sha256": "c30b35c569b345fbe3c4c1bbda3c17ab44d8293080feaa6201ec9837920be915"
     }
   ],
   "schema": "mask.native-role-lock.v1",

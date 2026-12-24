@@ -1,8 +1,12 @@
 {
   "bundle_state": {
     "bundles": {
-      "agentskills/rfc": {
+      "agentskills/spec-toolkit": {
         "bindings": [
+          {
+            "id": "author-issue",
+            "source": "agentskills"
+          },
           {
             "id": "author-rfc",
             "source": "agentskills"
@@ -16,16 +20,36 @@
             "source": "agentskills"
           },
           {
+            "id": "author-spec",
+            "source": "agentskills"
+          },
+          {
             "id": "implement-rfc",
+            "source": "agentskills"
+          },
+          {
+            "id": "implement-spec",
             "source": "agentskills"
           },
           {
             "id": "remote-station",
             "source": "agentskills"
+          },
+          {
+            "id": "agent-docs",
+            "source": "agentskills"
+          },
+          {
+            "id": "attended-review",
+            "source": "agentskills"
+          },
+          {
+            "id": "improve",
+            "source": "agentskills"
           }
         ],
-        "commit": "7dbb6c97f06de06be3cfdda8f347fafa2c22e3d4",
-        "definition_digest": "sha256:c7d8bd2001499727fa475026632901ffbf192cfefa70eaf171b026cb6e4fc0f1",
+        "commit": "20be402bdd7220ff0a16b6f967d92909215f3e4b",
+        "definition_digest": "sha256:20756b7c0d63d678b65467d9822e214503af1b1ad1c093d6405a8ad42ab2b169",
         "repository": "https://github.com/MikeMarcin/AgentSkills.git"
       }
     },
@@ -43,12 +67,40 @@
   "schema_version": 2,
   "skills": [
     {
+      "id": "agent-docs",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
+      "id": "attended-review",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
+      "id": "author-issue",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
       "agents": [
         "codex"
       ],
       "id": "author-rfc",
       "introduced_by": [
-        "bundle:agentskills/rfc"
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
+      "id": "author-spec",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
       ],
       "source": "agentskills"
     },
@@ -72,7 +124,7 @@
       ],
       "id": "grill-me",
       "introduced_by": [
-        "bundle:agentskills/rfc"
+        "bundle:agentskills/spec-toolkit"
       ],
       "source": "agentskills"
     },
@@ -82,7 +134,7 @@
       ],
       "id": "grill-rfc",
       "introduced_by": [
-        "bundle:agentskills/rfc"
+        "bundle:agentskills/spec-toolkit"
       ],
       "source": "agentskills"
     },
@@ -92,14 +144,28 @@
       ],
       "id": "implement-rfc",
       "introduced_by": [
-        "bundle:agentskills/rfc"
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
+      "id": "implement-spec",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
+      "id": "improve",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
       ],
       "source": "agentskills"
     },
     {
       "id": "remote-station",
       "introduced_by": [
-        "bundle:agentskills/rfc"
+        "bundle:agentskills/spec-toolkit"
       ],
       "source": "agentskills"
     }
