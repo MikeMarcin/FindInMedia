@@ -21,8 +21,9 @@ namespace fim {
 		void load_shelves();
 		/// \brief Shows one shelf, or all_shelves; the list, sources and last search follow, without a narrower scope.
 		void choose_shelf(shelf_id aShelf);
-		/// \brief Adds a shelf without an identifier and shows it, or updates one. Returns why it cannot, or nothing.
-		std::string save_shelf(shelf aShelf);
+		/// \brief Adds a shelf without an identifier, with some recordings on it, and shows it; or updates one.
+		/// Returns why it cannot, or nothing.
+		std::string save_shelf(shelf aShelf, const std::vector<std::string>& aRecordings = { });
 		/// \brief Deletes a shelf; its recordings return to Library.
 		void delete_shelf(shelf_id aShelf);
 		/// \brief Moves the recordings that source keys, media paths or video addresses belong to.

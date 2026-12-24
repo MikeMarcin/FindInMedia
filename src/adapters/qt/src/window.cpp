@@ -5,6 +5,7 @@
 #include "fim/imports_window.hpp"
 #include "fim/models.hpp"
 #include "fim/settings_window.hpp"
+#include "fim/shelf_menu.hpp"
 #include "fim/ui_kit.hpp"
 #include "fim/youtube_dialog.hpp"
 
@@ -719,7 +720,8 @@ namespace fim::qt {
 	{
 		static constexpr QSize kDefaultWindow{ 1240, 800 };
 		/// Library, results and the selected moment, as shares of the window's width.
-		static QList<int> default_panes()
+		static constexpr int kSourceUrl = Qt::UserRole + 1; ///< The address of a listed YouTube source.
+		static QList<int>    default_panes()
 		{
 			return { 270, 520, 420 };
 		}
@@ -751,6 +753,8 @@ namespace fim::qt {
 		QWidget*                                  NoMatchActions{ };
 		quiet_button*                             AnyWord{ };
 		quiet_button*                             EveryMedia{ };
+		quiet_button*                             EveryShelf{ };
+		quiet_button*                             AllMedia{ };
 		quiet_button*                             TryVariants{ };
 		QTimer*                                   SearchingTimer{ };
 		QTimer*                                   ReflowTimer{ };
@@ -764,7 +768,9 @@ namespace fim::qt {
 		QTimer*                                   Debounce;
 		QLabel*                                   ScopeLabel;
 		QLabel*                                   ResultLabel;
-		QLabel*                                   LibraryLabel;
+		shelf_menu*                               Shelf{ };
+		shelf_id                                  ShownShelf{ library_shelf };
+		std::string                               ShelfProblem;
 		QLabel*                                   ContextTitle;
 		QLabel*                                   ContextMeta;
 		QLabel*                                   Status;
@@ -851,12 +857,12 @@ namespace fim::qt {
 			auto* leftLayout = new QVBoxLayout(left);
 			leftLayout->setContentsMargins(0, 0, kPaneGap, 0);
 			auto* libraryHeader = new QHBoxLayout;
-			LibraryLabel        = label("Library", left);
-			style_page_title(LibraryLabel);
-			auto* add = new quiet_button("Import…", left);
+			Shelf               = new shelf_menu(Host, Window, [this] { return shelf_choice(); }, [this](shelf_id aShelf) { leave_moved(aShelf); });
+			auto* add           = new quiet_button("Import…", left);
 			add->setObjectName("importFiles");
 			add->setToolTip("Import caption files, or media with its captions beside it");
-			libraryHeader->addWidget(LibraryLabel, 1);
+			libraryHeader->addWidget(Shelf);
+			libraryHeader->addStretch(1);
 			libraryHeader->addWidget(add);
 			leftLayout->addLayout(libraryHeader);
 			auto* sources       = new QHBoxLayout;
@@ -910,6 +916,7 @@ namespace fim::qt {
 					for (const auto& c : aP.Collections) {
 						SourceScopes->addItem(q(c.Title) + " (" + q(c.Kind) + ", " + QString::number(c.Imported) + " imported)",
 											  q(c.Id));
+						SourceScopes->setItemData(SourceScopes->count() - 1, q(c.Url), kSourceUrl);
 					}
 					auto index = SourceScopes->findData(chosen);
 					if (index < 0 && !chosen.isEmpty()) {
@@ -937,6 +944,10 @@ namespace fim::qt {
 			Library->setModel(MediaModel);
 			enable_row_accessibility(Library);
 			Library->setEditTriggers(QAbstractItemView::NoEditTriggers);
+			// Several recordings can move to another shelf together.
+			Library->setSelectionMode(QAbstractItemView::ExtendedSelection);
+			Library->setContextMenuPolicy(Qt::CustomContextMenu);
+			QObject::connect(Library, &QListView::customContextMenuRequested, Window, [this](const QPoint& aAt) { Shelf->offer_move(Library->viewport()->mapToGlobal(aAt)); });
 			Library->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 			Library->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 			Library->setResizeMode(QListView::Adjust);
@@ -979,6 +990,7 @@ namespace fim::qt {
 			ScopeLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 			style_muted(ScopeLabel);
 			auto* all = new quiet_button("Search all media", ScopeRow);
+			AllMedia  = all;
 			all->setObjectName("allMedia");
 			scopeLayout->addWidget(ScopeLabel, 1);
 			scopeLayout->addWidget(all);
@@ -1026,15 +1038,18 @@ namespace fim::qt {
 			AnyWord->setObjectName("widenAnyWord");
 			EveryMedia = new quiet_button("Search all media", NoMatchActions);
 			EveryMedia->setObjectName("widenAllMedia");
+			EveryShelf = new quiet_button("Search all shelves", NoMatchActions);
+			EveryShelf->setObjectName("widenAllShelves");
 			TryVariants = new quiet_button("Include caption variants", NoMatchActions);
 			TryVariants->setObjectName("widenVariants");
-			for (auto* choice : { AnyWord, EveryMedia, TryVariants }) {
+			for (auto* choice : { AnyWord, EveryMedia, EveryShelf, TryVariants }) {
 				widerChoices->addWidget(choice, 0, Qt::AlignHCenter);
 			}
 			emptyLayout->addWidget(NoMatchActions);
 			NoMatchActions->hide();
 			QObject::connect(AnyWord, &QPushButton::clicked, Window, [this] { Mode->setCurrentIndex(static_cast<int>(search_mode::any_word)); });
 			QObject::connect(EveryMedia, &QPushButton::clicked, all, &QPushButton::click);
+			QObject::connect(EveryShelf, &QPushButton::clicked, Window, [this] { Host.choose_shelf(all_shelves); });
 			QObject::connect(TryVariants, &QPushButton::clicked, CaptionVariants, [this] { CaptionVariants->setChecked(true); });
 			emptyLayout->addStretch(1);
 			QObject::connect(FirstImport, &QPushButton::clicked, Window, [this] { import_files(); });
@@ -1262,6 +1277,7 @@ namespace fim::qt {
 			settings->setObjectName("settingsAction");
 			settings->setMenuRole(QAction::PreferencesRole);
 			settings->setShortcut(QKeySequence("Ctrl+,"));
+			Shelf->add_to(*Window->menuBar());
 			// The same six themes the Settings window offers, one click away.
 			auto* view      = Window->menuBar()->addMenu("&View");
 			auto* themeMenu = view->addMenu("&Theme");
@@ -1355,33 +1371,30 @@ namespace fim::qt {
 					"FindInMedia 0.1\n\nLocal, timestamped search for spoken media.\nC++ and Qt.");
 			});
 			QObject::connect(all, &QPushButton::clicked, Window, [this] {
-				Scope = 0;
-				SourceScope.clear();
-				SourceScopes->setCurrentIndex(0);
-				show_scope({ });
-				Library->clearSelection();
+				clear_scope();
 				run_search();
 			});
-			QObject::connect(Library->selectionModel(), &QItemSelectionModel::currentChanged, Window,
-							 [this](const QModelIndex& aIndex) {
-								 if (Applying) {
-									 return;
-								 }
-								 if (const auto* media = MediaModel->at(aIndex.row())) {
-									 Scope = media->Id;
-									 SourceScope.clear();
-									 {
-										 QSignalBlocker block(SourceScopes);
-										 SourceScopes->setCurrentIndex(0);
-									 }
-									 show_scope(q(media->Title));
-									 if (Query->text().isEmpty()) {
-										 Host.show_context(media->Id);
-									 } else {
-										 run_search();
-									 }
-								 }
-							 });
+			QObject::connect(Library->selectionModel(), &QItemSelectionModel::selectionChanged, Window, [this] {
+				// One recording is there to read. Several are only being picked, to move together.
+				const auto picked = Library->selectionModel()->selectedRows();
+				if (Applying || picked.size() != 1) {
+					return;
+				}
+				if (const auto* media = MediaModel->at(picked.front().row()); media && media->Id != Scope) {
+					Scope = media->Id;
+					SourceScope.clear();
+					{
+						QSignalBlocker block(SourceScopes);
+						SourceScopes->setCurrentIndex(0);
+					}
+					show_scope(q(media->Title));
+					if (Query->text().isEmpty()) {
+						Host.show_context(media->Id);
+					} else {
+						run_search();
+					}
+				}
+			});
 			QObject::connect(Results->selectionModel(), &QItemSelectionModel::currentChanged, Window,
 							 [this](const QModelIndex& aIndex) {
 								 if (!Applying) {
@@ -1419,6 +1432,7 @@ namespace fim::qt {
 			}
 			bind_projections();
 			apply_settings(Host.settings());
+			show_shelves(Host.shelves());
 			Open->setEnabled(false);
 			ExportButton->setEnabled(false);
 			ExportAction->setEnabled(false);
@@ -1435,13 +1449,13 @@ namespace fim::qt {
 		{
 			QObject::connect(&Host, &host::settings_changed, Window,
 							 [this](const settings_projection& aP) { apply_settings(aP); });
+			QObject::connect(&Host, &host::shelves_changed, Window, [this](const shelves_projection& aP) { show_shelves(aP); });
 			QObject::connect(&Host, &host::library_changed, Window, [this](const library_projection& aP) {
 				Applying = true;
 				MediaModel->apply(aP.Media);
 				Applying      = false;
 				LibraryOffset = aP.Offset;
 				LibraryTotal  = aP.Total;
-				LibraryLabel->setText(aP.Total ? "Library (" + QString::number(aP.Total) + ")" : QStringLiteral("Library"));
 				PreviousLibrary->setEnabled(aP.Offset > 0);
 				NextLibrary->setEnabled(static_cast<std::int64_t>(aP.Offset) + static_cast<std::int64_t>(aP.Media.size()) < aP.Total);
 				LibraryPages->setVisible(PreviousLibrary->isEnabled() || NextLibrary->isEnabled());
@@ -1586,6 +1600,70 @@ namespace fim::qt {
 			// Preferences that cannot be written still get the theme for this session.
 			show_theme(aMode);
 		}
+		/// The shelf being shown while there are others, or null when nothing is kept apart.
+		[[nodiscard]] const shelf* apart() const
+		{
+			return Host.shelves().Shelves.size() > 1 ? Host.shelves().current() : nullptr;
+		}
+		void show_shelves(const shelves_projection& aP)
+		{
+			Shelf->present(aP);
+			if (ShownShelf != aP.Current) {
+				// The host has already searched the new shelf without the narrower scope.
+				ShownShelf = aP.Current;
+				clear_scope();
+			}
+			const auto* shelf = apart();
+			Query->setPlaceholderText(shelf ? "Search the words spoken on " + q(shelf->Name) + "…" : QStringLiteral("Search the words spoken in your media…"));
+			for (auto* wider : { AllMedia, EveryMedia }) {
+				wider->setText(shelf ? "Search this whole shelf" : "Search all media");
+			}
+			if (ShelfProblem != aP.Error) {
+				ShelfProblem   = aP.Error;
+				OperationError = !ShelfProblem.empty();
+				show_status(ShelfProblem.empty() ? "Shelves are available again" : ShelfProblem);
+			}
+			if (Query->text().isEmpty()) {
+				show_idle();
+			}
+		}
+		/// What a move would take: the recordings picked in the list, else the one being read.
+		[[nodiscard]] shelf_selection shelf_choice() const
+		{
+			shelf_selection choice;
+			for (const auto& index : Library->selectionModel()->selectedRows()) {
+				if (const auto* item = MediaModel->at(index.row())) {
+					choice.Recordings.push_back(item->SourceKey);
+					choice.Name = q(item->Title);
+				}
+			}
+			if (choice.Recordings.empty() && Context.Media.Id) {
+				choice.Recordings.push_back(Context.Media.SourceKey);
+				choice.Name = q(Context.Media.Title);
+			}
+			choice.SourceUrl  = SourceScopes->currentData(kSourceUrl).toString().toStdString();
+			choice.SourceName = SourceScopes->currentText().section(" (", 0, -2);
+			return choice;
+		}
+		/// What was moved off this shelf can no longer be the scope of a search here.
+		void leave_moved(shelf_id aShelf)
+		{
+			if (apart() && aShelf != ShownShelf && (Scope || !SourceScope.empty())) {
+				clear_scope();
+				run_search();
+			}
+		}
+		void clear_scope()
+		{
+			Scope = 0;
+			SourceScope.clear();
+			{
+				const QSignalBlocker block(SourceScopes);
+				SourceScopes->setCurrentIndex(0);
+			}
+			show_scope({ });
+			Library->clearSelection();
+		}
 		void show_scope(const QString& aName)
 		{
 			ScopeLabel->setText(aName.isEmpty() ? QString{ } : "In " + aName);
@@ -1610,26 +1688,32 @@ namespace fim::qt {
 			const bool                      scoped   = !ScopeRow->isHidden();
 			const bool                      anyWord  = several && Mode->currentIndex() != static_cast<int>(search_mode::any_word);
 			const bool                      variants = CaptionVariants->isEnabled() && !CaptionVariants->isChecked();
-			const auto                      where    = scoped ? " in " + ScopeLabel->toolTip() : QString{ };
+			const auto*                     shelf    = apart();
+			const auto                      where    = scoped ? " in " + ScopeLabel->toolTip() : shelf ? " on " + q(shelf->Name)
+																									   : QString{ };
 			say("No matches for “" + aQuery + "”" + where, (several ? "Try fewer words, or widen the search." : "Check the spelling, or try another word."));
 			EmptyActions->hide();
 			AnyWord->setVisible(anyWord);
 			EveryMedia->setVisible(scoped);
+			EveryShelf->setVisible(shelf != nullptr);
 			TryVariants->setVisible(variants);
-			NoMatchActions->setVisible(anyWord || scoped || variants);
+			NoMatchActions->setVisible(anyWord || scoped || shelf || variants);
 		}
 		/// The centre of the window while nothing is being searched.
 		void show_idle()
 		{
 			NoMatchActions->hide();
-			const auto scope = ScopeLabel->toolTip();
+			const auto  scope = ScopeLabel->toolTip();
+			const auto* shelf = apart();
 			if (LibraryTotal) {
 				say("Find anything that was said", scope.isEmpty() ? QStringLiteral("Type a word or phrase above, or choose a recording to read its transcript.") : "Searching only in " + scope + ".");
+			} else if (shelf) {
+				say("Nothing on " + q(shelf->Name) + " yet", "What you import now lands here. To bring recordings from another shelf, choose them there and use Shelf, Move to.");
 			} else {
 				say("Your library starts with a transcript", "Import VTT or SRT captions, a media file with its captions beside it, or a captioned YouTube video.");
 			}
 			const auto& jobs       = Host.imports().Jobs;
-			const bool  unfinished = !LibraryTotal && std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.State != import_state::complete; });
+			const bool  unfinished = !LibraryTotal && std::ranges::any_of(jobs, [shelf](const auto& aJob) { return aJob.State != import_state::complete && (!shelf || aJob.Shelf == shelf->Id); });
 			if (unfinished) {
 				const bool limited  = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Limited; });
 				const bool chess    = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Request.Chess; });
@@ -1878,6 +1962,11 @@ namespace fim::qt {
 				options.setInformativeText("Scan each video from start to finish for chess positions. Captions are optional.");
 				auto* check = new QCheckBox("Chess content: index board positions", &options);
 				check->setObjectName("localChess");
+				const auto* shelf = find_shelf(Host.shelves().Shelves, Host.shelves().landing());
+				check->setChecked(shelf && shelf->Chess);
+				if (apart()) {
+					options.setText("Import the selected files to " + q(shelf->Name) + "?");
+				}
 				options.setCheckBox(check);
 				if (options.exec() != QMessageBox::Ok) {
 					return;

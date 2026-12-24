@@ -1,6 +1,7 @@
 #include "fim/chess_service.hpp"
 #include "fim/chess_study.hpp"
 #include "fim/library.hpp"
+#include "fim/shelf_store.hpp"
 #include "fim/window.hpp"
 #include <QAccessible>
 #include <QAction>
@@ -15,6 +16,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QMenu>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTextEdit>
@@ -381,6 +383,69 @@ private slots:
 		button("chessFind")->click();
 		QTRY_VERIFY_WITH_TIMEOUT(button("chessFind")->isEnabled(), 5000);
 		QVERIFY(hint->isVisible() && !hint->text().contains("Same pieces only"));
+	}
+	void positions_keep_to_a_shelf()
+	{
+		QTemporaryDir directory;
+		const auto    data = directory.path().toStdString();
+		fim::run_chess_cli(data, { "import-observations", FIM_CHESS_FIXTURE });
+		fim::shelf_id chess{ };
+		{
+			fim::shelf_store store(fim::shelves_path(data));
+			chess = store.save({ 0, "Chess", "", false, 0 }).Id;
+		}
+		fim::host            host(data);
+		fim::qt::chess_study study(host);
+		study.show();
+		auto* query   = study.findChild<QLineEdit*>("chessPosition");
+		auto* scope   = study.findChild<QComboBox*>("chessScope");
+		auto* url     = study.findChild<QLineEdit*>("chessScopeUrl");
+		auto* results = study.findChild<QListView*>("chessResults");
+		auto* find    = study.findChild<QPushButton*>("chessFind");
+		auto* move    = study.findChild<QPushButton*>("chessMove");
+		QVERIFY(query && scope && url && results && find && move && move->menu());
+		QTRY_VERIFY(host.shelves().Ready);
+		QCOMPARE(scope->currentText(), QString("Shelf: Library"));
+		QVERIFY(!url->isVisible() && move->isVisible());
+		query->setText(start_fen());
+		find->click();
+		QTRY_VERIFY(find->isEnabled());
+		const auto everything = results->model()->rowCount();
+		QVERIFY(everything > 1);
+
+		// The study follows the app to another shelf, keeping the position but not half-typed changes to it.
+		query->setText("unfinished");
+		host.choose_shelf(chess);
+		QCOMPARE(scope->currentText(), QString("Shelf: Chess"));
+		QTRY_COMPARE(results->model()->rowCount(), 0);
+		QCOMPARE(query->text(), QString("unfinished"));
+		QTRY_VERIFY(find->isEnabled());
+		QVERIFY(results->viewport()->findChild<QLabel*>()->text().contains("All shelves"));
+		QVERIFY(!move->isEnabled());
+
+		// All shelves still finds it, and from there the video can move here although it has no captions.
+		query->setText(start_fen());
+		scope->setCurrentText("All shelves");
+		QVERIFY(!url->isVisible());
+		find->click();
+		QTRY_VERIFY(find->isEnabled());
+		QCOMPARE(results->model()->rowCount(), everything);
+		QVERIFY(move->isEnabled());
+		move->setFocus();
+		QTest::keyClick(move, Qt::Key_Space);
+		QCOMPARE(QApplication::activePopupWidget(), move->menu());
+		QCOMPARE(move->menu()->actions().at(1)->text(), QString("Chess"));
+		QTest::keyClick(move->menu(), Qt::Key_Down);
+		QTest::keyClick(move->menu(), Qt::Key_Down);
+		QTest::keyClick(move->menu(), Qt::Key_Return);
+		QTRY_COMPARE(fim::shelf_store(fim::shelves_path(data)).placements().size(), 1U);
+		QTRY_VERIFY(find->isEnabled());
+		scope->setCurrentText("Shelf: Chess");
+		find->click();
+		QTRY_VERIFY(find->isEnabled());
+		QCOMPARE(results->model()->rowCount(), everything);
+		host.choose_shelf(fim::library_shelf);
+		QTRY_COMPARE(results->model()->rowCount(), 0);
 	}
 	void bounded_pages()
 	{

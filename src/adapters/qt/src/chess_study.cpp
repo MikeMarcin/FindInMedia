@@ -3,6 +3,7 @@
 #include "fim/chess.hpp"
 #include "fim/chess_service.hpp"
 #include "fim/models.hpp"
+#include "fim/shelf_menu.hpp"
 #include "fim/ui_kit.hpp"
 #include "fim/youtube_dialog.hpp"
 #include <QAbstractListModel>
@@ -17,12 +18,15 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QLocale>
+#include <QMenu>
 #include <QPushButton>
 #include <QSplitter>
 #include <QTextEdit>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <array>
 #include <map>
+#include <utility>
 
 namespace fim::qt {
 	namespace {
@@ -167,13 +171,15 @@ namespace fim::qt {
 		QTextEdit*                                  Details;
 		QLabel *                                    Status, *Coverage, *Hint;
 		QWidget*                                    Tools;
-		quiet_button *                              Find, *Review, *Refresh, *Previous, *Next, *Open, *Correct, *Cancel;
+		quiet_button *                              Find, *Review, *Refresh, *Previous, *Next, *Open, *Correct, *Cancel, *Move;
 		std::vector<quiet_button*>                  Commands;
 		std::vector<std::string>                    PageArgs;
 		std::vector<QString>                        Cursors{ QString{ } };
 		QString                                     NextCursor, WantedId, WantedObservation;
 		std::string                                 RequestedCommand;
 		bool                                        Reviewing{ }, Busy{ }, CurrentReview{ };
+		shelf_id                                    ShownShelf{ all_shelves };
+		bool                                        Outdated{ }; ///< The rows are from before a change of shelf.
 		static constexpr std::array<const char*, 6> fields{
 			"placement", "side_to_move", "castling", "en_passant", "halfmove_clock", "fullmove_number"
 		};
@@ -232,6 +238,8 @@ namespace fim::qt {
 			Scope->setObjectName("chessScope");
 			Scope->setAccessibleName("Retained chess source scope");
 			Scope->addItem("All indexed videos", "");
+			Scope->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+			Scope->setMaximumWidth(280);
 			Scope->addItem("One video", "video");
 			Scope->addItem("One playlist", "playlist");
 			Scope->addItem("One channel", "channel");
@@ -249,7 +257,8 @@ namespace fim::qt {
 			layout->addLayout(scopeRow);
 			ScopeUrl->hide();
 			QObject::connect(Scope, &QComboBox::currentIndexChanged, Window, [this] {
-				ScopeUrl->setVisible(Scope->currentIndex() != 0);
+				const auto kind = Scope->currentData().toString();
+				ScopeUrl->setVisible(!kind.isEmpty() && kind != "shelf");
 				if (ScopeUrl->isVisible()) {
 					ScopeUrl->setFocus();
 				}
@@ -327,6 +336,16 @@ namespace fim::qt {
 								 r.value("anchor_ms").toInteger());
 			});
 			Refresh       = button("Refresh", "chessRefresh", actions, [this] { request_page(); });
+			Move          = new quiet_button("Move to", Window);
+			Move->setObjectName("chessMove");
+			Move->setAccessibleName("Move this video to another shelf");
+			Move->setAutoDefault(false);
+			actions->addWidget(Move);
+			auto* shelves = new QMenu(Move);
+			Move->setMenu(shelves);
+			QObject::connect(shelves, &QMenu::aboutToShow, Window, [this, shelves] {
+				fill_move_menu(*shelves, Host, Window, { address(selected()) }, Scope->currentData() == "shelf" ? ShownShelf : all_shelves, [this](shelf_id) { Outdated = true; });
+			});
 			actions->addStretch();
 			Previous = button("Previous page", "chessPrevious", actions, [this] {
 				Cursors.pop_back();
@@ -377,8 +396,62 @@ namespace fim::qt {
 							 [this](const auto& aC) { complete(aC); });
 			QObject::connect(&Host, &host::operation_changed, Window,
 							 [this](const auto& aP) { Status->setText(q(aP.Message)); });
+			QObject::connect(&Host, &host::shelves_changed, Window, [this](const shelves_projection& aP) { show_shelves(aP); });
+			show_shelves(Host.shelves());
 			set_busy(false);
 			Query->setFocus();
+		}
+		/// The video a row was read from, as an import names it.
+		static std::string address(const QJsonObject& aRow)
+		{
+			const auto online = aRow.value("canonical_url").toString();
+			return (online.isEmpty() ? aRow.value("playback_uri").toString() : online).toStdString();
+		}
+		/// Offers the current shelf ahead of everything, and follows it when the main window moves to another.
+		void show_shelves(const shelves_projection& aP)
+		{
+			const auto* shelf = aP.Shelves.size() > 1 ? aP.current() : nullptr;
+			const auto  shown = shelf ? shelf->Id : all_shelves;
+			auto        index = Scope->findData("shelf");
+			const bool  moved = shown != ShownShelf;
+			ShownShelf        = shown;
+			if (!shelf && index >= 0) {
+				Scope->removeItem(index);
+			} else if (shelf && index < 0) {
+				const bool everywhere = Scope->currentData().toString().isEmpty();
+				index                 = 0;
+				Scope->insertItem(index, QString{ }, "shelf");
+				if (everywhere) {
+					Scope->setCurrentIndex(0);
+				}
+			}
+			if (shelf) {
+				Scope->setItemText(index, "Shelf: " + q(shelf->Name));
+			}
+			Scope->setItemText(Scope->findData(""), aP.Shelves.size() > 1 ? "All shelves" : "All indexed videos");
+			Move->setVisible(aP.Shelves.size() > 1);
+			Outdated = Outdated || moved;
+			renew();
+		}
+		/// Repeats the last search once its rows no longer belong to the shelf named above them. What is typed since stays typed.
+		void renew()
+		{
+			if (Busy || !std::exchange(Outdated, false) || Reviewing || PageArgs.empty()) {
+				return;
+			}
+			if (const auto shelf = std::ranges::find(PageArgs, "--shelf"); shelf != PageArgs.end()) {
+				PageArgs.erase(shelf, shelf + 2);
+			}
+			add_shelf();
+			Cursors = { QString{ } };
+			request_page();
+		}
+		void add_shelf()
+		{
+			if (const auto* shelf = Host.shelves().current(); shelf && Scope->currentData() == "shelf") {
+				PageArgs.emplace_back("--shelf");
+				PageArgs.push_back(shelf->Name);
+			}
 		}
 		QLineEdit* line(const char* aName, const char* aAccessible, int aCap)
 		{
@@ -433,6 +506,7 @@ namespace fim::qt {
 			Correct->setEnabled(!aValue && Reviewing && CurrentReview && selected().contains("base_revision"));
 			Correct->setToolTip(Correct->isEnabled() ? "Record the right value for a field the recognizer got wrong" : "Choose Review selected first");
 			Refresh->setEnabled(!aValue && !PageArgs.empty());
+			Move->setEnabled(!aValue && !address(selected()).empty());
 		}
 		void request(std::vector<std::string> aArgs, bool aKeepIdentity = false)
 		{
@@ -482,7 +556,9 @@ namespace fim::qt {
 				PageArgs.emplace_back("--fen");
 				PageArgs.push_back(Query->text().toStdString());
 			}
-			if (!Scope->currentData().toString().isEmpty()) {
+			if (Scope->currentData() == "shelf") {
+				add_shelf();
+			} else if (!Scope->currentData().toString().isEmpty()) {
 				PageArgs.push_back("--scope-" + Scope->currentData().toString().toStdString());
 				PageArgs.push_back(ScopeUrl->text().toStdString());
 			}
@@ -514,11 +590,16 @@ namespace fim::qt {
 			if (mode == "related") {
 				return "No indexed position carries this tag.";
 			}
-			return mode == "placement" ? "No indexed video shows this board." : "No indexed video shows this position.\n\nSame pieces only finds more, because it ignores whose move it is.";
+			const auto wider = Scope->currentData() == "shelf" ? QStringLiteral("\n\nOther shelves were not searched. Choose All shelves to include them.") : QString{ };
+			return (mode == "placement" ? "No indexed video shows this board." : "No indexed video shows this position.\n\nSame pieces only finds more, because it ignores whose move it is.") + wider;
 		}
 		void complete(const chess_completion& aC)
 		{
 			set_busy(false);
+			if (Outdated && RequestedCommand == "query") {
+				renew();
+				return;
+			}
 			if (!aC.Error.empty()) {
 				CurrentReview = false;
 				// Only a request that writes can leave anyone wondering what it left behind.
@@ -599,7 +680,7 @@ namespace fim::qt {
 				}
 			}
 			if (o.value("scope_status") == "missing_indexed_coverage") {
-				note += "\nNo indexed coverage for this source.";
+				note += PageArgs.end() != std::ranges::find(PageArgs, "--shelf") ? "\nNo video on this shelf has indexed positions." : "\nNo indexed coverage for this source.";
 			}
 			Coverage->setText(note);
 			Hint->setText(no_rows_text());

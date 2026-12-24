@@ -232,6 +232,10 @@ namespace fim {
 						emit aHost.operation_changed({ state.busy(), false, outcome.Message });
 					}
 					state.refresh();
+					if ((outcome.Made || left) && state.LastQuery.empty()) {
+						// The transcript shown belongs to the shelf before this one.
+						aHost.search({ }, state.LastMode);
+					}
 				});
 			});
 			if (!accepted) {
@@ -632,7 +636,7 @@ namespace fim {
 			}
 		});
 	}
-	std::string host::save_shelf(shelf aShelf)
+	std::string host::save_shelf(shelf aShelf, const std::vector<std::string>& aRecordings)
 	{
 		try {
 			if (!Impl->Shelves.Ready || !Impl->Shelves.Error.empty()) {
@@ -642,11 +646,16 @@ namespace fim {
 		} catch (const error& problem) {
 			return problem.what();
 		}
-		Impl->change_shelves([shelf = std::move(aShelf)](shelf_store& aStore) -> impl::shelves_outcome {
+		std::set<std::string> recordings;
+		for (const auto& source : aRecordings) {
+			recordings.insert(recording_of(source));
+		}
+		Impl->change_shelves([shelf = std::move(aShelf), recordings = std::vector(recordings.begin(), recordings.end())](shelf_store& aStore) -> impl::shelves_outcome {
 			const auto saved = aStore.save(shelf);
 			if (shelf.Id) {
 				return { "Saved shelf " + saved.Name, { }, { } };
 			}
+			aStore.move(recordings, saved.Id);
 			aStore.choose(saved.Id);
 			return { "Made shelf " + saved.Name + ". Imports land here while you are on it.", saved, { } };
 		});

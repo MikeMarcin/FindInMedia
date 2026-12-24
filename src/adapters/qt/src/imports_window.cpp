@@ -391,7 +391,7 @@ namespace fim::qt {
 					return;
 				}
 				auto urls = job->timed_out_videos();
-				if (!urls.empty() && Host.import_collection(job->Current.Page, std::move(urls), job->Current.Language, false, false, true)) {
+				if (!urls.empty() && Host.import_collection(job->Current.Page, std::move(urls), job->Current.Language, false, false, true, false, job->Shelf)) {
 					Selected = jobs.back().Id;
 					present(Host.imports());
 				}
@@ -584,6 +584,10 @@ namespace fim::qt {
 				if (request.Chess) {
 					info << tr("Chess");
 				}
+			}
+			const auto& shelves = Host.shelves().Shelves;
+			if (const auto* shelf = find_shelf(shelves, aJob.Shelf); shelves.size() > 1 && shelf && !aJob.Compact) {
+				info << tr("On %1").arg(q(shelf->Name));
 			}
 			Meta->setText(info.join(", "));
 			const auto message = q(aJob.Message);

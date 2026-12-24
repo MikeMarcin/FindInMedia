@@ -28,6 +28,8 @@ namespace fim::qt {
 	namespace {
 
 		constexpr int    kLabelColumnWidth = 190;
+		constexpr int    kComboLead        = 12; ///< Room before a combo's text.
+		constexpr int    kComboTrail       = 26; ///< Room after it, for the chevron.
 		constexpr int    kMenuMarkWidth    = 14;
 		constexpr int    kTileGap          = 14;
 		constexpr int    kTileNameGap      = 6;
@@ -482,7 +484,14 @@ namespace fim::qt {
 
 	QSize quiet_combo::sizeHint() const
 	{
-		return { QComboBox::sizeHint().width(), std::max(fontMetrics().height() + 10, kControlHeight) };
+		int width = QComboBox::sizeHint().width();
+		if (sizeAdjustPolicy() != AdjustToMinimumContentsLengthWithIcon) {
+			// The style leaves room for its own frame, which is narrower than the insets painted here.
+			for (int row = 0; row < count(); ++row) {
+				width = std::max(width, fontMetrics().horizontalAdvance(itemText(row)) + kComboLead + kComboTrail + 2);
+			}
+		}
+		return { width, std::max(fontMetrics().height() + 10, kControlHeight) };
 	}
 
 	QSize quiet_combo::minimumSizeHint() const
@@ -506,7 +515,7 @@ namespace fim::qt {
 			painter.setBrush(Qt::NoBrush);
 			painter.drawRoundedRect(QRectF(rect()).adjusted(2.0, 2.0, -2.0, -2.0), kChipRadius - 1.5, kChipRadius - 1.5);
 		}
-		const QRect words = QStyle::visualRect(layoutDirection(), rect(), rect().adjusted(12, 0, -26, 0));
+		const QRect words = QStyle::visualRect(layoutDirection(), rect(), rect().adjusted(kComboLead, 0, -kComboTrail, 0));
 		painter.setPen(text);
 		painter.drawText(words, static_cast<int>(Qt::AlignVCenter | Qt::AlignLeading) | Qt::TextSingleLine, fontMetrics().elidedText(currentText(), Qt::ElideRight, words.width()));
 		paint_chevron(painter, QPointF(layoutDirection() == Qt::RightToLeft ? 14.0 : width() - 14.0, (height() / 2.0) + 2.0), text);

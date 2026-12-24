@@ -31,6 +31,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -1252,6 +1253,16 @@ private slots:
 		host.move_source(playlist.Source.Url, golf);
 		QTRY_COMPARE(fim::find_shelf(host.shelves().Shelves, golf)->Items, 2);
 		QCOMPARE(fim::shelf_store(file).remembered(playlist.Source.Url), golf);
+		QCOMPARE(host.shelves().Current, fim::library_shelf);
+		{
+			fim::qt::you_tube_dialog dialog(host, "en");
+			dialog.show();
+			auto* shelf = dialog.findChild<QComboBox*>("youtubeShelf");
+			QCOMPARE(shelf->currentText(), QString("Library"));
+			dialog.findChild<QLineEdit*>("youtubeUrl")->setText(QString::fromStdString(playlist.Source.Url));
+			dialog.findChild<QPushButton*>("youtubeDiscover")->click();
+			QTRY_COMPARE(shelf->currentText(), QString("Golf"));
+		}
 
 		// Files imported while every shelf shows go to Library; deleting a shelf returns its recordings there.
 		host.choose_shelf(fim::all_shelves);
@@ -1264,6 +1275,211 @@ private slots:
 		QCOMPARE(host.shelves().Current, fim::library_shelf);
 		QTRY_COMPARE(fim::find_shelf(host.shelves().Shelves, fim::library_shelf)->Items, 4);
 		QTRY_COMPARE(listed(), 4);
+	}
+	void shelves_by_keyboard()
+	{
+		QTemporaryDir directory;
+		{
+			fim::library library(directory.filePath("library.sqlite3").toStdString());
+			library.import_track({ "/rook.vtt", "Rook endings", "" }, { { { 0, 0, 1000, "keep the tempo and the rook" } }, { } });
+			library.import_track({ "/pawn.vtt", "Pawn endings", "" }, { { { 0, 0, 1000, "lose a tempo here" } }, { } });
+			library.import_track({ "/swing.vtt", "Swing", "" }, { { { 0, 0, 1000, "the swing has a tempo" } }, { } });
+		}
+		fim::host       host(directory.path().toStdString());
+		fim::qt::window window(host);
+		window.resize(1240, 800);
+		window.show();
+		window.activateWindow();
+		QTRY_VERIFY(host.settings().Ready && host.shelves().Ready);
+		auto* heading    = window.findChild<QPushButton*>("shelfMenu");
+		auto* library    = window.findChild<QListView*>("library");
+		auto* query      = window.findChild<QLineEdit*>("search");
+		auto* results    = window.findChild<QListView*>("results");
+		auto* empty      = window.findChild<QLabel*>("emptyTitle");
+		auto* everywhere = window.findChild<QPushButton*>("widenAllShelves");
+		auto* scoped     = window.findChild<QPushButton*>("allMedia");
+		QVERIFY(heading && library && query && results && empty && everywhere && scoped);
+		QTRY_COMPARE(library->model()->rowCount(), 3);
+		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Library, 3 transcripts"));
+		// Runs once the named dialog is up, since showing it does not return until it closes.
+		const auto in_dialog = [&window](const char* aName, auto aAct) {
+			auto* poll = new QTimer(&window);
+			connect(poll, &QTimer::timeout, &window, [&window, poll, aName, aAct] {
+				if (auto* dialog = window.findChild<QDialog*>(aName); dialog && dialog->isActiveWindow()) {
+					poll->deleteLater();
+					poll->stop();
+					aAct(*dialog);
+				}
+			});
+			poll->start(10);
+		};
+		// The offscreen platform leaves no window active once a dialog closes; a desktop returns to this one.
+		const auto press = [&window](Qt::Key aKey, Qt::KeyboardModifiers aModifiers) {
+			window.activateWindow();
+			QTRY_VERIFY(window.isActiveWindow());
+			QTest::keyClick(&window, aKey, aModifiers);
+			QTest::keyRelease(&window, Qt::Key_Control); // Letting go of the modifier is an event of its own.
+		};
+		const auto open_menu = [&] {
+			heading->setFocus();
+			QTest::keyClick(heading, Qt::Key_Space);
+			return qobject_cast<QMenu*>(QApplication::activePopupWidget());
+		};
+		// Arrow keys reach every command. macOS has no menu mnemonics.
+		const auto walk_to = [](QMenu* aMenu, const char* aName) {
+			for (int step = 0; step < 20; ++step) {
+				QTest::keyClick(aMenu, Qt::Key_Down);
+				const auto* action = aMenu->activeAction();
+				if (action && (action->objectName() == aName || (action->menu() && action->menu()->objectName() == aName))) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// Pick two recordings, open Move to and make a shelf for them, all from the keyboard.
+		library->setFocus();
+		library->setCurrentIndex(library->model()->index(0, 0));
+		QTest::keyClick(library, Qt::Key_Down, Qt::ShiftModifier);
+		QCOMPARE(library->selectionModel()->selectedRows().size(), 2);
+		auto* menu = open_menu();
+		QVERIFY(menu);
+		bool made{ };
+		in_dialog("shelfEditor", [&made](QDialog& aDialog) {
+			auto* name = aDialog.findChild<QLineEdit*>("shelfName");
+			QVERIFY(name && name->hasFocus());
+			QCOMPARE(name->accessibleName(), QString("Shelf name"));
+			QVERIFY(!aDialog.findChild<QLineEdit*>("shelfLanguage")->accessibleName().isEmpty());
+			QTest::keyClicks(name, "Chess");
+			QTest::keyClick(name, Qt::Key_Return);
+			made = !aDialog.isVisible();
+		});
+		QVERIFY(walk_to(menu, "moveToShelf"));
+		QTest::keyClick(menu, Qt::Key_Right);
+		QTRY_VERIFY(QApplication::activePopupWidget() != menu);
+		auto* targets = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+		QVERIFY(targets);
+		QVERIFY(targets->title().contains("2 recordings"));
+		QTest::keyClick(targets, Qt::Key_Return);
+		QVERIFY(made);
+		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Chess, 2 transcripts"));
+		QTRY_COMPARE(library->model()->rowCount(), 2);
+
+		// One word on both shelves: each shows its own, All shelves shows both, and the word stays typed.
+		query->setText("tempo");
+		QTest::keyClick(query, Qt::Key_Return);
+		QTRY_COMPARE(results->model()->rowCount(), 2);
+		press(Qt::Key_1, Qt::ControlModifier);
+		QTRY_COMPARE(results->model()->rowCount(), 1);
+		QCOMPARE(heading->accessibleName(), QString("Shelf: Library, 1 transcript"));
+		QTRY_COMPARE(library->model()->rowCount(), 1);
+		press(Qt::Key_0, Qt::ControlModifier);
+		QTRY_COMPARE(results->model()->rowCount(), 3);
+		QCOMPARE(heading->accessibleName(), QString("Shelf: All shelves, 3 transcripts"));
+		QCOMPARE(query->text(), QString("tempo"));
+
+		// Changing shelf drops a narrower scope.
+		QTRY_COMPARE(library->model()->rowCount(), 3);
+		library->setCurrentIndex(library->model()->index(2, 0));
+		QTRY_COMPARE(results->model()->rowCount(), 1);
+		QVERIFY(scoped->isVisible());
+		press(Qt::Key_2, Qt::ControlModifier);
+		QVERIFY(!scoped->isVisible());
+		QTRY_COMPARE(results->model()->rowCount(), 2);
+
+		// A search that finds nothing here says where it looked and offers the other shelves.
+		query->setText("swing");
+		QTest::keyClick(query, Qt::Key_Return);
+		QTRY_COMPARE(empty->text(), QString("No matches for “swing” on Chess"));
+		QVERIFY(everywhere->isVisible());
+		everywhere->setFocus();
+		QTest::keyClick(everywhere, Qt::Key_Space);
+		QTRY_COMPARE(results->model()->rowCount(), 1);
+		QCOMPARE(host.shelves().Current, fim::all_shelves);
+
+		// A new shelf with habits. A name in use is refused in place.
+		query->clear();
+		bool refused{ };
+		in_dialog("shelfEditor", [&refused](QDialog& aDialog) {
+			auto* name    = aDialog.findChild<QLineEdit*>("shelfName");
+			auto* problem = aDialog.findChild<QLabel*>("shelfProblem");
+			QTest::keyClicks(name, "chess");
+			QTest::keyClick(name, Qt::Key_Return);
+			refused = aDialog.isVisible() && problem->isVisible() && problem->text().contains("already");
+			name->selectAll();
+			QTest::keyClicks(name, "Golf");
+			QTest::keyClicks(aDialog.findChild<QLineEdit*>("shelfLanguage"), "de");
+			QTest::keyClick(aDialog.findChild<QCheckBox*>("shelfChess"), Qt::Key_Space);
+			QTest::keyClick(name, Qt::Key_Return);
+		});
+		press(Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier);
+		QVERIFY(refused);
+		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Golf, 0 transcripts"));
+		QTRY_COMPARE(empty->text(), QString("Nothing on Golf yet"));
+
+		// Importing here starts from the shelf's habits. Another shelf brings its own, but not over what was typed.
+		bool offered{ };
+		in_dialog("youtubeImport", [&offered](QDialog& aDialog) {
+			auto*      shelf    = aDialog.findChild<QComboBox*>("youtubeShelf");
+			auto*      language = aDialog.findChild<QLineEdit*>("captionLanguage");
+			auto*      chess    = aDialog.findChild<QCheckBox*>("youtubeChess");
+			const auto done     = qScopeGuard([&aDialog] { aDialog.reject(); });
+			QVERIFY(shelf && shelf->isVisible() && !shelf->accessibleName().isEmpty());
+			QCOMPARE(shelf->currentText(), QString("Golf"));
+			QCOMPARE(language->text(), QString("de"));
+			QVERIFY(chess->isChecked());
+			shelf->setCurrentText("Chess");
+			QCOMPARE(language->text(), QString("en"));
+			QVERIFY(!chess->isChecked());
+			language->selectAll();
+			QTest::keyClicks(language, "fr");
+			shelf->setCurrentText("Golf");
+			QCOMPARE(language->text(), QString("fr"));
+			offered = true;
+		});
+		window.findChild<QAction*>("youtubeImportAction")->trigger();
+		QVERIFY(offered);
+
+		// Rename from the menu.
+		menu = open_menu();
+		in_dialog("shelfEditor", [](QDialog& aDialog) {
+			auto* name = aDialog.findChild<QLineEdit*>("shelfName");
+			QCOMPARE(name->text(), QString("Golf"));
+			QVERIFY(aDialog.findChild<QCheckBox*>("shelfChess")->isChecked());
+			QTest::keyClicks(name, "Golf & swing");
+			QTest::keyClick(name, Qt::Key_Return);
+		});
+		QVERIFY(walk_to(menu, "shelfSettingsAction"));
+		QTest::keyClick(menu, Qt::Key_Return);
+		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Golf & swing, 0 transcripts"));
+		QVERIFY(heading->text().contains("&&"));
+
+		// Deleting asks first, and Return does not delete. The recordings return to Library.
+		press(Qt::Key_2, Qt::ControlModifier);
+		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Chess, 2 transcripts"));
+		menu = open_menu();
+		in_dialog("deleteShelf", [](QDialog& aDialog) { QTest::keyClick(&aDialog, Qt::Key_Return); });
+		QVERIFY(walk_to(menu, "deleteShelfAction"));
+		QTest::keyClick(menu, Qt::Key_Return);
+		QTest::qWait(50);
+		QCOMPARE(host.shelves().Shelves.size(), 3U);
+		menu = open_menu();
+		in_dialog("deleteShelf", [](QDialog& aDialog) {
+			for (auto* button : aDialog.findChildren<QPushButton*>()) {
+				if (button->text() == "Delete shelf") {
+					button->setFocus();
+					QTest::keyClick(button, Qt::Key_Space);
+					return;
+				}
+			}
+			QFAIL("No delete button");
+		});
+		QVERIFY(walk_to(menu, "deleteShelfAction"));
+		QTest::keyClick(menu, Qt::Key_Return);
+		QTRY_COMPARE(host.shelves().Shelves.size(), 2U);
+		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Library, 3 transcripts"));
+		QTRY_COMPARE(library->model()->rowCount(), 3);
+		QVERIFY(!window.findChild<QAction*>("deleteShelfAction")->isEnabled());
 	}
 	void reading_shelves_creates_nothing()
 	{

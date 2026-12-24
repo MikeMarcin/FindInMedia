@@ -48,7 +48,32 @@ search.
 From the search field, Down moves into the results, Return plays the selected
 moment, and Up from the first result or Esc goes back to your words. A search that
 finds nothing says where it looked and offers the ways to widen it that apply: any
-of the words, all media, or caption variants.
+of the words, all media, all shelves, or caption variants.
+
+### Shelves
+
+Keep subjects apart with shelves, such as Chess, Golf and Programming. The button
+above the library names the shelf you are on. Its menu, also in the menu bar as
+**Shelf**, switches shelves and makes, changes or deletes them. While you are on a
+shelf, the library, searches, YouTube sources and Chess study cover only that shelf.
+**All shelves** shows everything. Cmd+1 to Cmd+9 switch shelves and Cmd+0 shows them
+all (Ctrl on other platforms).
+
+A recording is on one shelf, together with its captions in every language and its
+chess positions. Everything starts on **Library**. To move recordings, select them in
+the library and choose **Shelf ▸ Move**, or right-click them. With a YouTube source
+selected you can move everything imported from it. Deleting a shelf returns its
+recordings to Library.
+
+Imports land on the shelf they were started from, even if you switch or restart
+before they run. From All shelves they land on Library. An import never takes a
+recording off another shelf you made, and its message says how many stayed there.
+Each shelf can set a caption language and whether chess analysis starts ticked. The
+YouTube dialog proposes the shelf a channel or playlist last used.
+
+Shelves are kept in `shelves.sqlite` beside the library, made with your first shelf.
+If that file is damaged or from a newer version, the app says so, leaves it alone and
+shows every recording.
 
 Drag the dividers to resize the three panes. The window reopens at the size and
 pane widths you left, kept in `window.ini` beside the library. **View ▸ Reset
@@ -152,6 +177,9 @@ build/dev/fim --data-dir build/example-library import tests/fixtures/simple.vtt 
 build/dev/fim --data-dir build/example-library search "rollback networking" --phrase
 build/dev/fim --data-dir build/example-library list
 build/dev/fim --data-dir build/example-library transcript 1 --format vtt
+build/dev/fim --data-dir build/example-library shelves --add Golf
+build/dev/fim --data-dir build/example-library import swing.vtt --shelf Golf
+build/dev/fim --data-dir build/example-library search tempo --shelf Golf
 build/dev/fim --data-dir build/example-library doctor
 ```
 

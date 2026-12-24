@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
+#include <QMenu>
 #include <QPixmap>
 #include <QPushButton>
 #include <QTimer>
@@ -113,6 +114,21 @@ int main(int aArgc, char** aArgv)
 		search->setText("bishop nowhere");
 		pump(900);
 		ok = save(window, outDir, "fim-" + id + "-no-matches") && ok;
+
+		// The shelf menu under the library's heading, and the editor behind New shelf.
+		if (auto* shelf = window.findChild<QPushButton*>("shelfMenu")) {
+			shelf->menu()->popup(QPoint(0, 0));
+			pump(200);
+			ok = save(*shelf->menu(), outDir, "fim-" + id + "-shelf-menu") && ok;
+			shelf->menu()->close();
+			QTimer::singleShot(300, &window, [&] {
+				if (auto* dialog = window.findChild<QDialog*>("shelfEditor")) {
+					ok = save(*dialog, outDir, "fim-" + id + "-shelf-editor") && ok;
+					dialog->reject();
+				}
+			});
+			window.findChild<QAction*>("newShelfAction")->trigger();
+		}
 
 		// The windows behind the library's buttons. The YouTube dialog is modal, so a timer takes its picture.
 		for (const auto& [action, dialogName] : { std::pair{ "showImportsAction", "importsWindow" }, std::pair{ "chessStudyAction", "chessStudy" } }) {

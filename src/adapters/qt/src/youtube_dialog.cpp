@@ -2,6 +2,7 @@
 #include "fim/accessibility.hpp"
 #include "fim/ui_kit.hpp"
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -65,7 +66,10 @@ namespace fim::qt {
 		QLineEdit *                      Url, *Language;
 		QCheckBox *                      Playlist, *Refresh;
 		QCheckBox *                      All, *Chess, *Tabs, *SelectPage;
-		QLabel*                          ChessHint;
+		QLabel *                         ChessHint, *ShelfLabel;
+		QComboBox*                       Shelf;
+		QString                          UsualLanguage;
+		bool                             ShelfChosen{ }, ChessChosen{ };
 		QHBoxLayout*                     Navigation;
 		QPushButton *                    Discover, *Previous, *Next, *Browse, *Import, *Stop;
 		QTreeWidget*                     Entries;
@@ -128,6 +132,26 @@ namespace fim::qt {
 			options->setContentsMargins(0, 0, 0, 0);
 			auto* captions = new QHBoxLayout;
 			Language->setMaximumWidth(Language->fontMetrics().horizontalAdvance("zh-Hant-TW    "));
+			// The shelf comes first because it decides what the rest starts from. With one shelf there is nothing to choose.
+			UsualLanguage = q(aLanguageValue);
+			Shelf         = new quiet_combo(Options);
+			Shelf->setObjectName("youtubeShelf");
+			Shelf->setAccessibleName(tr("Shelf these videos land on"));
+			enable_row_accessibility(Shelf->view());
+			for (const auto& shelf : Host.shelves().Shelves) {
+				Shelf->addItem(q(shelf.Name), QVariant::fromValue<qlonglong>(shelf.Id));
+			}
+			ShelfLabel = label(tr("Shelf"), Options);
+			ShelfLabel->setBuddy(Shelf);
+			captions->addWidget(ShelfLabel);
+			Shelf->setMaximumWidth(220);
+			captions->addWidget(Shelf);
+			captions->addSpacing(Shelf->count() > 1 ? kRowInset : 0);
+			ShelfLabel->setVisible(Shelf->count() > 1);
+			Shelf->setVisible(Shelf->count() > 1);
+			QObject::connect(Shelf, &QComboBox::activated, &Dialog, [this] { ShelfChosen = true; });
+			QObject::connect(Shelf, &QComboBox::currentIndexChanged, &Dialog, [this] { follow_shelf(); });
+			QObject::connect(Chess, &QCheckBox::clicked, &Dialog, [this] { ChessChosen = true; });
 			auto* languageLabel = label(tr("Caption language"), Options);
 			languageLabel->setBuddy(Language);
 			captions->addWidget(languageLabel);
@@ -249,6 +273,8 @@ namespace fim::qt {
 			QObject::connect(Url, &QLineEdit::textChanged, &Dialog, reset);
 			QObject::connect(Playlist, &QCheckBox::toggled, &Dialog, reset);
 			QObject::connect(Chess, &QCheckBox::toggled, ChessHint, &QLabel::setVisible);
+			propose_shelf(Host.shelves().landing());
+			follow_shelf();
 			QObject::connect(SelectPage, &QCheckBox::clicked, &Dialog, [this](bool aChecked) {
 				const QSignalBlocker blocker(Entries);
 				for (int n = 0; n < Entries->topLevelItemCount(); ++n) {
@@ -295,6 +321,7 @@ namespace fim::qt {
 				Page = aP.Page;
 				All->setChecked(false);
 				show_page(Page);
+				propose_shelf(aP.Shelf.value_or(Host.shelves().landing()));
 				if (!aP.Error.empty()) {
 					Explanation->setText(q(aP.Error));
 				} else if (Page.Source.Kind == source_kind::channel_playlists) {
@@ -332,6 +359,27 @@ namespace fim::qt {
 			QObject::connect(&Dialog, &QDialog::finished, &Dialog,
 							 [this] { if (Discovering) { Host.cancel_source_discovery(); } });
 			refresh();
+		}
+		/// Offers a shelf until a person picks one.
+		void propose_shelf(shelf_id aShelf)
+		{
+			if (const auto index = Shelf->findData(QVariant::fromValue<qlonglong>(aShelf)); !ShelfChosen && index >= 0) {
+				Shelf->setCurrentIndex(index);
+			}
+		}
+		/// A shelf brings its language and chess choice, except where a person has already decided.
+		void follow_shelf()
+		{
+			const auto* shelf = find_shelf(Host.shelves().Shelves, Shelf->currentData().toLongLong());
+			if (!shelf) {
+				return;
+			}
+			if (!Language->isModified()) {
+				Language->setText(shelf->CaptionLanguage.empty() ? UsualLanguage : q(shelf->CaptionLanguage));
+			}
+			if (!ChessChosen) {
+				Chess->setChecked(shelf->Chess);
+			}
 		}
 		void show_page(const source_page& aPage)
 		{
@@ -451,6 +499,7 @@ namespace fim::qt {
 			Tabs->setEnabled(idle);
 			Chess->setEnabled(idle);
 			Language->setEnabled(idle);
+			Shelf->setEnabled(idle);
 			Playlist->setEnabled(idle);
 			Refresh->setEnabled(idle);
 			PageProgress->setVisible(Discovering);
@@ -481,14 +530,15 @@ namespace fim::qt {
 			if (Discovering) {
 				return;
 			}
-			const auto language = Language->text().trimmed().toStdString();
+			const auto     language = Language->text().trimmed().toStdString();
+			const shelf_id shelf    = Shelf->currentData().toLongLong();
 			if (!valid_caption_language(language)) {
 				Explanation->setText(tr("Enter a caption language such as en or zh-Hant."));
 				Language->setFocus();
 				return;
 			}
 			if (Scope->currentIndex() == 1) {
-				if (Import->isEnabled() && Host.import_channels(ChannelSources, language, Refresh->isChecked(), Chess->isChecked(), Tabs->isChecked())) {
+				if (Import->isEnabled() && Host.import_channels(ChannelSources, language, Refresh->isChecked(), Chess->isChecked(), Tabs->isChecked(), shelf)) {
 					Dialog.accept();
 				} else {
 					Explanation->setText(tr("Too many imports. Remove paused entries in Imports or add fewer channels."));
@@ -509,7 +559,7 @@ namespace fim::qt {
 					return;
 				}
 			}
-			if (Host.import_collection(Page, std::move(selected), language, Refresh->isChecked(), all, Chess->isChecked(), Tabs->isVisible() && Tabs->isChecked())) {
+			if (Host.import_collection(Page, std::move(selected), language, Refresh->isChecked(), all, Chess->isChecked(), Tabs->isVisible() && Tabs->isChecked(), shelf)) {
 				Dialog.accept();
 			} else {
 				Explanation->setText(tr("The queue is full. Remove a paused entry in Imports and try again."));
