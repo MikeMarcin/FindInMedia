@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0048"
 title: "Return every moment, where the words are said together"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0047"]
 depends_on: ["FIM-0047"]
 closeout_for: ["RFC-FIM-0047"]
