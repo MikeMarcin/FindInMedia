@@ -1,7 +1,7 @@
 ---
 id: "RFC-FIM-0047"
 title: "Find every moment"
-status: "Proposed"
+status: "Auto-Verified"
 metadata: {"milestone_plan":{"id":"every-moment","path":"docs/rfcs/plans/every-moment/milestone-plan.json"}}
 ---
 
