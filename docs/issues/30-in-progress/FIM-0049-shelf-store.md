@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0049"
 title: "Keep recordings on shelves"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0049"]
 depends_on: []
 metadata: {"milestone_plan":{"id":"shelves","path":"docs/rfcs/plans/shelves/milestone-plan.json"}}
