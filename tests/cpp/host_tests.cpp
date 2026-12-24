@@ -1238,15 +1238,21 @@ private slots:
 		// The list, a search and the sources follow the shelf, and All shelves shows everything.
 		const auto listed = [&] { return lists.isEmpty() ? std::int64_t{ -1 } : lists.last().front().value<fim::library_projection>().Total; };
 		const auto found  = [&] { return searches.isEmpty() ? std::size_t{ 99 } : searches.last().front().value<fim::search_projection>().Hits.size(); };
+		// The playlist, its channel and each video are sources. Golf has one of the two videos.
+		const auto origins = [&] { return sources.isEmpty() ? std::size_t{ 99 } : sources.last().front().value<fim::collections_projection>().Collections.size(); };
 		QTRY_COMPARE(listed(), 1);
+		QTRY_COMPARE(origins(), 3U);
 		host.search("rollback");
 		QTRY_COMPARE(found(), 1U);
+		host.choose_shelf(fim::library_shelf);
+		QTRY_COMPARE(origins(), 0U);
 		host.choose_shelf(fim::all_shelves);
 		QTRY_COMPARE(listed(), 3);
 		QTRY_COMPARE(found(), 3U);
+		QTRY_COMPARE(origins(), 4U);
 		host.choose_shelf(fim::library_shelf);
 		QTRY_COMPARE(found(), 1U);
-		QTRY_VERIFY(!sources.isEmpty() && sources.last().front().value<fim::collections_projection>().Collections.empty());
+		QTRY_COMPARE(origins(), 0U);
 		QTRY_COMPARE(listed(), 1);
 
 		// Everything from a source moves together, and importing it again proposes the new shelf.
@@ -1302,7 +1308,7 @@ private slots:
 		QTRY_COMPARE(library->model()->rowCount(), 3);
 		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Library, 3 transcripts"));
 		// Runs once the named dialog is up, since showing it does not return until it closes.
-		const auto in_dialog = [&window](const char* aName, auto aAct) {
+		const auto inDialog = [&window](const char* aName, auto aAct) {
 			auto* poll = new QTimer(&window);
 			connect(poll, &QTimer::timeout, &window, [&window, poll, aName, aAct] {
 				if (auto* dialog = window.findChild<QDialog*>(aName); dialog && dialog->isActiveWindow()) {
@@ -1320,13 +1326,13 @@ private slots:
 			QTest::keyClick(&window, aKey, aModifiers);
 			QTest::keyRelease(&window, Qt::Key_Control); // Letting go of the modifier is an event of its own.
 		};
-		const auto open_menu = [&] {
+		const auto openMenu = [&] {
 			heading->setFocus();
 			QTest::keyClick(heading, Qt::Key_Space);
 			return qobject_cast<QMenu*>(QApplication::activePopupWidget());
 		};
 		// Arrow keys reach every command. macOS has no menu mnemonics.
-		const auto walk_to = [](QMenu* aMenu, const char* aName) {
+		const auto walkTo = [](QMenu* aMenu, const char* aName) {
 			for (int step = 0; step < 20; ++step) {
 				QTest::keyClick(aMenu, Qt::Key_Down);
 				const auto* action = aMenu->activeAction();
@@ -1342,10 +1348,10 @@ private slots:
 		library->setCurrentIndex(library->model()->index(0, 0));
 		QTest::keyClick(library, Qt::Key_Down, Qt::ShiftModifier);
 		QCOMPARE(library->selectionModel()->selectedRows().size(), 2);
-		auto* menu = open_menu();
+		auto* menu = openMenu();
 		QVERIFY(menu);
 		bool made{ };
-		in_dialog("shelfEditor", [&made](QDialog& aDialog) {
+		inDialog("shelfEditor", [&made](QDialog& aDialog) {
 			auto* name = aDialog.findChild<QLineEdit*>("shelfName");
 			QVERIFY(name && name->hasFocus());
 			QCOMPARE(name->accessibleName(), QString("Shelf name"));
@@ -1354,7 +1360,7 @@ private slots:
 			QTest::keyClick(name, Qt::Key_Return);
 			made = !aDialog.isVisible();
 		});
-		QVERIFY(walk_to(menu, "moveToShelf"));
+		QVERIFY(walkTo(menu, "moveToShelf"));
 		QTest::keyClick(menu, Qt::Key_Right);
 		QTRY_VERIFY(QApplication::activePopupWidget() != menu);
 		auto* targets = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -1400,7 +1406,7 @@ private slots:
 		// A new shelf with habits. A name in use is refused in place.
 		query->clear();
 		bool refused{ };
-		in_dialog("shelfEditor", [&refused](QDialog& aDialog) {
+		inDialog("shelfEditor", [&refused](QDialog& aDialog) {
 			auto* name    = aDialog.findChild<QLineEdit*>("shelfName");
 			auto* problem = aDialog.findChild<QLabel*>("shelfProblem");
 			QTest::keyClicks(name, "chess");
@@ -1419,7 +1425,7 @@ private slots:
 
 		// Importing here starts from the shelf's habits. Another shelf brings its own, but not over what was typed.
 		bool offered{ };
-		in_dialog("youtubeImport", [&offered](QDialog& aDialog) {
+		inDialog("youtubeImport", [&offered](QDialog& aDialog) {
 			auto*      shelf    = aDialog.findChild<QComboBox*>("youtubeShelf");
 			auto*      language = aDialog.findChild<QLineEdit*>("captionLanguage");
 			auto*      chess    = aDialog.findChild<QCheckBox*>("youtubeChess");
@@ -1441,15 +1447,15 @@ private slots:
 		QVERIFY(offered);
 
 		// Rename from the menu.
-		menu = open_menu();
-		in_dialog("shelfEditor", [](QDialog& aDialog) {
+		menu = openMenu();
+		inDialog("shelfEditor", [](QDialog& aDialog) {
 			auto* name = aDialog.findChild<QLineEdit*>("shelfName");
 			QCOMPARE(name->text(), QString("Golf"));
 			QVERIFY(aDialog.findChild<QCheckBox*>("shelfChess")->isChecked());
 			QTest::keyClicks(name, "Golf & swing");
 			QTest::keyClick(name, Qt::Key_Return);
 		});
-		QVERIFY(walk_to(menu, "shelfSettingsAction"));
+		QVERIFY(walkTo(menu, "shelfSettingsAction"));
 		QTest::keyClick(menu, Qt::Key_Return);
 		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Golf & swing, 0 transcripts"));
 		QVERIFY(heading->text().contains("&&"));
@@ -1457,14 +1463,14 @@ private slots:
 		// Deleting asks first, and Return does not delete. The recordings return to Library.
 		press(Qt::Key_2, Qt::ControlModifier);
 		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Chess, 2 transcripts"));
-		menu = open_menu();
-		in_dialog("deleteShelf", [](QDialog& aDialog) { QTest::keyClick(&aDialog, Qt::Key_Return); });
-		QVERIFY(walk_to(menu, "deleteShelfAction"));
+		menu = openMenu();
+		inDialog("deleteShelf", [](QDialog& aDialog) { QTest::keyClick(&aDialog, Qt::Key_Return); });
+		QVERIFY(walkTo(menu, "deleteShelfAction"));
 		QTest::keyClick(menu, Qt::Key_Return);
 		QTest::qWait(50);
 		QCOMPARE(host.shelves().Shelves.size(), 3U);
-		menu = open_menu();
-		in_dialog("deleteShelf", [](QDialog& aDialog) {
+		menu = openMenu();
+		inDialog("deleteShelf", [](QDialog& aDialog) {
 			for (auto* button : aDialog.findChildren<QPushButton*>()) {
 				if (button->text() == "Delete shelf") {
 					button->setFocus();
@@ -1474,7 +1480,7 @@ private slots:
 			}
 			QFAIL("No delete button");
 		});
-		QVERIFY(walk_to(menu, "deleteShelfAction"));
+		QVERIFY(walkTo(menu, "deleteShelfAction"));
 		QTest::keyClick(menu, Qt::Key_Return);
 		QTRY_COMPARE(host.shelves().Shelves.size(), 2U);
 		QTRY_COMPARE(heading->accessibleName(), QString("Shelf: Library, 3 transcripts"));
