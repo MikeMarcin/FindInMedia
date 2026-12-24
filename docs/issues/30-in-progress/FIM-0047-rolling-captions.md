@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0047"
 title: "Read scrolling captions once"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0047"]
 depends_on: []
 metadata: {"milestone_plan":{"id":"every-moment","path":"docs/rfcs/plans/every-moment/milestone-plan.json"}}

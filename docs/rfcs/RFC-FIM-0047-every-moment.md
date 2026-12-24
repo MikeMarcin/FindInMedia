@@ -63,4 +63,4 @@ Excerpts mark every searched word that matched. When a search stops at its limit
 - **AC04** The desktop marks each matched word in an excerpt. The strip covers matches beyond the result limit, and they can be reached by pointer and keyboard.
 - **AC05** Bounds, cancellation and architecture gates hold. Search time on a large synthetic library is measured against the previous build and reported.
 
-[Read once](../issues/20-ready/FIM-0047-rolling-captions.md) · [Every moment](../issues/10-backlog/FIM-0048-every-moment.md) · [Plan](plans/every-moment/milestone-plan.json)
+[Read once](../issues/30-in-progress/FIM-0047-rolling-captions.md) · [Every moment](../issues/10-backlog/FIM-0048-every-moment.md) · [Plan](plans/every-moment/milestone-plan.json)
