@@ -1,0 +1,11 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0049",
+    "FIM-0050"
+  ],
+  "reserve_for": "shelves",
+  "purpose": "Keep subjects apart with shelves",
+  "created": "2026-12-24T16:14:07.724873+00:00",
+  "base": "3220061462ddb22fed07fe0e47dae8167fa1090b"
+}

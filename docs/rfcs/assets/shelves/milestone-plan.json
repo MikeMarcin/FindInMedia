@@ -1,0 +1,31 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "shelves",
+  "scope": {"rfcs": ["RFC-DRAFT-0001"], "issues": ["DRAFT-0001", "DRAFT-0002"]},
+  "milestones": [
+    {
+      "id": "shelf-store",
+      "outcome": "Recordings and imports belong to a shelf without changing an existing library",
+      "work": [{"issue": "DRAFT-0001"}, {"rfc": "RFC-DRAFT-0001", "criteria": ["AC02", "AC03"]}],
+      "depends_on": [],
+      "exit_criteria": [
+        "Compare databases and command output with the previous build on a library it wrote.",
+        "Land a queued import on its shelf after switching shelves and after a restart."
+      ],
+      "boundary": "Core rules, shelf storage, scoped reads, import landing, queue history and CLI."
+    },
+    {
+      "id": "shelf-desktop",
+      "outcome": "The desktop and Chess study show one shelf at a time",
+      "work": [{"issue": "DRAFT-0002"}, {"rfc": "RFC-DRAFT-0001", "criteria": ["AC01", "AC04", "AC05"]}],
+      "depends_on": ["shelf-store"],
+      "exit_criteria": [
+        "Create, rename, switch, move and delete by keyboard in a Qt test.",
+        "Inspect light and dark screens and measure shelf search on a large synthetic library."
+      ],
+      "boundary": "Desktop presentation, shelf management, Chess study scope, tests and documentation."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}
