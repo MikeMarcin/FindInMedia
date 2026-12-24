@@ -15,6 +15,51 @@
   "role_inputs_sha256": "f524c5b15f4fe1c33636f4694a923944cf8314e67fdc39ee9337924972ec0737",
   "roles": [
     {
+      "agent": "claude",
+      "name": "sdd-implementer",
+      "sha256": "5e8aa935ebb813bbfda2e9974914f148d9ccc95a2097504d2e5009b521f7aafd"
+    },
+    {
+      "agent": "claude",
+      "name": "sdd-integrator",
+      "sha256": "88e4642ad5a6d56626936bdcd7e0243935c8d284e8c4366fb9cd757068bbf0c1"
+    },
+    {
+      "agent": "claude",
+      "name": "sdd-reviewer",
+      "sha256": "c7a1f43ce604f44453a9edf823b33a736cdbabc0653c68130d28e4ddde04dc51"
+    },
+    {
+      "agent": "claude",
+      "name": "sdd-reviewer-critical",
+      "sha256": "4f77bd0d9d42f50fee2e555c968f78989d09952320b9761dd7b199d8a81a2c80"
+    },
+    {
+      "agent": "claude",
+      "name": "sdd-scout",
+      "sha256": "efb03bb3cb7a27766ee23d2b228f67d04cf04e51ae586594fc6b6218df5d389c"
+    },
+    {
+      "agent": "claude",
+      "name": "sdd-test-runner",
+      "sha256": "821e96543de2c19a23e75e281b306c6cca6fbabc2d554d867587d11ce779b0f0"
+    },
+    {
+      "agent": "claude",
+      "name": "sdd-utility",
+      "sha256": "0300a5f1469904215cd89f842e5f7147eeaff599ce89c524e069b8eadca57277"
+    },
+    {
+      "agent": "claude",
+      "name": "sdd-worker",
+      "sha256": "8c46eadfd358760bcfc8c9361cff426b9123cb2c7fe584a6f5196b54c724f1c4"
+    },
+    {
+      "agent": "claude",
+      "name": "sdd-worker-deep",
+      "sha256": "322a312344aed1b248597d9fec479345dbde98a3a1c07f65fd4f95cf82931cb7"
+    },
+    {
       "agent": "codex",
       "name": "sdd-implementer",
       "sha256": "afa0024390c40597e4826ff5148a394535f4f184d23dbaae1c2d7af612f6cb32"
@@ -58,6 +103,51 @@
       "agent": "codex",
       "name": "sdd-worker-deep",
       "sha256": "c30b35c569b345fbe3c4c1bbda3c17ab44d8293080feaa6201ec9837920be915"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-implementer",
+      "sha256": "3702a0098cab82cae77918923c90b35e8ffb30cb4af53218de8062e9f4653dbf"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-integrator",
+      "sha256": "296d672505e9535e33f4201e70407c7c7590bb36e1821c55fbfc42aa01162db9"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-reviewer",
+      "sha256": "2956b6d5f5ea9ff61ce92206c90865f6f5e08066642c49e7db75f3b3df3541a6"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-reviewer-critical",
+      "sha256": "406a59e198e1c3c7b1c5767d1394823bb62d4704151a1d5ae5fc557ca08ecfc8"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-scout",
+      "sha256": "6f179469ab483d7d77c98f7e238b3fc6c63447c14d080a70eea0f46598173838"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-test-runner",
+      "sha256": "a15414aae07d0686fd7e4b1ddd72166a170b9a38e385d0e28db80dbea551e33e"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-utility",
+      "sha256": "3b141c1728a899cbb71b44bb943e670b78e7eb757bba4b1d8b46b977cd9730e1"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-worker",
+      "sha256": "a584198a5734d284732d749f9c64af59336afc6ebe4faed6b1ab17c80d197d3d"
+    },
+    {
+      "agent": "gemini",
+      "name": "sdd-worker-deep",
+      "sha256": "63f2d93f74b142103d1c7f01a3bf2fe693af1ec9b447bc72587b2728f0904611"
     }
   ],
   "schema": "mask.native-role-lock.v1",

@@ -88,9 +88,6 @@
       "source": "agentskills"
     },
     {
-      "agents": [
-        "codex"
-      ],
       "id": "author-rfc",
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
@@ -105,23 +102,14 @@
       "source": "agentskills"
     },
     {
-      "agents": [
-        "codex"
-      ],
       "id": "code-simplifier",
       "source": "agentskills"
     },
     {
-      "agents": [
-        "codex"
-      ],
       "id": "cpp-architecture-rules",
       "source": "agentskills"
     },
     {
-      "agents": [
-        "codex"
-      ],
       "id": "grill-me",
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
@@ -129,9 +117,6 @@
       "source": "agentskills"
     },
     {
-      "agents": [
-        "codex"
-      ],
       "id": "grill-rfc",
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
@@ -139,9 +124,6 @@
       "source": "agentskills"
     },
     {
-      "agents": [
-        "codex"
-      ],
       "id": "implement-rfc",
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
