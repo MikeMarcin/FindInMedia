@@ -1,0 +1,40 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "every-moment",
+  "scope": {
+    "rfcs": ["RFC-DRAFT-0001"],
+    "issues": ["DRAFT-0001", "DRAFT-0002"]
+  },
+  "milestones": [
+    {
+      "id": "read-once",
+      "outcome": "Scrolling captions read once everywhere, including in existing libraries",
+      "work": [
+        {"issue": "DRAFT-0001"},
+        {"rfc": "RFC-DRAFT-0001", "criteria": ["AC03"]}
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Open a library written by the previous build and show its stored cues are unchanged.",
+        "Show manual captions with real repetition are unchanged."
+      ],
+      "boundary": "Caption reading in core, SQLite, transcript paging, export and CLI. No stored cue, schema or chess change."
+    },
+    {
+      "id": "every-moment",
+      "outcome": "Every mention is found at the time the words are said together",
+      "work": [
+        {"issue": "DRAFT-0002"},
+        {"rfc": "RFC-DRAFT-0001", "criteria": ["AC01", "AC02", "AC04", "AC05"]}
+      ],
+      "depends_on": ["read-once"],
+      "exit_criteria": [
+        "Compare results and search time with the previous build on the same synthetic libraries.",
+        "Inspect the desktop results and strip, and verify core and development builds."
+      ],
+      "boundary": "Search planning, retrieval, ranking, result presentation, tests and documentation."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}

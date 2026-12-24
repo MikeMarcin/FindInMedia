@@ -1,0 +1,11 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0047",
+    "FIM-0048"
+  ],
+  "reserve_for": "every-moment",
+  "purpose": "Return every spoken moment and read scrolling captions once",
+  "created": "2026-12-24T07:44:19.753618+00:00",
+  "base": "6c80f0004af8860eb0d6ba413229978cbda1e3d7"
+}
