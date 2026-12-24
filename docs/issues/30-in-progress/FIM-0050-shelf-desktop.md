@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0050"
 title: "Work on one shelf at a time"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0049"]
 depends_on: ["FIM-0049"]
 closeout_for: ["RFC-FIM-0049"]
