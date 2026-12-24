@@ -1,7 +1,7 @@
 ---
 id: "RFC-FIM-0049"
 title: "Keep subjects apart with shelves"
-status: "Proposed"
+status: "Auto-Verified"
 metadata: {"milestone_plan":{"id":"shelves","path":"docs/rfcs/plans/shelves/milestone-plan.json"}}
 ---
 

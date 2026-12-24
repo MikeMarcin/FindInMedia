@@ -49,7 +49,7 @@ Product revision `502e6816e8ce3e7587dd17246df430f51da81f31`, shared with AC04 an
 
 ## Checks
 
-The full development suite passed 29 of 29, with `chess_extraction_cli` skipped because it needs an optional tool. The core-only build passed 11 of 11. Both architecture gates report no violations and clang-tidy 22 reports none on the changed product files. Screens were inspected in light and dark, and at the narrowest window with a long shelf name.
+In the development suite 28 tests passed, none failed and `chess_extraction_cli` was skipped because it needs an optional tool. The core-only build passed 11 of 11. Both architecture gates report no violations and clang-tidy 22 reports none on the changed product files. Screens were inspected in light and dark, and at the narrowest window with a long shelf name.
 
 ## Limits
 

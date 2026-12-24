@@ -61,7 +61,7 @@ all (Ctrl on other platforms).
 
 A recording is on one shelf, together with its captions in every language and its
 chess positions. Everything starts on **Library**. To move recordings, select them in
-the library and choose **Shelf ▸ Move**, or right-click them. With a YouTube source
+the library and choose **Shelf ▸ Move to**, or right-click them. With a YouTube source
 selected you can move everything imported from it. Deleting a shelf returns its
 recordings to Library.
 
