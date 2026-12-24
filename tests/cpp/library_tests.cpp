@@ -2,6 +2,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sqlite3.h>
 #include <thread>
 
@@ -107,6 +108,88 @@ int main()
 			CHECK(limited.HasMore);
 			CHECK(library.list_media(0, 3).Media.size() == 3);
 			CHECK(library.list_media(3, 3).Media[0].Id != library.list_media(0, 3).Media[0].Id);
+		}
+		{
+			// Scrolling captions long enough for several overlapping passages, first as the previous version indexed them.
+			const auto scrolling = temp / "scrolling.sqlite3";
+			fim::track track;
+			const int  lines = 400;
+			const auto line  = [](int aLine) { return "line" + std::to_string(aLine) + " spoken"; };
+			const auto add   = [&](fim::milliseconds aStart, fim::milliseconds aEnd, std::string aText) { track.Cues.push_back({ static_cast<int>(track.Cues.size()), aStart, aEnd, std::move(aText) }); };
+			for (int n = 0; n < lines; ++n) {
+				add(n * 3000 + (n ? 10 : 0), n * 3000 + 3000, n ? line(n - 1) + " " + line(n) : line(0));
+				add(n * 3000 + 3000, n * 3000 + 3010, line(n));
+			}
+			fim::media_id id{ };
+			{
+				fim::library library(scrolling);
+				id = library.import_track({ "scrolling", "Scrolling", "" }, track).Id;
+			}
+			const auto check = [&] {
+				fim::library library(scrolling);
+				CHECK(library.all_cues(id) == track.Cues);
+				CHECK(library.read_all(id).size() == static_cast<std::size_t>(lines));
+				const auto every = library.search(fim::plan_query("spoken", fim::search_mode::all_words, 0, 200));
+				CHECK(every.Hits.size() == 200);
+				CHECK(every.HasMore);
+				std::set<fim::milliseconds> heard;
+				for (const auto& hit : every.Hits) {
+					CHECK(heard.insert(hit.StartMs).second);
+				}
+				for (const int n : { 0, 1, 57, 199, 398, 399 }) {
+					const auto found = library.search(fim::plan_query("line" + std::to_string(n)));
+					CHECK(found.Hits.size() == 1);
+					if (!found.Hits.empty()) {
+						CHECK(found.Hits[0].StartMs == n * 3000 + (n ? 10 : 0));
+						CHECK(found.Hits[0].Key.CueOrdinal == n * 2);
+						CHECK(found.Hits[0].Text.find("spoken line" + std::to_string(n) + " spoken line" + std::to_string(n)) == std::string::npos);
+					}
+					if (n + 1 < lines) {
+						CHECK(library.search(fim::plan_query(line(n) + " " + line(n + 1), fim::search_mode::phrase)).Hits.size() == 1);
+					}
+				}
+				// Pages of the transcript join up: every line once, in order, and the ends know they are ends.
+				std::vector<fim::cue> joined;
+				for (int from = 0;;) {
+					auto page = library.read_around(id, from, 0, 60);
+					CHECK(page.HasEarlier == (from > 0));
+					// A page opens on the line that holds the caption asked for, which the last page may have shown.
+					std::erase_if(page.Cues, [&](const fim::cue& aCue) { return !joined.empty() && aCue.Ordinal <= joined.back().Ordinal; });
+					joined.insert(joined.end(), page.Cues.begin(), page.Cues.end());
+					if (!page.HasLater || page.Cues.empty()) {
+						break;
+					}
+					from = page.Cues.back().Ordinal + 1;
+				}
+				CHECK(joined == library.read_all(id));
+				const auto around = library.read_around(id, 201); // The flash that repeats line 100.
+				CHECK(around.Selected == 200);
+				CHECK(around.Cues.size() == 100);
+				CHECK(around.Cues[5].Ordinal == 200);
+				CHECK(library.read_around(id, 799).Cues.back().Ordinal == 798);
+				CHECK(!library.read_around(id, 799).HasLater);
+			};
+			check();
+			// The previous version joined every cue, repeats and all, in passages of the same shape.
+			std::string rebuild = "DELETE FROM passages;";
+			int         passage{ };
+			for (std::size_t start = 0; start < track.Cues.size();) {
+				std::string text, spans;
+				auto        end = start;
+				for (; end < track.Cues.size() && end - start < 24 && track.Cues[end].EndMs - track.Cues[start].StartMs <= 45'000; ++end) {
+					text += text.empty() ? "" : " ";
+					spans += "INSERT INTO spans VALUES(" + std::to_string(passage + 10'000) + "," + std::to_string(end) + "," + std::to_string(text.size()) + ",";
+					text += track.Cues[end].Text;
+					spans += std::to_string(text.size()) + ");";
+				}
+				rebuild += "INSERT INTO passages VALUES(" + std::to_string(passage++ + 10'000) + "," + std::to_string(id) + ",'" + text + "');" + spans;
+				if (end == track.Cues.size()) {
+					break;
+				}
+				start = end - 2;
+			}
+			sql(scrolling, rebuild.c_str());
+			check();
 		}
 		const auto legacy = temp / "legacy.sqlite3";
 		{

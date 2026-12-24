@@ -1640,8 +1640,8 @@ namespace fim::qt {
 					: "Open the video at the selected caption (Return)");
 			ExportButton->setEnabled(aP.Media.Id != 0);
 			ExportAction->setEnabled(aP.Media.Id != 0);
-			Earlier->setEnabled(!aP.Cues.empty() && aP.Cues.front().Ordinal > 0);
-			Later->setEnabled(!aP.Cues.empty() && aP.Cues.back().Ordinal + 1 < aP.Media.CueCount);
+			Earlier->setEnabled(aP.HasEarlier);
+			Later->setEnabled(aP.HasLater);
 			ContextPages->setVisible(Earlier->isEnabled() || Later->isEnabled());
 			Transcript->resizeRowsToContents();
 			for (int row = 0; row < CueModel->rowCount(); ++row) {

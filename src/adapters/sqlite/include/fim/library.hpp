@@ -33,6 +33,15 @@ namespace fim {
 		std::int64_t       Total{ };
 	};
 
+	/// \brief A page of a transcript as it is read, with scrolling captions shown once.
+	struct transcript_page
+	{
+		std::vector<cue> Cues;
+		int              Selected{ -1 }; ///< The line that holds the requested caption.
+		bool             HasEarlier{ };
+		bool             HasLater{ };
+	};
+
 	/// \brief The caption library and its FTS5 index.
 	///
 	/// One connection, owned and used by one calling thread for its entire lifetime.
@@ -55,9 +64,13 @@ namespace fim {
 		media_page list_media(std::size_t aOffset = 0, std::size_t aLimit = 100);
 		/// \brief One media item; throws fim::error when absent.
 		media media(media_id aId);
-		/// \brief A bounded page of a media item's cues from an ordinal.
+		/// \brief The lines around a caption: up to aBefore ahead of it, aLimit in all.
+		transcript_page read_around(media_id aId, int aOrdinal = 0, std::size_t aBefore = 5, std::size_t aLimit = 100);
+		/// \brief The whole transcript as it is read, for export.
+		std::vector<cue> read_all(media_id aId);
+		/// \brief A bounded page of a media item's retained cues from an ordinal.
 		std::vector<cue> cues(media_id aId, int aFrom = 0, std::size_t aLimit = 200);
-		/// \brief Every cue of a media item, for export.
+		/// \brief Every retained cue of a media item, exactly as captioned.
 		std::vector<cue> all_cues(media_id aId);
 		/// \brief Up to a limit of cues overlapping a time range.
 		std::vector<cue> context_window(media_id aId, milliseconds aBegin, milliseconds aEnd,

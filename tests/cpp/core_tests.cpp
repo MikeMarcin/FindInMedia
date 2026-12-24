@@ -1,4 +1,5 @@
 #include "fim/core.hpp"
+#include "fim/moments.hpp"
 #include "fim/sources.hpp"
 #include <iostream>
 
@@ -21,9 +22,115 @@ namespace {
 		}
 		return false;
 	}
+	fim::passage join(const std::vector<fim::cue>& aCues)
+	{
+		fim::passage passage;
+		for (const auto& cue : aCues) {
+			passage.Text += passage.Text.empty() ? "" : " ";
+			passage.Spans.push_back({ cue.Ordinal, passage.Text.size(), passage.Text.size() + cue.Text.size() });
+			passage.Text += cue.Text;
+		}
+		return passage;
+	}
+	/// Occurrences of whole words, as the index reports them.
+	std::vector<fim::term_match> occurrences(const std::string& aText, const std::vector<std::string>& aTerms)
+	{
+		std::vector<fim::term_match> found;
+		for (std::size_t term = 0; term < aTerms.size(); ++term) {
+			for (auto at = aText.find(aTerms[term]); at != std::string::npos; at = aText.find(aTerms[term], at + 1)) {
+				found.push_back({ static_cast<int>(term), at, at + aTerms[term].size() });
+			}
+		}
+		return found;
+	}
+	std::vector<int> ordinals(const std::vector<fim::moment>& aMoments)
+	{
+		std::vector<int> result;
+		for (const auto& moment : aMoments) {
+			result.push_back(moment.CueOrdinal);
+		}
+		return result;
+	}
+	void scrolling_captions()
+	{
+		using texts = std::vector<std::string>;
+		const std::vector<fim::cue> shown{
+			{ 0, 0, 2000, "the sicilian" },
+			{ 1, 2000, 2010, "the sicilian" },
+			{ 2, 2010, 5000, "the sicilian defence with" },
+			{ 3, 5000, 5010, "defence with" },
+			{ 4, 5010, 8000, "defence with early castling" },
+			{ 5, 8000, 8010, "early castling" },
+			{ 6, 8010, 9000, "early castling" },
+		};
+		const auto text = [](const std::vector<fim::cue>& aCues) {
+			texts result;
+			for (const auto& cue : aCues) {
+				result.push_back(cue.Text);
+			}
+			return result;
+		};
+		const auto read = fim::read_once(shown);
+		CHECK((text(read) == texts{ "the sicilian", "defence with", "early castling" }));
+		CHECK(read[1].Ordinal == 2 && read[1].StartMs == 2010 && read[1].EndMs == 5000);
+		CHECK(fim::read_once(read) == read);
+		// A page that starts part way through reads the same as the whole.
+		const std::vector<fim::cue> tail(shown.begin() + 2, shown.end());
+		CHECK((text(fim::read_once(tail, &shown[1])) == texts{ "defence with", "early castling" }));
+		// Real repetition, near misses and separated cues keep every word.
+		for (const auto& kept : std::vector<std::vector<fim::cue>>{
+				 { { 0, 0, 1000, "no" }, { 1, 1000, 2000, "no" }, { 2, 2000, 3000, "no it is not" } },
+				 { { 0, 0, 1000, "I said stop" }, { 1, 1000, 2000, "stop" } },
+				 { { 0, 0, 1000, "unstop" }, { 1, 1000, 1010, "stop" }, { 2, 1010, 2000, "stopping" } },
+				 { { 0, 0, 1000, "stop" }, { 1, 1051, 1060, "stop" }, { 2, 1200, 2000, "stop" } },
+				 { { 0, 0, 1000, "stop" }, { 1, 1000, 1051, "stop" }, { 2, 1051, 2000, "stop now" } } }) {
+			CHECK(fim::read_once(kept) == kept);
+		}
+		// Indexed as before or read once, a passage gives the same words at the same captions.
+		for (const auto& indexed : { join(shown), join(read) }) {
+			const auto phrase = fim::read_passage(indexed, shown, occurrences(indexed.Text, { "sicilian defence" }));
+			CHECK(phrase.Text == "the sicilian defence with early castling");
+			CHECK(ordinals(phrase.Moments) == std::vector<int>{ 0 });
+			CHECK(phrase.Moments.front().ByteOffset == 4);
+			CHECK((phrase.Marks == std::vector<fim::text_range>{ { 4, 20 } }));
+			CHECK(ordinals(fim::read_passage(indexed, shown, occurrences(indexed.Text, { "with" })).Moments) == std::vector<int>{ 2 });
+			CHECK(ordinals(fim::read_passage(indexed, shown, occurrences(indexed.Text, { "castling" })).Moments) == std::vector<int>{ 4 });
+			// Words that only meet because a line was shown twice were never said together.
+			CHECK(fim::read_passage(indexed, shown, occurrences(indexed.Text, { "sicilian the" })).Moments.empty());
+		}
+		// A passage that opens on a scrolled line: the line was already heard, but its words still complete a search.
+		const auto opening = join(tail);
+		CHECK(fim::read_passage(opening, shown, occurrences(opening.Text, { "sicilian" })).Moments.empty());
+		CHECK(ordinals(fim::read_passage(opening, shown, occurrences(opening.Text, { "sicilian defence" })).Moments) == std::vector<int>{ 2 });
+		CHECK(fim::read_passage(opening, shown, occurrences(opening.Text, { "sicilian", "castling" }), 2).Moments.size() == 1);
+	}
+	void every_moment()
+	{
+		const std::vector<fim::cue> cues{
+			{ 0, 0, 4000, "networking is where we begin" },
+			{ 1, 5000, 9000, "the bishop and the bishop pair" },
+			{ 2, 10000, 14000, "now rollback networking hides latency, whatever the bishop does" },
+			{ 3, 15000, 19000, "rollback again" },
+			{ 4, 20000, 24000, std::string(120, 'x') + " networking" },
+		};
+		const auto indexed = join(cues);
+		const auto one     = fim::read_passage(indexed, cues, occurrences(indexed.Text, { "bishop" }));
+		CHECK((ordinals(one.Moments) == std::vector<int>{ 1, 2 }));
+		CHECK(one.Marks.size() == 3);
+		const auto any = fim::read_passage(indexed, cues, occurrences(indexed.Text, { "rollback", "networking" }));
+		CHECK((ordinals(any.Moments) == std::vector<int>{ 2, 0, 3, 4 }));
+		const auto all = fim::read_passage(indexed, cues, occurrences(indexed.Text, { "rollback", "networking" }), 2);
+		CHECK((ordinals(all.Moments) == std::vector<int>{ 2, 3 }));
+		CHECK(all.Moments[0].Together && !all.Moments[1].Together);
+		CHECK(all.Text.substr(all.Moments[0].Match.Begin, all.Moments[0].Match.End - all.Moments[0].Match.Begin) == "rollback");
+		CHECK(fim::read_passage(indexed, cues, occurrences(indexed.Text, { "rollback", "absent" }), 2).Moments.empty());
+		CHECK(fim::read_passage({ }, cues, { { 0, 0, 5 } }).Moments.empty());
+	}
 } // namespace
 int main()
 {
+	scrolling_captions();
+	every_moment();
 	CHECK(fim::parse_time("01:02:03.456") == 3'723'456);
 	CHECK(fim::parse_time("02:03,456 align:start") == 123'456);
 	CHECK(rejects([] { fim::parse_time("00:99:00.000"); }));
@@ -43,11 +150,24 @@ int main()
 	CHECK(passages.size() == 1);
 	CHECK(passages[0].Text == "rollback networking");
 	CHECK(passages[0].Spans[1].Begin == 9);
+	// The spoken run starts with the cue whose upper row holds only a space, not with the flash after it.
+	const auto opened = fim::parse_captions("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n \nafter a pause\n\n"
+											"00:00:03.000 --> 00:00:03.010\nafter a pause\n \n\n"
+											"00:00:04.000 --> 00:00:05.000\n \n\n00:00:05.000 --> 00:00:06.000\nnext\n",
+											fim::caption_format::vtt);
+	CHECK(opened.Cues.size() == 3 && opened.Warnings.empty());
+	CHECK(opened.Cues[0].StartMs == 1000 && opened.Cues[0].Text == "after a pause");
+	CHECK(opened.Cues[2].StartMs == 5000 && opened.Cues[2].Text == "next");
 	CHECK(rejects([] { fim::parse_captions("not captions", fim::caption_format::srt); }));
 	CHECK(rejects([] { fim::parse_captions("WEBVTT\n\n\xff", fim::caption_format::vtt); }));
 	CHECK(rejects([] { fim::plan_query("\"***\""); }));
 	CHECK(fim::plan_query("rollback OR networking").Match == "\"rollback\" AND \"OR\" AND \"networking\"");
 	CHECK(fim::plan_query("rollback \"networking\"", fim::search_mode::phrase).Match == "\"rollback networking\"");
+	CHECK(fim::plan_query("rollback networking").Terms == 2);
+	CHECK(!fim::plan_query("rollback networking").Nearby.empty());
+	CHECK(fim::plan_query("rollback networking", fim::search_mode::any_word).Terms == 1);
+	CHECK(fim::plan_query("rollback networking", fim::search_mode::phrase).Nearby.empty());
+	CHECK(fim::plan_query("rollback").Nearby.empty());
 	CHECK(fim::plan_query("term", fim::search_mode::all_words, 0, 999).Limit == fim::max_results);
 	CHECK(rejects([] { fim::plan_query(std::string(513, 'x')); }));
 	CHECK(fim::caption_variants_eligible(" MIPS ", fim::search_mode::all_words));

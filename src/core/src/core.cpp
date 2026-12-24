@@ -1,4 +1,5 @@
 #include "fim/core.hpp"
+#include "fim/moments.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -244,13 +245,15 @@ namespace fim {
 			aBytes.remove_prefix(3);
 		}
 		std::vector<std::string_view> lines;
+		std::vector<bool>             hollow; // Holds only spaces, which WebVTT does not count as blank.
 		for (std::size_t pos = 0; pos <= aBytes.size();) {
 			const auto end = aBytes.find('\n', pos);
 			if (lines.size() >= max_cues * 6) {
 				throw error("Caption contains too many lines");
 			}
-			lines.push_back(trim(
-				aBytes.substr(pos, end == std::string_view::npos ? aBytes.size() - pos : end - pos)));
+			const auto line = aBytes.substr(pos, end == std::string_view::npos ? aBytes.size() - pos : end - pos);
+			lines.push_back(trim(line));
+			hollow.push_back(lines.back().empty() && line.find_first_of(" \t") != std::string_view::npos);
 			if (end == std::string_view::npos) {
 				break;
 			}
@@ -269,6 +272,10 @@ namespace fim {
 			const auto blockStart = pos;
 			while (pos < lines.size() && !lines[pos].empty()) {
 				++pos;
+				// Scrolling captions open each spoken run with an upper row that holds only a space, then the words.
+				if (aFormat == caption_format::vtt && pos + 1 < lines.size() && hollow[pos] && lines[pos - 1].find("-->") != std::string_view::npos && !lines[pos + 1].empty() && lines[pos + 1].find("-->") == std::string_view::npos) {
+					++pos;
+				}
 			}
 			const auto blockEnd = pos;
 			if (aFormat == caption_format::vtt && (lines[blockStart].starts_with("NOTE") || lines[blockStart] == "STYLE" || lines[blockStart] == "REGION")) {
@@ -328,13 +335,14 @@ namespace fim {
 
 	std::vector<passage> build_passages(const std::vector<cue>& aCues)
 	{
+		const auto           cues = read_once(aCues);
 		std::vector<passage> passages;
-		for (std::size_t start = 0; start < aCues.size();) {
+		for (std::size_t start = 0; start < cues.size();) {
 			passage passage;
 			auto    end = start;
-			while (end < aCues.size()) {
-				const auto& cue = aCues[end];
-				if (end > start && (end - start >= 24 || passage.Text.size() + cue.Text.size() > 4096 || cue.EndMs - aCues[start].StartMs > 45'000 || cue.StartMs - aCues[end - 1].EndMs > 15'000)) {
+			while (end < cues.size()) {
+				const auto& cue = cues[end];
+				if (end > start && (end - start >= 24 || passage.Text.size() + cue.Text.size() > 4096 || cue.EndMs - cues[start].StartMs > 45'000 || cue.StartMs - cues[end - 1].EndMs > 15'000)) {
 					break;
 				}
 				if (!passage.Text.empty()) {
@@ -346,7 +354,7 @@ namespace fim {
 				++end;
 			}
 			passages.push_back(std::move(passage));
-			if (end == aCues.size()) {
+			if (end == cues.size()) {
 				break;
 			}
 			// Overlap two cues, but always advance, including for a single long cue.
@@ -469,7 +477,7 @@ namespace fim {
 		if (terms.size() > 32) {
 			throw error("Search supports at most 32 terms");
 		}
-		std::string match;
+		std::string match, nearby;
 		if (aMode == search_mode::phrase) {
 			std::string phrase;
 			for (const auto& t : terms) {
@@ -485,10 +493,14 @@ namespace fim {
 					match += aMode == search_mode::any_word ? " OR " : " AND ";
 				}
 				match += quote(t);
+				nearby += quote(t) + ' ';
 			}
 		}
+		const bool every = aMode == search_mode::all_words && terms.size() > 1;
 		return { std::string(aText),
 				 std::move(match),
+				 every ? "NEAR(" + nearby + ", 20)" : std::string{ },
+				 every ? static_cast<int>(terms.size()) : 1,
 				 aMode,
 				 std::clamp<std::size_t>(aLimit, 1, max_results),
 				 std::max<media_id>(0, aMediaId),

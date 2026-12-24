@@ -26,10 +26,19 @@ with tempfile.TemporaryDirectory(prefix="fim-cli-") as temporary:
     exported = run("transcript", media_id, "--format", "srt").stdout
     assert "00:00:03,000 --> 00:00:05,000" in exported
     assert "ready" in run("doctor").stdout
+    scrolling = run("import", str(fixtures / "scrolling.vtt"), "--title", "Scrolling").stdout.split("\t")[0]
+    assert run("transcript", scrolling).stdout.splitlines() == [
+        "[00:00:00] today we study the sicilian", "[00:00:02] defence with an early castle", "[00:00:05] and then we push"]
+    for form in ("txt", "md", "vtt", "srt"):
+        assert run("transcript", scrolling, "--format", form).stdout.count("early castle") == 1
+        assert run("transcript", scrolling, "--as-captioned", "--format", form).stdout.count("early castle") == 3
+    assert "00:00:00\tScrolling\ttoday we study the sicilian defence with an early castle and then we push\n" in run(
+        "search", "sicilian defence with an early castle and then", "--phrase").stdout
+    run("transcript", scrolling, "--as-spoken", success=False)
     broken = Path(temporary) / "bad.vtt"
     broken.write_text("WEBVTT\n\nbroken\n", encoding="utf-8")
     run("import", str(broken), success=False)
-    assert len(run("list").stdout.splitlines()) == 1
+    assert len(run("list").stdout.splitlines()) == 2
     run("search", "***", success=False)
     run("transcript", media_id, "--format", "html", success=False)
     spelling = Path(temporary) / "spelling.vtt"

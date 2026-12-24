@@ -15,8 +15,11 @@ CLI TSV rows append the match class and actual word; ordinary TSV rows stay the 
 Recovery observes at most 4,096 scoped vocabulary terms, admits eight spellings,
 and shares 2,001 candidate passages across at most three probes. A limit warning
 means expansion is incomplete, including when no results are returned.
-Select a timestamped result to read the surrounding transcript. Export the retained
-transcript as text, Markdown, VTT or SRT. Reimporting a source replaces its captions
+Select a timestamped result to read the surrounding transcript. Export the
+transcript as text, Markdown, VTT or SRT. Scrolling captions, such as YouTube's
+automatic ones, show each line two or three times; FindInMedia reads them once in
+results, transcripts and exports. The captions are kept as they came:
+`fim transcript ID --as-captioned` prints them. Reimporting a source replaces its captions
 atomically and keeps its identity.
 
 The desktop leads with the media: library items and search results show a

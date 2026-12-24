@@ -31,6 +31,8 @@ namespace fim {
 		std::vector<cue> Cues;
 		int              SelectedOrdinal{ -1 };
 		std::string      Error;
+		bool             HasEarlier{ };
+		bool             HasLater{ };
 	};
 	/// \brief Progress of the current long-running operation.
 	struct operation_projection

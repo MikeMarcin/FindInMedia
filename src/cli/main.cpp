@@ -127,7 +127,7 @@ namespace {
 					 "[--media ID] [--limit N]\n"
 					 "fim [--data-dir PATH] list [--offset N]\n"
 					 "fim [--data-dir PATH] transcribe MEDIA [--language LANG] --json\n"
-					 "fim [--data-dir PATH] transcript ID [--format txt|md|vtt|srt]\n"
+					 "fim [--data-dir PATH] transcript ID [--format txt|md|vtt|srt] [--as-captioned]\n"
 					 "fim [--data-dir PATH] doctor\n"
 					 "fim [--data-dir PATH] chess index --source PATH_OR_URL [--keep-evidence] [--compact] [--continue-on-error] --json\n"
 					 "fim [--data-dir PATH] chess index --resume BATCH_ID --json\n"
@@ -542,13 +542,17 @@ int main(int argc, char** argv)
 			}
 			const auto  id     = integer(args.front());
 			std::string format = "txt";
-			if (args.size() > 1) {
-				if (args.size() != 3 || args[1] != "--format") {
-					throw fim::error("Use transcript ID [--format txt|md|vtt|srt]");
+			bool        asCaptioned{ };
+			for (std::size_t i = 1; i < args.size(); ++i) {
+				if (args[i] == "--format" && i + 1 < args.size()) {
+					format = args[++i];
+				} else if (args[i] == "--as-captioned") {
+					asCaptioned = true;
+				} else {
+					throw fim::error("Use transcript ID [--format txt|md|vtt|srt] [--as-captioned]");
 				}
-				format = args[2];
 			}
-			std::cout << fim::export_transcript(library.media(id), library.all_cues(id), format);
+			std::cout << fim::export_transcript(library.media(id), asCaptioned ? library.all_cues(id) : library.read_all(id), format);
 		} else if (command == "doctor") {
 			if (!args.empty()) {
 				throw fim::error("doctor takes no options");

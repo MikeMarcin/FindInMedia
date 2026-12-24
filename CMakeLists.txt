@@ -16,7 +16,7 @@ include(GNUInstallDirs)
 install(DIRECTORY third_party/notices/ DESTINATION ${CMAKE_INSTALL_DATADIR}/findinmedia/notices)
 include(cmake/Fmt.cmake)
 
-add_library(fim_core src/core/src/core.cpp src/core/src/sources.cpp src/core/src/chess.cpp src/core/src/chess_extraction.cpp)
+add_library(fim_core src/core/src/core.cpp src/core/src/moments.cpp src/core/src/sources.cpp src/core/src/chess.cpp src/core/src/chess_extraction.cpp)
 add_library(FindInMedia::core ALIAS fim_core)
 set_target_properties(fim_core PROPERTIES EXPORT_NAME core)
 target_include_directories(fim_core PUBLIC

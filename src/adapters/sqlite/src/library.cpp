@@ -1,9 +1,14 @@
 #include "fim/library.hpp"
 #include "db_support.hpp"
+#include "fim/moments.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <iterator>
+#include <new>
 #include <set>
 #include <tuple>
 
@@ -17,54 +22,55 @@ namespace fim {
 			}
 		}
 
-		struct token_bounds
+		/// Matches cross from the FTS5 callback to the caller as packed (term, begin, end) triples.
+		using packed_match = std::array<std::int32_t, 3>;
+		int collect_token(void* aTokens, int, const char*, int, int aStart, int aEnd)
 		{
-			int Wanted{ };
-			int Length{ };
-			int Index{ };
-			int Begin{ -1 };
-			int End{ -1 };
-		};
-		int collect_token_bounds(void* aValue, int, const char*, int, int aStart, int aEnd)
-		{
-			auto& bounds = *static_cast<token_bounds*>(aValue);
-			if (bounds.Index == bounds.Wanted) {
-				bounds.Begin = aStart;
+			try {
+				static_cast<std::vector<std::pair<int, int>>*>(aTokens)->emplace_back(aStart, aEnd);
+				return SQLITE_OK;
+			} catch (const std::bad_alloc&) {
+				return SQLITE_NOMEM;
 			}
-			if (bounds.Index == bounds.Wanted + bounds.Length - 1) {
-				bounds.End = aEnd;
-			}
-			++bounds.Index;
-			return SQLITE_OK;
 		}
-		void match_boundary(const Fts5ExtensionApi* aApi, Fts5Context* aFts, sqlite3_context* aContext, int,
-							sqlite3_value**)
+		/// Every occurrence of every term in the current row, by byte range.
+		void row_matches(const Fts5ExtensionApi* aApi, Fts5Context* aFts, sqlite3_context* aContext, int, sqlite3_value**)
 		{
-			int count{ };
-			if (aApi->xInstCount(aFts, &count) != SQLITE_OK) {
-				sqlite3_result_error(aContext, "FTS match count failed", -1);
-				return;
-			}
-			int first = -1, length = 1;
-			for (int i = 0; i < count; ++i) {
-				int phrase{ }, column{ }, offset{ };
-				if (aApi->xInst(aFts, i, &phrase, &column, &offset) != SQLITE_OK) {
-					sqlite3_result_error(aContext, "FTS match offset failed", -1);
+			try {
+				const char*                      text{ };
+				int                              bytes{ }, count{ };
+				std::vector<std::pair<int, int>> tokens;
+				if (aApi->xInstCount(aFts, &count) != SQLITE_OK || aApi->xColumnText(aFts, 0, &text, &bytes) != SQLITE_OK || aApi->xTokenize(aFts, text, bytes, &tokens, collect_token) != SQLITE_OK) {
+					sqlite3_result_error(aContext, "FTS match positions failed", -1);
 					return;
 				}
-				if (column == 0 && (first < 0 || offset < first)) {
-					first  = offset;
-					length = aApi->xPhraseSize(aFts, phrase);
+				std::vector<packed_match> matches;
+				for (int i = 0; i < count; ++i) {
+					int phrase{ }, column{ }, offset{ };
+					if (aApi->xInst(aFts, i, &phrase, &column, &offset) != SQLITE_OK) {
+						sqlite3_result_error(aContext, "FTS match offset failed", -1);
+						return;
+					}
+					const auto last = offset + std::max(1, aApi->xPhraseSize(aFts, phrase)) - 1;
+					if (column == 0 && offset >= 0 && static_cast<std::size_t>(last) < tokens.size()) {
+						matches.push_back({ phrase, tokens[static_cast<std::size_t>(offset)].first, tokens[static_cast<std::size_t>(last)].second });
+					}
 				}
+				sqlite3_result_blob64(aContext, matches.empty() ? static_cast<const void*>("") : matches.data(), matches.size() * sizeof(packed_match),
+									  SQLITE_TRANSIENT); // NOLINT(performance-no-int-to-ptr): SQLite's documented copy sentinel
+			} catch (const std::bad_alloc&) {
+				sqlite3_result_error_nomem(aContext);
 			}
-			const char*  text{ };
-			int          bytes{ };
-			token_bounds bounds{ first, length };
-			if (first < 0 || aApi->xColumnText(aFts, 0, &text, &bytes) != SQLITE_OK || aApi->xTokenize(aFts, text, bytes, &bounds, collect_token_bounds) != SQLITE_OK) {
-				sqlite3_result_error(aContext, "FTS tokenization failed", -1);
-				return;
+		}
+		std::vector<term_match> unpack_matches(const std::string& aBytes)
+		{
+			std::vector<term_match> matches;
+			for (std::size_t at = 0; at + sizeof(packed_match) <= aBytes.size(); at += sizeof(packed_match)) {
+				packed_match match{ };
+				std::memcpy(match.data(), aBytes.data() + at, sizeof(packed_match));
+				matches.push_back({ match[0], static_cast<std::size_t>(match[1]), static_cast<std::size_t>(match[2]) });
 			}
-			sqlite3_result_int(aContext, aApi->xUserData(aFts) ? bounds.End : bounds.Begin);
+			return matches;
 		}
 		void register_fts(sqlite3* aDb)
 		{
@@ -75,8 +81,32 @@ namespace fim {
 			if (!api) {
 				throw error("SQLite FTS5 is unavailable");
 			}
-			check(api->xCreateFunction(api, "fim_anchor", nullptr, match_boundary, nullptr), aDb);
-			check(api->xCreateFunction(api, "fim_match_end", api, match_boundary, nullptr), aDb);
+			check(api->xCreateFunction(api, "fim_matches", nullptr, row_matches, nullptr), aDb);
+		}
+		/// A moment waiting for its place in the results; the passage it was read from is shared by its neighbors.
+		struct candidate
+		{
+			match_class Class{ match_class::exact };
+			std::size_t Passage{ };
+			std::size_t Place{ }; ///< Its standing within the passage: 0 is the passage's best moment.
+			moment      Moment;
+		};
+		struct found_passage
+		{
+			media_id                Media{ };
+			double                  Rank{ };
+			std::string             Title;
+			std::string             PlaybackUri;
+			std::string             Text;
+			std::vector<text_range> Marks;
+		};
+		/// The marks shown with a moment: a few before it, then those that follow.
+		std::vector<text_range> marks_around(const std::vector<text_range>& aMarks, std::size_t aBegin)
+		{
+			auto from = std::lower_bound(aMarks.begin(), aMarks.end(), aBegin,
+										 [](const text_range& aMark, std::size_t aAt) { return aMark.End <= aAt; });
+			from -= std::min<std::ptrdiff_t>(from - aMarks.begin(), 8);
+			return { from, from + std::min(aMarks.end() - from, static_cast<std::ptrdiff_t>(max_hit_marks)) };
 		}
 		media read_media(statement& aStatement)
 		{
@@ -351,73 +381,104 @@ ORDER BY v.term LIMIT 4096
 				warn("Caption expansion is incomplete: vocabulary or spelling limit reached");
 			}
 		}
-		statement                                statement(db, R"sql(
-WITH matches AS MATERIALIZED(
- SELECT p.id,p.media_id,p.text,bm25(fim_fts) AS score,
- fim_anchor(fim_fts) AS anchor,fim_match_end(fim_fts) AS match_end
- FROM fim_fts JOIN passages p ON p.id=fim_fts.rowid
- WHERE fim_fts MATCH ?1 AND (?2=0 OR p.media_id=?2)
- AND (?3=0 OR EXISTS(SELECT 1 FROM query_scope qs JOIN media sm ON sm.id=qs.id AND sm.source_key=qs.source_key WHERE qs.id=p.media_id))
- ORDER BY rank,p.media_id,p.id LIMIT ?4)
-SELECT m.id,m.title,m.playback_uri,c.ordinal,c.start_ms,c.end_ms,
- matches.text,matches.anchor,matches.match_end,s.begin_byte,matches.score
-FROM matches JOIN media m ON m.id=matches.media_id
-JOIN spans s ON s.passage_id=matches.id AND s.begin_byte<=matches.anchor AND s.end_byte>matches.anchor
-JOIN cues c ON c.media_id=m.id AND c.ordinal=s.ordinal
-ORDER BY matches.score,m.id,c.ordinal,matches.anchor
+		// FTS5 sorts by rank itself, so rows arrive best first and only the ones read cost anything.
+		statement                                        rows(db, R"sql(
+SELECT p.id,p.media_id,p.text,fim_fts.rank,fim_matches(fim_fts),m.title,m.playback_uri
+FROM fim_fts CROSS JOIN passages p ON p.id=fim_fts.rowid CROSS JOIN media m ON m.id=p.media_id
+WHERE fim_fts MATCH ?1 AND (?2=0 OR p.media_id=?2)
+AND (?3=0 OR EXISTS(SELECT 1 FROM query_scope qs WHERE qs.id=m.id AND qs.source_key=m.source_key))
+ORDER BY fim_fts.rank LIMIT ?4
 )sql");
-		std::set<std::tuple<media_id, int, int>> seen;
-		for (const auto& [match_class, match] : probes) {
+		statement                                        spans(db, "SELECT ordinal,begin_byte,end_byte FROM spans WHERE passage_id=?1 ORDER BY ordinal");
+		statement                                        retained(db, "SELECT ordinal,start_ms,end_ms,text FROM cues WHERE media_id=?1 "
+																	  "AND ordinal BETWEEN ?2 AND ?3 ORDER BY ordinal");
+		std::vector<found_passage>                       passages;
+		std::vector<candidate>                           candidates;
+		std::size_t                                      places{ }; // Passages that contributed a moment.
+		std::set<std::pair<media_id, int>>               captions;
+		std::set<std::tuple<media_id, int, std::size_t>> words;
+		for (const auto& [matchClass, match] : probes) {
 			if (page.CandidatePassages == max_search_candidates) {
 				break;
 			}
 			cancelled(aStop);
 			++page.RetrievalProbes;
-			statement.bind(1, match);
-			statement.bind(2, plan.MediaId);
-			statement.bind(3, aScope ? 1 : 0);
-			statement.bind(4,
-						   static_cast<std::int64_t>(max_search_candidates - page.CandidatePassages));
-			while (statement.step()) {
+			rows.bind(1, match);
+			rows.bind(2, plan.MediaId);
+			rows.bind(3, aScope ? 1 : 0);
+			rows.bind(4, static_cast<std::int64_t>(max_search_candidates - page.CandidatePassages));
+			// A full page of best moments ends the search; expansion always reports how far it looked.
+			while ((plan.CaptionVariants || places <= plan.Limit) && rows.step()) {
 				cancelled(aStop);
 				++page.CandidatePassages;
-				const auto mediaId   = statement.integer(0);
-				const auto ordinal   = static_cast<int>(statement.integer(3));
-				const auto begin     = static_cast<int>(statement.integer(7));
-				const auto end       = static_cast<int>(statement.integer(8));
-				const auto cueOffset = begin - static_cast<int>(statement.integer(9));
-				if (!seen.emplace(mediaId, ordinal, cueOffset).second) {
+				passage indexed{ rows.text(2), { } };
+				spans.bind(1, rows.integer(0));
+				while (spans.step()) {
+					indexed.Spans.push_back({ static_cast<int>(spans.integer(0)), static_cast<std::size_t>(spans.integer(1)),
+											  static_cast<std::size_t>(spans.integer(2)) });
+				}
+				spans.reset();
+				if (indexed.Spans.empty()) {
 					continue;
 				}
-				if (!plan.CaptionVariants && page.Hits.size() == plan.Limit) {
-					page.HasMore = true;
-					break;
+				const auto       mediaId = rows.integer(1);
+				std::vector<cue> cues;
+				retained.bind(1, mediaId);
+				retained.bind(2, indexed.Spans.front().Ordinal - 1);
+				retained.bind(3, indexed.Spans.back().Ordinal);
+				while (retained.step()) {
+					cues.push_back({ static_cast<int>(retained.integer(0)), retained.integer(1), retained.integer(2), retained.text(3) });
 				}
-				auto text    = statement.text(6);
-				auto matched = text.substr(static_cast<std::size_t>(begin), static_cast<std::size_t>(end - begin));
-				page.Hits.push_back({ { mediaId, ordinal, cueOffset },
-									  statement.text(1),
-									  std::move(text),
-									  statement.text(2),
-									  statement.integer(4),
-									  statement.integer(5),
-									  begin,
-									  end,
-									  statement.real(10),
-									  match_class,
-									  std::move(matched) });
+				retained.reset();
+				auto        reading = read_passage(indexed, cues, unpack_matches(rows.bytes(4)), plan.Terms);
+				std::size_t place{ };
+				for (const auto& moment : reading.Moments) {
+					// Passages overlap, so the same words can turn up twice.
+					const bool heard = captions.contains({ mediaId, moment.CueOrdinal }) || words.contains({ mediaId, moment.LastOrdinal, moment.LastOffset });
+					captions.emplace(mediaId, moment.CueOrdinal);
+					words.emplace(mediaId, moment.LastOrdinal, moment.LastOffset);
+					if (!heard) {
+						candidates.push_back({ matchClass, passages.size(), place++, moment });
+					}
+				}
+				if (place) {
+					++places;
+					passages.push_back({ mediaId, rows.real(3), rows.text(5), rows.text(6), std::move(reading.Text), std::move(reading.Marks) });
+				}
 			}
-			statement.reset();
+			rows.reset();
 		}
-		std::sort(page.Hits.begin(), page.Hits.end(), [](const hit& aA, const hit& aB) {
-			return std::tuple(aA.MatchClass, aA.Rank, aA.Key.MediaId, aA.Key.CueOrdinal,
-							  aA.Key.ByteOffset)
-				< std::tuple(aB.MatchClass, aB.Rank, aB.Key.MediaId,
-							 aB.Key.CueOrdinal, aB.Key.ByteOffset);
+		const auto identity = [&](const candidate& aAt) {
+			const auto& from = passages[aAt.Passage];
+			return std::tuple(from.Rank, from.Media, aAt.Moment.CueOrdinal, aAt.Moment.ByteOffset);
+		};
+		// Breadth decides who gets in, relevance decides the order.
+		std::sort(candidates.begin(), candidates.end(), [&](const candidate& aA, const candidate& aB) {
+			return std::tuple(aA.Class, !aA.Moment.Together, aA.Place, identity(aA)) < std::tuple(aB.Class, !aB.Moment.Together, aB.Place, identity(aB));
 		});
-		if (page.Hits.size() > plan.Limit) {
-			page.Hits.resize(plan.Limit);
+		if (candidates.size() > plan.Limit) {
+			candidates.resize(plan.Limit);
 			page.HasMore = true;
+		}
+		std::sort(candidates.begin(), candidates.end(), [&](const candidate& aA, const candidate& aB) {
+			return std::tuple(aA.Class, !aA.Moment.Together, identity(aA)) < std::tuple(aB.Class, !aB.Moment.Together, identity(aB));
+		});
+		for (const auto& found : candidates) {
+			const auto& from  = passages[found.Passage];
+			const auto& match = found.Moment.Match;
+			page.Hits.push_back({ { from.Media, found.Moment.CueOrdinal, static_cast<int>(found.Moment.ByteOffset) },
+								  from.Title,
+								  from.Text,
+								  from.PlaybackUri,
+								  found.Moment.StartMs,
+								  found.Moment.EndMs,
+								  static_cast<int>(match.Begin),
+								  static_cast<int>(match.End),
+								  from.Rank,
+								  found.Class,
+								  from.Text.substr(match.Begin, match.End - match.Begin),
+								  found.Moment.Together,
+								  marks_around(from.Marks, match.Begin) });
 		}
 		if (page.CandidatePassages == max_search_candidates) {
 			page.HasMore = true;
@@ -428,6 +489,56 @@ ORDER BY matches.score,m.id,c.ordinal,matches.anchor
 		return page;
 	}
 
+	transcript_page library::read_around(media_id aId, int aOrdinal, std::size_t aBefore, std::size_t aLimit)
+	{
+		constexpr std::size_t chunk = 256;
+		aLimit                      = std::clamp<std::size_t>(aLimit, 1, max_results);
+		aBefore                     = std::min(aBefore, aLimit - 1);
+		transcript_page page;
+		// Scrolling captions spend two or three cues on a line, so look back far enough to find aBefore lines.
+		const auto reach = static_cast<int>(aBefore) * 4 + 1;
+		int        from  = std::max(0, std::max(0, aOrdinal) - reach);
+		cue        last;
+		bool       more = true;
+		const auto read = [&] {
+			auto raw = cues(aId, from, chunk);
+			more     = raw.size() == chunk;
+			if (raw.empty()) {
+				return;
+			}
+			const auto before = page.Cues.empty() && last.Text.empty() ? nullptr : &last;
+			const auto end    = raw.back();
+			auto       lines  = read_once(std::move(raw), before);
+			page.Cues.insert(page.Cues.end(), std::make_move_iterator(lines.begin()), std::make_move_iterator(lines.end()));
+			last = end;
+			from = end.Ordinal + 1;
+		};
+		if (from > 0) {
+			if (auto before = cues(aId, from - 1, 1); !before.empty()) {
+				last = std::move(before.front());
+			}
+		}
+		read();
+		const auto selected = [&] {
+			const auto after = std::upper_bound(page.Cues.begin(), page.Cues.end(), aOrdinal,
+												[](int aAt, const cue& aCue) { return aAt < aCue.Ordinal; });
+			return static_cast<std::size_t>(std::max<std::ptrdiff_t>(0, after - page.Cues.begin() - 1));
+		};
+		const auto skipped = selected() > aBefore ? selected() - aBefore : 0;
+		page.Cues.erase(page.Cues.begin(), page.Cues.begin() + static_cast<std::ptrdiff_t>(skipped));
+		while (more && page.Cues.size() <= aLimit) {
+			read();
+		}
+		page.HasLater = page.Cues.size() > aLimit;
+		page.Cues.resize(std::min(page.Cues.size(), aLimit));
+		page.HasEarlier = !page.Cues.empty() && page.Cues.front().Ordinal > 0;
+		page.Selected   = page.Cues.empty() ? -1 : page.Cues[selected()].Ordinal;
+		return page;
+	}
+	std::vector<cue> library::read_all(media_id aId)
+	{
+		return read_once(all_cues(aId));
+	}
 	std::vector<cue> library::context_window(media_id aId, milliseconds aBegin, milliseconds aEnd,
 											 std::size_t aLimit)
 	{

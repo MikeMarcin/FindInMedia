@@ -1943,6 +1943,54 @@ private slots:
 		QTest::keyClick(query, Qt::Key_Escape);
 		QVERIFY(query->text().isEmpty());
 	}
+	void scrolling_captions_read_once()
+	{
+		QTemporaryDir directory;
+		const auto    line = [](int aLine) { return "line" + std::to_string(aLine) + " spoken"; };
+		{
+			fim::library library((directory.path() + "/library.sqlite3").toStdString());
+			fim::track   track;
+			for (int n = 0; n < 150; ++n) {
+				track.Cues.push_back({ 2 * n, n * 3000 + (n ? 10 : 0), n * 3000 + 3000, n ? line(n - 1) + " " + line(n) : line(0) });
+				track.Cues.push_back({ 2 * n + 1, n * 3000 + 3000, n * 3000 + 3010, line(n) });
+			}
+			library.import_track({ "talk", "Scrolling talk", "" }, track);
+		}
+		fim::host       host(directory.path().toStdString());
+		fim::qt::window window(host);
+		window.resize(1240, 800);
+		window.show();
+		auto*      library    = window.findChild<QListView*>("library");
+		auto*      transcript = window.findChild<QTableView*>("transcript");
+		auto*      query      = window.findChild<QLineEdit*>("search");
+		auto       buttons    = window.findChildren<QPushButton*>();
+		const auto named      = [&](const char* aName) {
+			const auto found = std::find_if(buttons.begin(), buttons.end(), [&](const auto* aButton) { return aButton->accessibleName() == aName; });
+			return found == buttons.end() ? nullptr : *found;
+		};
+		auto* earlier = named("Earlier transcript captions");
+		auto* later   = named("Later transcript captions");
+		QVERIFY(earlier && later);
+		const auto text = [&](int aRow) { return transcript->model()->index(aRow, 1).data().toString().toStdString(); };
+		QTRY_COMPARE_WITH_TIMEOUT(library->model()->rowCount(), 1, 5000);
+		library->setCurrentIndex(library->model()->index(0, 0));
+		// A page holds a hundred lines as they are read, not a hundred cues of which most repeat.
+		QTRY_COMPARE_WITH_TIMEOUT(transcript->model()->rowCount(), 100, 5000);
+		QCOMPARE(text(0), line(0));
+		QCOMPARE(text(99), line(99));
+		QVERIFY(!earlier->isEnabled() && later->isEnabled());
+		later->click();
+		QTRY_VERIFY_WITH_TIMEOUT(transcript->model()->rowCount() > 0 && text(transcript->model()->rowCount() - 1) == line(149), 5000);
+		QVERIFY(earlier->isEnabled() && !later->isEnabled());
+		earlier->click();
+		QTRY_VERIFY_WITH_TIMEOUT(transcript->model()->rowCount() > 0 && text(0) != line(94), 5000);
+		QVERIFY(later->isEnabled());
+		query->setText("line120");
+		QTest::keyClick(query, Qt::Key_Return);
+		QTRY_VERIFY_WITH_TIMEOUT(transcript->currentIndex().isValid() && text(transcript->currentIndex().row()) == line(120), 5000);
+		QCOMPARE(transcript->currentIndex().row(), 5);
+		QCOMPARE(window.findChild<QListView*>("results")->model()->rowCount(), 1);
+	}
 	void window_layout()
 	{
 		QTemporaryDir          directory;

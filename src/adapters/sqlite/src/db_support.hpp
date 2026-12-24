@@ -61,6 +61,11 @@ namespace fim::sqlite_detail {
 			return bytes ? std::string(bytes, static_cast<std::size_t>(sqlite3_column_bytes(Stmt, aI)))
 						 : std::string{ };
 		}
+		std::string bytes(int aI) const
+		{
+			const auto* data = static_cast<const char*>(sqlite3_column_blob(Stmt, aI));
+			return data ? std::string(data, static_cast<std::size_t>(sqlite3_column_bytes(Stmt, aI))) : std::string{ };
+		}
 		sqlite3_stmt* get()
 		{
 			return Stmt;

@@ -584,9 +584,9 @@ namespace fim {
 				if (aStop.stop_requested()) {
 					throw error("Cancelled");
 				}
-				return context_projection{ state->read().media(aMediaId),
-										   state->read().cues(aMediaId, std::max(0, aOrdinal - 5), 100),
-										   aOrdinal, "" };
+				auto media = state->read().media(aMediaId);
+				auto lines = state->read().read_around(aMediaId, aOrdinal);
+				return context_projection{ std::move(media), std::move(lines.Cues), lines.Selected, "", lines.HasEarlier, lines.HasLater };
 			},
 			[](host& aHost, context_projection aContext, std::string aError) {
 				aContext.Error = std::move(aError);
@@ -934,7 +934,7 @@ namespace fim {
 		Impl->enqueue<std::string>(
 			Impl->Writes, channel::mutation,
 			[state, aMedia, output = std::move(aOutput), format = std::move(aFormat)](std::stop_token aStop) {
-				const auto text = export_transcript(state->write().media(aMedia), state->write().all_cues(aMedia), format);
+				const auto text = export_transcript(state->write().media(aMedia), state->write().read_all(aMedia), format);
 				if (aStop.stop_requested()) {
 					throw error("Cancelled");
 				}

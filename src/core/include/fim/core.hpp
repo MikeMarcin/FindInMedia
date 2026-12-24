@@ -100,6 +100,14 @@ namespace fim {
 		std::size_t End{ };
 	};
 
+	/// \brief A byte range in some text.
+	struct text_range
+	{
+		std::size_t Begin{ };
+		std::size_t End{ };
+		bool        operator==(const text_range&) const = default;
+	};
+
 	/// \brief Adjacent cues joined into one searchable text, with the span of each cue.
 	struct passage
 	{
@@ -112,6 +120,8 @@ namespace fim {
 	{
 		std::string Literal;
 		std::string Match;
+		std::string Nearby; ///< Finds the words of an all-words search close together; empty when that has no meaning.
+		int         Terms{ 1 }; ///< How many distinct index terms a match must hold.
 		search_mode Mode{ search_mode::all_words };
 		std::size_t Limit{ 100 };
 		media_id    MediaId{ };
@@ -163,7 +173,9 @@ namespace fim {
 		bool               operator==(const media&) const = default;
 	};
 
-	/// \brief One search result: a matched cue with its ranking and match explanation.
+	/// \brief Most highlighted ranges one search result carries.
+	inline constexpr std::size_t max_hit_marks = 64;
+	/// \brief One search result: a moment to play from, the passage around it and why it matched.
 	struct hit
 	{
 		result_key   Key;
@@ -177,7 +189,11 @@ namespace fim {
 		double       Rank{ };
 		match_class  MatchClass{ match_class::exact };
 		std::string  MatchedTerm;
-		bool         operator==(const hit&) const = default;
+		/// Whether every searched word falls in one short stretch.
+		bool Together{ true };
+		/// The words that matched in Text around this moment, in order.
+		std::vector<text_range> Marks;
+		bool                    operator==(const hit&) const = default;
 	};
 
 	/// \brief Independent interaction lanes; each tracks its own request generation.
@@ -241,7 +257,7 @@ namespace fim {
 	std::string clean_caption(std::string_view aText);
 	/// \brief Parses caption bytes into cues; throws fim::error on invalid UTF-8, exceeded bounds or no usable cue.
 	track parse_captions(std::string_view aBytes, caption_format aFormat);
-	/// \brief Groups cues into bounded passages for full-text indexing.
+	/// \brief Groups cues into bounded passages for full-text indexing, with scrolling captions read once.
 	std::vector<passage> build_passages(const std::vector<cue>& aCues);
 	/// \brief Plans a search from user text; throws fim::error when the text is empty, too long or has no searchable word.
 	query plan_query(std::string_view aText, search_mode aMode = search_mode::all_words,
