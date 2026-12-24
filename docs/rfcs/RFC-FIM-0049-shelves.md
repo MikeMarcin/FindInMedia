@@ -68,4 +68,4 @@ Separate libraries through `--data-dir` remain for real isolation.
 - **AC04** Shelves can be created, renamed, moved between and deleted by keyboard, with accessible names. No operation deletes a recording. A shelf's caption language and chess choice are offered when importing there.
 - **AC05** Chess study finds positions only on the current shelf, and on all of them when asked.
 
-[Shelf store](../issues/60-done/FIM-0049-shelf-store.md) · [Shelf desktop](../issues/30-in-progress/FIM-0050-shelf-desktop.md) · [Plan](plans/shelves/milestone-plan.json)
+[Shelf store](../issues/60-done/FIM-0049-shelf-store.md) · [Shelf desktop](../issues/60-done/FIM-0050-shelf-desktop.md) · [Plan](plans/shelves/milestone-plan.json)

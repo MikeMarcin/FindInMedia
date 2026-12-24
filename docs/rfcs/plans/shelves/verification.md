@@ -18,3 +18,41 @@ Product revision `45aafb32655d2de67e921c98a38542f386416af1`, shared with AC03.
 - A foreign, newer or damaged shelves file is refused with every byte in place. The app then shows every recording, says why, and still imports.
 
 Found while testing: counting recordings at startup created an empty library. The chess index could meet it half made and refuse to open. Counting now creates nothing, and a test checks it.
+
+## AC01 — One shelf at a time
+
+Product revision `502e6816e8ce3e7587dd17246df430f51da81f31`, shared with AC04 and AC05.
+
+- `shelves_by_keyboard` puts "tempo" on two shelves. Chess shows 2 results and 2 recordings, Library 1 and 1, All shelves 3 and 3. A search that finds nothing names the shelf and offers the others.
+- `shelves_keep_subjects_apart` checks YouTube sources. Golf lists the playlist, the channel and its own video but not the video on Chess. Library lists none and All shelves lists all four.
+- Search times below use about 133 generated hours (240,000 captions). They are medians of seven runs of the CLI, in milliseconds, including startup.
+
+| Search | Before | All shelves | One shelf |
+| --- | ---: | ---: | ---: |
+| Common word | 70 | 70 | 73 |
+| Mid word | 40 | 40 | 40 |
+| Rare word | 32 | 32 | 33 |
+| Two mid words | 38 | 39 | 42 |
+| Five words | 92 | 90 | 92 |
+| Common and rare | 43 | 43 | 40 |
+| Caption variants | 206 | 174 | 145 |
+
+## AC04 — Shelves by keyboard
+
+- `shelves_by_keyboard` uses only keys and menus to pick two recordings, make a shelf for them, switch, rename and delete. The heading, name, language and import shelf fields have accessible names.
+- Deleting asks first, and Return does not delete. The recordings return to Library. No shelf operation writes to the caption library.
+- A shelf with German captions and chess ticked offers both when importing there. Another shelf brings its own, but not over something already typed.
+
+## AC05 — Chess study
+
+- `positions_keep_to_a_shelf` finds the fixture's positions on Library, none after switching to Chess, and all of them with All shelves. Moving the video to Chess from there makes them appear on Chess and leave Library.
+
+## Checks
+
+The full development suite passed 29 of 29, with `chess_extraction_cli` skipped because it needs an optional tool. The core-only build passed 11 of 11. Both architecture gates report no violations and clang-tidy 22 reports none on the changed product files. Screens were inspected in light and dark, and at the narrowest window with a long shelf name.
+
+## Limits
+
+- Everything ran on one Mac with generated captions. Desktop tests ran offscreen. No live YouTube source, real library or packaged app was used.
+- All shelves does not say which shelf an item is on.
+- A shelf remembers only its caption language and whether chess starts ticked. Other choices wait for the processors draft.
