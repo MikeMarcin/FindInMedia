@@ -1,0 +1,10 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0053"
+  ],
+  "reserve_for": "release-secret-scan",
+  "purpose": "Release secret scan",
+  "created": "2026-12-25T06:57:53.532013+00:00",
+  "base": "9d940321a981a4b28c8da30cc3040d613c91e6a5"
+}

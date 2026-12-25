@@ -56,6 +56,27 @@ The optional Python OpenCV pilot is outside this installer. The existing
 [v1 readiness RFC](rfcs/RFC-FIM-0022-public-packaging-and-release.md) still
 owns the broader release criteria and version bump.
 
+## Scan for secrets
+
+The release flow scans every tracked file and all local Git history with a pinned
+[BetterLeaks](https://github.com/betterleaks/betterleaks). Install it once per
+checkout, then scan before signing or submitting anything.
+
+```sh
+python3 scripts/betterleaks.py setup
+python3 scripts/betterleaks.py scan
+```
+
+Only `setup` uses the network. It checks the download against the SHA-256 values in
+`scripts/betterleaks/release.json` and installs under the ignored `.cache` folder.
+Findings name a file, line, rule and commit, never the value. The publisher runs the
+same scan in dry runs and before publishing, and stops on a finding, a missing
+scanner or an incomplete scan.
+
+Investigate each finding. Revoke and remove a real secret. For a false positive, add
+the exact value in the exact file to `scripts/betterleaks/config.toml`. Never allow a
+whole file or rule. A clean scan can't prove that no secret exists.
+
 ## Prepare publication
 
 Follow the repository's [publish-release skill](../.agents/skills/publish-release/SKILL.md).

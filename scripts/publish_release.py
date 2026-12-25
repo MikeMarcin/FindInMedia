@@ -107,6 +107,8 @@ def main() -> None:
     check_origin()
     require(not run("git", "status", "--porcelain", "--untracked-files=no"), "commit tracked changes first")
     revision = run("git", "rev-parse", "HEAD")
+    # A published tag exposes its whole history, so scan that along with the files.
+    subprocess.run([sys.executable, ROOT / "scripts/betterleaks.py", "scan"], cwd=ROOT, check=True)
     image = directory / f"{PROJECT}-{version}-{platform.machine()}.dmg"
     manifest = directory / "release-manifest.json"
     sums = directory / "SHA256SUMS.txt"

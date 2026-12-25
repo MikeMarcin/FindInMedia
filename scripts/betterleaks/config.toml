@@ -1,0 +1,9 @@
+# The only scanner policy. Keep the pinned detectors, but drop the default path
+# filter so tests, docs and lockfiles are scanned too. Allow a reviewed false
+# positive by its exact file and value, never by a whole file or rule. History uses
+# repository paths. Tracked files are scanned below input/files/.
+title = "FindInMedia secret scanning"
+prefilter = "false"
+
+[extend]
+useDefault = true

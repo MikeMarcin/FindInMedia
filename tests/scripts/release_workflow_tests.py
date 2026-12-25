@@ -99,6 +99,23 @@ class ReleaseTests(unittest.TestCase):
             self.publish()
         self.assertEqual(self.mutations, ["draft"])
 
+    def test_failed_secret_scan_stops_before_any_release_check(self):
+        calls = []
+
+        def child(command, **_):
+            calls.append([str(part) for part in command])
+            raise release.subprocess.CalledProcessError(1, command)
+
+        def local(*args):
+            return "" if args[1] == "status" else self.command(*args) if args[1] == "remote" else self.revision
+
+        argv = ["publish_release.py", str(self.root), "--tag", self.tag, "--notes-file", "absent", "--publish"]
+        with patch.object(release, "run", local), patch.object(release.subprocess, "run", child), \
+                patch.object(sys, "argv", argv), self.assertRaises(release.subprocess.CalledProcessError):
+            release.main()
+        self.assertEqual([call[-1] for call in calls], ["scan"])
+        self.assertFalse(self.mutations)
+
 
 if __name__ == "__main__":
     unittest.main()
