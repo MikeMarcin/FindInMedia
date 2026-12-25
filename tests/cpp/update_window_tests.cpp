@@ -209,6 +209,45 @@ private slots:
 		QTRY_VERIFY(host.at_rest());
 		QVERIFY(QFile::exists(written));
 	}
+	void chess_analysis_makes_way()
+	{
+		const QTemporaryDir directory;
+		const auto          movie   = directory.filePath("lesson.mkv");
+		const auto          started = directory.filePath("started");
+		const auto          oldPath = qgetenv("PATH");
+		const auto          restore = qScopeGuard([&] { qputenv("PATH", oldPath); });
+		const auto          write   = [](const QString& aPath, const QByteArray& aText) {
+			QFile file(aPath);
+			return file.open(QIODevice::WriteOnly) && file.write(aText) == aText.size() && file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+		};
+		QVERIFY(write(movie, "a made-up video"));
+		// Video tools that never finish by themselves.
+		for (const auto* tool : { "ffprobe", "ffmpeg" }) {
+			QVERIFY(write(directory.filePath(tool), "#!/bin/sh\necho $$ >> '" + started.toUtf8() + "'\nexec sleep 60\n"));
+		}
+		qputenv("PATH", directory.path().toUtf8() + ":" + oldPath);
+		const auto runs = [&started] {
+			QFile file(started);
+			return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+		};
+		fim::host host(directory.filePath("data").toStdString());
+		QTRY_VERIFY(host.imports().Ready);
+		const auto& jobs = host.imports().Jobs;
+		host.import_files({ std::string(FIM_FIXTURES) + "/simple.vtt", movie.toStdString() }, true);
+		QTRY_VERIFY_WITH_TIMEOUT(runs() > 0, 10000);
+		QVERIFY(!host.at_rest());
+		host.hold_work(true);
+		QTRY_VERIFY_WITH_TIMEOUT(host.at_rest(), 10000);
+		QCOMPARE(jobs[0].State, fim::import_state::queued);
+		// What was finished stays finished, so only the video is left to do.
+		QCOMPARE(jobs[0].Files, std::vector{ movie.toStdString() });
+		const auto before = runs();
+		QTest::qWait(200);
+		QCOMPARE(runs(), before);
+		host.hold_work(false);
+		QTRY_VERIFY_WITH_TIMEOUT(runs() > before, 10000);
+		QCOMPARE(jobs[0].State, fim::import_state::running);
+	}
 };
 QTEST_MAIN(update_window_tests)
 #include "update_window_tests.moc"
