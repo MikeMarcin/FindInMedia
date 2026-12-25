@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0052"
 title: "Show and manage topics on the desktop"
-status: "Backlog"
+status: "Ready"
 rfcs: ["RFC-FIM-0051"]
 depends_on: ["FIM-0051"]
 closeout_for: ["RFC-FIM-0051"]
