@@ -1,0 +1,11 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0051",
+    "FIM-0052"
+  ],
+  "reserve_for": "agent-topics",
+  "purpose": "Find moments by topic with an agent",
+  "created": "2026-12-25T06:10:56.665423+00:00",
+  "base": "508573c00139860d6390a2d667a45dae23ca0f63"
+}

@@ -1,0 +1,32 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "agent-topics",
+  "scope": {"rfcs": ["RFC-DRAFT-0001"], "issues": ["DRAFT-0001", "DRAFT-0002"]},
+  "milestones": [
+    {
+      "id": "topic-finder",
+      "outcome": "An agent finds checked topics in a transcript without changing anything else",
+      "work": [{"issue": "DRAFT-0001"}, {"rfc": "RFC-DRAFT-0001", "criteria": ["AC02", "AC05"]}],
+      "depends_on": [],
+      "exit_criteria": [
+        "Reject bad output and resume after a failure with a fixture agent.",
+        "Compare search output and databases before topics and after removing them.",
+        "Record one real agent run on a made-up transcript."
+      ],
+      "boundary": "Core rules, topic storage, shelf choices in storage, agent process and CLI."
+    },
+    {
+      "id": "topic-desktop",
+      "outcome": "Topics can be found, searched, filtered and removed on the desktop",
+      "work": [{"issue": "DRAFT-0002"}, {"rfc": "RFC-DRAFT-0001", "criteria": ["AC01", "AC03", "AC04"]}],
+      "depends_on": ["topic-finder"],
+      "exit_criteria": [
+        "Refuse a shelf set to never after its recording was queued.",
+        "Find, filter, list, resume and remove topics in a Qt test, and inspect light and dark screens."
+      ],
+      "boundary": "Host queue, search presentation, shelf and agent settings, tests and documentation."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}
