@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0051"
 title: "Find topics in a transcript"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0051"]
 depends_on: []
 metadata: {"milestone_plan":{"id":"agent-topics","path":"docs/rfcs/plans/agent-topics/milestone-plan.json"}}
