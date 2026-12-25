@@ -8,6 +8,7 @@
 #include "fim/settings_store.hpp"
 #include "fim/shelf_landing.hpp"
 #include "fim/shelf_store.hpp"
+#include "fim/topic_store.hpp"
 #include "fim/worker.hpp"
 #include "fim/youtube_sources.hpp"
 #include "import_history.hpp"
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <fmt/format.h>
 #include <set>
+#include <utility>
 
 namespace fim {
 	namespace {
@@ -82,26 +84,35 @@ namespace fim {
 		session                         Session;
 		std::unique_ptr<library>        ReadConnection;
 		std::unique_ptr<library>        WriteConnection;
+		std::unique_ptr<library>        FindConnection;
+		std::unique_ptr<library>        PlanConnection;
 		std::unique_ptr<source_catalog> ReadCatalog;
 		std::unique_ptr<source_catalog> WriteCatalog;
 		std::unique_ptr<shelf_store>    ReadShelves;
 		std::unique_ptr<shelf_store>    WriteShelves;
+		bool                            Noting{ }; // Whether the reading connection has the topics attached.
 		worker                          Reads;
 		worker                          Writes;
 		worker                          Preferences;
 		worker                          Previews;
 		worker                          History;
+		worker                          Finding; // Its own lane: an agent can take hours over a shelf while imports go on.
+		worker                          Planning; // Working out what to send reads whole transcripts, and must not hold up a search.
 		worker                          Shelving; // Its own lane: shelves change while a long import writes.
 		shelves_projection              Shelves;
 		import_queue                    Queue;
 		QTimer                          RetryTimer;
 		std::string                     Active;
+		std::string                     ActiveTopics;
+		bool                            CoverAgain{ }; // An import finished while its shelf was being read.
+		topics_projection               Topics;
 		bool                            HistoryWritable{ true }, Saving{ }, Dirty{ }, AwaitingPage{ };
 		settings_projection             Settings;
 		std::string                     LastQuery;
 		search_mode                     LastMode{ search_mode::all_words };
 		media_id                        LastScope{ };
 		std::string                     LastSourceScope;
+		result_kinds                    LastKinds{ result_kinds::everything };
 		bool                            LastCaptionVariants{ };
 		bool                            Truncated{ }; // The last search found more than it listed.
 		media_id                        Surveyed{ }; // The item whose matches were last asked for.
@@ -119,6 +130,8 @@ namespace fim {
 				WriteConnection.reset();
 				WriteCatalog.reset();
 			})
+			, Finding([this] { FindConnection.reset(); })
+			, Planning([this] { PlanConnection.reset(); })
 			, Shelving([this] { WriteShelves.reset(); })
 		{
 			Settings.Filename = utf8(path(Directory) / "settings.json");
@@ -129,19 +142,20 @@ namespace fim {
 				drive();
 			});
 		}
+		library& open(std::unique_ptr<library>& aConnection) const
+		{
+			if (!aConnection) {
+				aConnection = std::make_unique<library>(Database);
+			}
+			return *aConnection;
+		}
 		library& read()
 		{
-			if (!ReadConnection) {
-				ReadConnection = std::make_unique<library>(Database);
-			}
-			return *ReadConnection;
+			return open(ReadConnection);
 		}
 		library& write()
 		{
-			if (!WriteConnection) {
-				WriteConnection = std::make_unique<library>(Database);
-			}
-			return *WriteConnection;
+			return open(WriteConnection);
 		}
 		source_catalog& sources(bool aWriting)
 		{
@@ -150,6 +164,20 @@ namespace fim {
 				connection = std::make_unique<source_catalog>(path(Directory) / "youtube-sources.sqlite");
 			}
 			return *connection;
+		}
+		/// Whether there are topics, with the reading worker prepared to search them.
+		bool noting()
+		{
+			const auto file = topics_path(path(Directory));
+			if (!std::filesystem::exists(file)) {
+				return false;
+			}
+			if (!Noting) {
+				const topic_store checked(file);
+				read().use_topics(file);
+				Noting = true;
+			}
+			return read().has_topics();
 		}
 		/// The shelves on the reading worker, or null while there is only Library and nothing to keep apart.
 		shelf_store* shelves()
@@ -183,6 +211,29 @@ namespace fim {
 			auto* store = aShown ? shelves() : shelves_if_readable();
 			return store && store->shelves().size() > 1 ? aShown.value_or(store->current()) : all_shelves;
 		}
+		/// One page of what was said and of topics, as asked for. Topics that cannot be read never stop a search.
+		search_page look_up(const query& aQuery, result_kinds aKinds, const std::vector<media_binding>* aScope, shelf_id aShelf, std::stop_token aStop)
+		{
+			search_page page;
+			if (aKinds != result_kinds::topics) {
+				page = read().search(aQuery, aStop, aScope, aShelf);
+			}
+			if (aKinds == result_kinds::said) {
+				return page;
+			}
+			bool noted{ };
+			try {
+				noted = noting();
+			} catch (const error&) {
+				// load_topics says why.
+			}
+			if (noted) {
+				auto topics  = read().search_topics(aQuery, aStop, aScope, aShelf);
+				page.HasMore = page.HasMore || topics.HasMore || page.Hits.size() + topics.Hits.size() > aQuery.Limit;
+				page.Hits    = merge_topics(std::move(page.Hits), std::move(topics.Hits), aQuery.Limit);
+			}
+			return page;
+		}
 		std::optional<shelf_id> shown() const
 		{
 			return Shelves.Ready ? std::optional(Shelves.Current) : std::nullopt;
@@ -193,6 +244,7 @@ namespace fim {
 			std::string          Message;
 			std::optional<shelf> Made;
 			shelf_id             Deleted{ };
+			bool                 Cover{ }; ///< A shelf that reads everything may hold something new.
 		};
 		/// Runs a change to the shelves in order on their own worker, then shows the outcome. Changes never supersede each other.
 		template <class TEffect>
@@ -232,6 +284,9 @@ namespace fim {
 						emit aHost.operation_changed({ state.busy(), false, outcome.Message });
 					}
 					state.refresh();
+					if (outcome.Cover) {
+						state.cover();
+					}
 					if ((outcome.Made || left) && state.LastQuery.empty()) {
 						// The transcript shown belongs to the shelf before this one.
 						aHost.search({ }, state.LastMode);
@@ -472,6 +527,7 @@ namespace fim {
 			}
 			update_cooldown();
 			Active.clear();
+			cover();
 			save_history();
 			emit Owner->imports_changed();
 			emit Owner->operation_changed({ false, aError, aMessage });
@@ -480,13 +536,171 @@ namespace fim {
 		}
 		void start_files(std::vector<std::string> aPaths, bool aChess, shelf_id aShelf);
 		void start_source(media_request aRequest, std::string aBatchId, shelf_id aShelf);
+		void topic_progress(const std::string& aMessage, int aPermille)
+		{
+			const auto current = find_job(ActiveTopics);
+			if (current == Queue.Jobs.end()) {
+				return;
+			}
+			current->Message  = aMessage;
+			current->Permille = aPermille;
+			emit Owner->imports_changed();
+			if (!Topics.Any) {
+				load_topics();
+			}
+		}
+		void finish_topics(const topic_report& aReport, const std::string& aError)
+		{
+			const auto current = find_job(ActiveTopics);
+			ActiveTopics.clear();
+			if (current == Queue.Jobs.end()) {
+				return;
+			}
+			const auto summary = topic_summary(aReport);
+			current->State     = aReport.Cancelled ? import_state::paused : aError.empty() && aReport.Problem.empty() ? import_state::complete
+																													  : import_state::attention;
+			current->Message   = !aError.empty() ? aError : aReport.Cancelled ? "Paused. " + (aReport.Topics ? summary : std::string("Topics found so far are kept."))
+																			  : summary;
+			const auto message = current->Title + ": " + current->Message;
+			const bool failed  = current->State == import_state::attention;
+			save_history();
+			emit Owner->imports_changed();
+			emit Owner->operation_changed({ busy(), failed, message });
+			show_topics();
+			if (std::exchange(CoverAgain, false)) {
+				cover();
+			}
+			drive();
+		}
+		/// The recording whose topics stand in for results, or none.
+		media_id listed() const
+		{
+			return LastQuery.empty() && LastKinds != result_kinds::said ? LastScope : 0;
+		}
+		/// Reads whether there are topics and, when nothing is being searched, those of the recording being shown.
+		void load_topics()
+		{
+			using found      = std::pair<bool, std::vector<hit>>;
+			const auto scope = listed();
+			enqueue<found>(
+				Reads, channel::contents,
+				[this, scope](std::stop_token) -> found {
+					const bool any = noting();
+					return { any, any && scope ? read().list_topics(scope) : std::vector<hit>{ } };
+				},
+				[scope](host& aHost, found aFound, std::string aError) {
+					auto& state = *aHost.Impl;
+					if (const topics_projection now{ aFound.first, std::move(aError) }; now != state.Topics) {
+						state.Topics = now;
+						emit aHost.topics_changed(now);
+					}
+					if (const auto wanted = state.listed(); wanted != scope) {
+						if (state.Topics.Any) {
+							state.load_topics(); // Another recording was chosen meanwhile.
+						}
+					} else if (scope) {
+						emit aHost.search_changed({ std::move(aFound.second), false, false, "", "" });
+					}
+				});
+		}
+		/// Shows topics that were just found or removed.
+		void show_topics()
+		{
+			load_topics();
+			if (!LastQuery.empty() && LastKinds != result_kinds::said) {
+				Owner->search(LastQuery, LastMode, LastScope, LastSourceScope, LastCaptionVariants, LastKinds);
+			}
+		}
+		static std::string shelf_title(const shelf& aShelf)
+		{
+			return "Topics on " + aShelf.Name;
+		}
+		/// Queues reading what is new on the shelves that read everything.
+		void cover()
+		{
+			using due = std::vector<shelf>;
+			enqueue<due>(
+				Planning, channel::coverage,
+				[this](std::stop_token aStop) {
+					due        found;
+					const auto directory = path(Directory);
+					if (!std::filesystem::exists(shelves_path(directory)) || !std::filesystem::exists(Database)) {
+						return found;
+					}
+					for (const auto& shelf : shelf_store(shelves_path(directory)).shelves()) {
+						topic_request request;
+						request.Shelf    = shelf.Id;
+						request.Standing = true;
+						if (shelf.Topics == topic_policy::always && !fim::plan_topics(directory, open(PlanConnection), request, aStop).Transcripts.empty()) {
+							found.push_back(shelf);
+						}
+					}
+					return found;
+				},
+				[](host& aHost, due aDue, const std::string& aError) {
+					auto& state = *aHost.Impl;
+					if (!aError.empty()) {
+						state.report("Topics for new recordings: " + aError);
+					}
+					for (const auto& shelf : aDue) {
+						const auto job = std::ranges::find_if(state.Queue.Jobs, [&](const auto& aJob) { return aJob.Topics && aJob.Topics->Standing && aJob.Topics->Shelf == shelf.Id; });
+						if (job != state.Queue.Jobs.end()) {
+							if (job->State == import_state::running) {
+								state.CoverAgain = true;
+							}
+							if (job->State != import_state::complete && job->State != import_state::attention) {
+								continue; // A paused one waits for the owner.
+							}
+							state.Queue.Jobs.erase(job);
+						}
+						topic_request request;
+						request.Shelf    = shelf.Id;
+						request.Standing = true;
+						aHost.find_topics(std::move(request), shelf_title(shelf));
+					}
+				});
+		}
 		void drive()
+		{
+			drive_topics();
+			drive_imports();
+		}
+		void drive_topics()
+		{
+			if (!Queue.Ready || !Shelves.Ready || !Settings.Ready || !ActiveTopics.empty() || !Session.alive()) {
+				return;
+			}
+			const auto job = std::ranges::find_if(Queue.Jobs, [](const auto& aJob) { return aJob.Topics && aJob.State == import_state::queued; });
+			if (job == Queue.Jobs.end()) {
+				return;
+			}
+			ActiveTopics         = job->Id;
+			job->State           = import_state::running;
+			job->Message         = "Checking the transcripts…";
+			job->Permille        = -1;
+			auto request         = *job->Topics;
+			request.Instructions = Settings.Values.TopicInstructions;
+			enqueue<topic_report>(
+				Finding, channel::topics,
+				[this, request = std::move(request), guard = QPointer<host>(Owner)](std::stop_token aStop, ticket aTicket) {
+					return fim::find_topics(path(Directory), open(FindConnection), request, aStop, [&](const std::string& aMessage, int aPermille) {
+						post(guard, [aTicket, aMessage, aPermille](host& aHost) {
+							if (aHost.Impl->Session.current(aTicket)) {
+								aHost.Impl->topic_progress(aMessage, aPermille);
+							}
+						});
+					});
+				},
+				[](host& aHost, const topic_report& aReport, const std::string& aError) { aHost.Impl->finish_topics(aReport, aError); });
+			emit Owner->imports_changed();
+		}
+		void drive_imports()
 		{
 			if (!Queue.Ready || !Shelves.Ready || !Active.empty() || Session.pending(channel::mutation) || !Session.alive()) {
 				return;
 			}
 			auto job = std::ranges::find_if(Queue.Jobs, [this](const auto& aJob) {
-				return aJob.State == import_state::queued && !(Queue.CaptionRetryAt && aJob.waits_for_captions());
+				return !aJob.Topics && aJob.State == import_state::queued && !(Queue.CaptionRetryAt && aJob.waits_for_captions());
 			});
 			if (job == Queue.Jobs.end()) {
 				return;
@@ -531,7 +745,7 @@ namespace fim {
 			Owner->load_collections();
 			if (!LastQuery.empty()) {
 				Owner->search(LastQuery, LastMode, LastScope, LastSourceScope,
-							  LastCaptionVariants);
+							  LastCaptionVariants, LastKinds);
 			}
 		}
 	};
@@ -541,6 +755,7 @@ namespace fim {
 	{
 		load_settings();
 		load_shelves();
+		Impl->load_topics();
 		Impl->restore();
 	}
 	host::~host()
@@ -548,6 +763,8 @@ namespace fim {
 		Impl->Session.shutdown();
 		Impl->Reads.shutdown();
 		Impl->Writes.shutdown();
+		Impl->Finding.shutdown();
+		Impl->Planning.shutdown();
 		Impl->Preferences.shutdown();
 		Impl->Previews.shutdown();
 		if (Impl->Dirty) {
@@ -625,7 +842,7 @@ namespace fim {
 		emit shelves_changed(shelves);
 		load_library();
 		load_collections();
-		search(Impl->LastQuery, Impl->LastMode, 0, { }, Impl->LastCaptionVariants);
+		search(Impl->LastQuery, Impl->LastMode, 0, { }, Impl->LastCaptionVariants, Impl->LastKinds);
 		Impl->Shelving.submit(channel::shelves, [directory = path(Impl->Directory), aShelf](std::stop_token) {
 			try {
 				if (std::filesystem::exists(shelves_path(directory))) {
@@ -653,11 +870,11 @@ namespace fim {
 		Impl->change_shelves([shelf = std::move(aShelf), recordings = std::vector(recordings.begin(), recordings.end())](shelf_store& aStore) -> impl::shelves_outcome {
 			const auto saved = aStore.save(shelf);
 			if (shelf.Id) {
-				return { "Saved shelf " + saved.Name, { }, { } };
+				return { "Saved shelf " + saved.Name, { }, { }, true };
 			}
 			aStore.move(recordings, saved.Id);
 			aStore.choose(saved.Id);
-			return { "Made shelf " + saved.Name + ". Imports land here while you are on it.", saved, { } };
+			return { "Made shelf " + saved.Name + ". Imports land here while you are on it.", saved, { }, true };
 		});
 		return { };
 	}
@@ -669,7 +886,7 @@ namespace fim {
 		}
 		Impl->change_shelves([aShelf, name = shelf->Name, library = Impl->Shelves.Shelves.front().Name](shelf_store& aStore) -> impl::shelves_outcome {
 			aStore.remove(aShelf);
-			return { "Deleted shelf " + name + ". Its recordings are on " + library + ".", { }, aShelf };
+			return { "Deleted shelf " + name + ". Its recordings are on " + library + ".", { }, aShelf, true };
 		});
 	}
 	void host::move_recordings(std::vector<std::string> aSources, shelf_id aShelf)
@@ -684,7 +901,7 @@ namespace fim {
 				recordings.insert(recording_of(source));
 			}
 			aStore.move({ recordings.begin(), recordings.end() }, aShelf);
-			return { fmt::format("Moved {} {} to {}", recordings.size(), recordings.size() == 1 ? "recording" : "recordings", name), { }, { } };
+			return { fmt::format("Moved {} {} to {}", recordings.size(), recordings.size() == 1 ? "recording" : "recordings", name), { }, { }, true };
 		});
 	}
 	void host::move_source(std::string aUrl, shelf_id aShelf)
@@ -698,7 +915,7 @@ namespace fim {
 			std::set<std::string> recordings(found.begin(), found.end());
 			aStore.move({ recordings.begin(), recordings.end() }, aShelf);
 			aStore.remember(url, aShelf);
-			return { fmt::format("Moved {} {} to {}", recordings.size(), recordings.size() == 1 ? "recording" : "recordings", name), { }, { } };
+			return { fmt::format("Moved {} {} to {}", recordings.size(), recordings.size() == 1 ? "recording" : "recordings", name), { }, { }, true };
 		});
 	}
 	std::string host::data_directory() const
@@ -735,6 +952,7 @@ namespace fim {
 				}
 				aHost.Impl->Settings = std::move(aResult);
 				emit aHost.settings_changed(aHost.Impl->Settings);
+				aHost.Impl->drive();
 			});
 	}
 	void host::save_settings(fim::settings aValues)
@@ -806,13 +1024,14 @@ namespace fim {
 			});
 	}
 	void host::search(std::string aQuery, search_mode aMode, media_id aScope, std::string aSourceScope,
-					  bool aCaptionVariants)
+					  bool aCaptionVariants, result_kinds aKinds)
 	{
 		Impl->LastQuery           = aQuery;
 		Impl->LastMode            = aMode;
 		Impl->LastScope           = aScope;
 		Impl->LastSourceScope     = aSourceScope;
 		Impl->LastCaptionVariants = aCaptionVariants;
+		Impl->LastKinds           = aKinds;
 		Impl->Truncated           = false;
 		Impl->Surveyed            = 0;
 		Impl->Session.cancel(channel::moments);
@@ -824,7 +1043,11 @@ namespace fim {
 		if (aQuery.empty()) {
 			Impl->Session.cancel(channel::search);
 			Impl->Reads.cancel(channel::search);
-			emit search_changed({ { }, false, false, "", "" });
+			const bool contents = Impl->listed() && Impl->Topics.Any;
+			emit       search_changed({ { }, false, contents, "", "" });
+			if (contents) {
+				Impl->load_topics();
+			}
 			return;
 		}
 		query query;
@@ -840,13 +1063,14 @@ namespace fim {
 		auto* state = Impl.get();
 		Impl->enqueue<search_page>(
 			Impl->Reads, channel::search,
-			[state, query, aSourceScope, shown = Impl->shown()](std::stop_token aStop) {
-				const auto shelf = state->covered(shown);
-				if (aSourceScope.empty()) {
-					return state->read().search(query, aStop, nullptr, shelf);
+			[state, query, aSourceScope, aKinds, shown = Impl->shown()](std::stop_token aStop) {
+				const auto                 shelf = state->covered(shown);
+				std::vector<media_binding> bindings;
+				if (!aSourceScope.empty()) {
+					bindings = state->sources(false).bindings(aSourceScope);
 				}
-				auto bindings = state->sources(false).bindings(aSourceScope);
-				return state->read().search(query, aStop, &bindings, shelf);
+				const auto* scope = aSourceScope.empty() ? nullptr : &bindings;
+				return state->look_up(query, aKinds, scope, shelf, aStop);
 			},
 			[aQuery](host& aHost, search_page aPage, std::string aError) {
 				if (aError.empty()) {
@@ -902,11 +1126,11 @@ namespace fim {
 		Impl->Surveyed = aMediaId;
 		Impl->enqueue<moments_projection>(
 			Impl->Reads, channel::moments,
-			[state, query, aMediaId](std::stop_token aStop) {
-				const auto         page = state->read().search(query, aStop);
+			[state, query, aMediaId, kinds = Impl->LastKinds](std::stop_token aStop) {
+				const auto         page = state->look_up(query, kinds, nullptr, all_shelves, aStop);
 				moments_projection found{ aMediaId, { }, page.HasMore };
 				for (const auto& hit : page.Hits) {
-					found.Marks.push_back({ hit.Key.CueOrdinal, hit.StartMs });
+					found.Marks.push_back({ hit.Key.CueOrdinal, hit.StartMs, hit.Key.Topic != 0 });
 				}
 				return found;
 			},
@@ -1203,7 +1427,11 @@ namespace fim {
 		}
 		if (job->State == import_state::running) {
 			job->State = import_state::stopping;
-			Impl->Writes.cancel(channel::mutation);
+			if (job->Topics) {
+				Impl->Finding.cancel(channel::topics);
+			} else {
+				Impl->Writes.cancel(channel::mutation);
+			}
 		} else if (job->State == import_state::queued) {
 			job->State   = import_state::paused;
 			job->Message = "Removed from the queue. Resume to add it again.";
@@ -1248,6 +1476,60 @@ namespace fim {
 			Impl->save_history();
 			emit imports_changed();
 		}
+	}
+	const topics_projection& host::topics() const
+	{
+		return Impl->Topics;
+	}
+	void host::plan_topics(topic_request aRequest)
+	{
+		emit  topics_planned({ { }, true, "" });
+		auto* state = Impl.get();
+		Impl->enqueue<topic_plan>(
+			Impl->Planning, channel::plans,
+			[state, request = std::move(aRequest)](std::stop_token aStop) {
+				return fim::plan_topics(path(state->Directory), state->open(state->PlanConnection), request, aStop);
+			},
+			[](host& aHost, topic_plan aPlan, std::string aError) { emit aHost.topics_planned({ std::move(aPlan), false, std::move(aError) }); });
+	}
+	bool host::find_topics(topic_request aRequest, std::string aTitle)
+	{
+		if (aRequest.Sources.size() > static_cast<std::size_t>(max_topic_choice)) {
+			Impl->report(fmt::format("Choose at most {} recordings at a time, or a whole shelf.", max_topic_choice));
+			return false;
+		}
+		// What was agreed to stays agreed to, whatever settings say by the time it runs.
+		aRequest.Agent = Impl->Settings.Values.Agent;
+		aRequest.Model = Impl->Settings.Values.AgentModel;
+		import_job job;
+		job.Title  = std::move(aTitle);
+		job.Topics = std::move(aRequest);
+		return Impl->add(std::move(job));
+	}
+	void host::remove_topics(std::vector<std::string> aSources)
+	{
+		// Not superseded by the next removal: each one is carried out.
+		Impl->Planning.submit(channel::topics, [guard = QPointer<host>(this), directory = path(Impl->Directory), sources = std::move(aSources)](std::stop_token) {
+			std::string message, failure;
+			try {
+				const auto removed = fim::remove_topics(directory, sources);
+				message            = fmt::format("Removed {} {}", removed, removed == 1 ? "topic" : "topics");
+			} catch (const std::exception& problem) {
+				failure = problem.what();
+			}
+			post(guard, [message, failure](host& aHost) {
+				emit aHost.operation_changed({ aHost.Impl->busy(), !failure.empty(), failure.empty() ? message : failure });
+				aHost.Impl->show_topics();
+			});
+		});
+	}
+	void host::check_agent(std::string aAgent)
+	{
+		emit agent_checked({ aAgent, true, { } });
+		Impl->enqueue<agent_status>(
+			Impl->Preferences, channel::agent,
+			[aAgent](std::stop_token aStop) { return fim::check_agent(aAgent, aStop); },
+			[aAgent](host& aHost, agent_status aStatus, const std::string&) { emit aHost.agent_checked({ aAgent, false, std::move(aStatus) }); });
 	}
 	bool host::compact_chess(bool aDiscardEvidence)
 	{

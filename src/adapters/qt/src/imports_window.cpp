@@ -586,7 +586,10 @@ namespace fim::qt {
 				}
 			}
 			const auto& shelves = Host.shelves().Shelves;
-			if (const auto* shelf = find_shelf(shelves, aJob.Shelf); shelves.size() > 1 && shelf && !aJob.Compact) {
+			if (aJob.Topics) {
+				info << QString::fromUtf8(agent_name(aJob.Topics->Agent).data()) + (aJob.Topics->Model.empty() ? QString{ } : " (" + q(aJob.Topics->Model) + ")");
+			}
+			if (const auto* shelf = find_shelf(shelves, aJob.Shelf); shelves.size() > 1 && shelf && !aJob.Compact && !aJob.Topics) {
 				info << tr("On %1").arg(q(shelf->Name));
 			}
 			Meta->setText(info.join(", "));
@@ -595,6 +598,8 @@ namespace fim::qt {
 				const auto limited = std::ranges::count_if(aJob.Current.Items, [](const auto& aItem) { return aItem.Error.starts_with("HTTP Error 429"); });
 				const auto pending = std::ranges::count(aJob.Current.Items, "pending", &batch_item::State);
 				Message->setText(tr("Captions on this page: %1 rate limited, %2 waiting to start").arg(limited).arg(pending));
+			} else if (queued && aJob.Topics) {
+				Message->setText(tr("Starts automatically when the topics before it are done."));
 			} else if (queued) {
 				Message->setText(aHold && aJob.waits_for_captions() ? tr("Caption requests will start automatically after the wait.") : tr("Starts automatically when the previous import finishes."));
 			} else if (running && !aJob.Current.Items.empty()) {
@@ -605,12 +610,14 @@ namespace fim::qt {
 			}
 			Activity->setVisible(running);
 			Pause->setVisible(running || queued);
-			Pause->setText(queued ? tr("Pause queued import") : aJob.Compact ? tr("Cancel compaction")
-																			 : tr("Pause import"));
+			Pause->setText(aJob.Topics ? tr("Pause") : queued ? tr("Pause queued import")
+							   : aJob.Compact                 ? tr("Cancel compaction")
+															  : tr("Pause import"));
 			Pause->setEnabled(aJob.State != import_state::stopping);
 			Resume->setVisible(aJob.resumable());
-			Resume->setText(aJob.DiscardEvidence ? tr("Retry cleanup…") : aJob.Compact ? tr("Retry compaction")
-																					   : tr("Resume unfinished"));
+			Resume->setText(aJob.Topics ? tr("Read the rest") : aJob.DiscardEvidence ? tr("Retry cleanup…")
+								: aJob.Compact                                       ? tr("Retry compaction")
+																					 : tr("Resume unfinished"));
 			Captions->setVisible(aJob.resumable() && aJob.youtube() && aJob.Request.Chess);
 			Remove->setEnabled(!running && !queued);
 			Remove->setToolTip(running || queued ? tr("Pause the import before removing it.") : tr("Keep all saved captions and positions and remove this entry from the list."));
@@ -652,7 +659,9 @@ namespace fim::qt {
 				for (const auto& file : aJob.Files) {
 					lines << q(file);
 				}
-				if (aJob.DiscardEvidence) {
+				if (aJob.Topics) {
+					lines << tr("The agent reads one part of a transcript at a time. Topics are kept part by part, so they can be searched while the rest is read, and pausing loses none. Imports go on meanwhile.");
+				} else if (aJob.DiscardEvidence) {
 					lines << tr("Removes frame data from finished, unedited intervals. Searchable positions and unfinished work stay saved. Stopping leaves completed cleanup in place.");
 				} else if (aJob.Compact) {
 					lines << tr("Compaction reclaims unused space and keeps detailed frame data.");
@@ -692,7 +701,7 @@ namespace fim::qt {
 			}
 			QStringList summary;
 			if (running) {
-				summary << tr("1 running");
+				summary << tr("%1 running").arg(running);
 			}
 			if (queued > waiting) {
 				summary << tr("%1 queued").arg(queued - waiting);

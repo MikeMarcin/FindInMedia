@@ -6,6 +6,7 @@
 #include "fim/models.hpp"
 #include "fim/settings_window.hpp"
 #include "fim/shelf_menu.hpp"
+#include "fim/topic_menu.hpp"
 #include "fim/ui_kit.hpp"
 #include "fim/youtube_dialog.hpp"
 
@@ -27,6 +28,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -267,15 +269,34 @@ namespace fim::qt {
 					? QString{ }
 					: q(match_class_name(hit->MatchClass)) + ": " + q(hit->MatchedTerm) + ", ";
 				aPainter->setFont(opt.font);
+				int indent{ };
+				if (hit->Key.Topic) {
+					// An agent wrote this line, so it never passes for something that was said.
+					auto font = opt.font;
+					font.setPointSizeF(std::max(8.0, font.pointSizeF() * 0.86));
+					font.setWeight(QFont::DemiBold);
+					const auto  word = QStringLiteral("Topic");
+					const QRect pill(text.left(), text.top(), QFontMetrics(font).horizontalAdvance(word) + 12, lineH);
+					aPainter->setRenderHint(QPainter::Antialiasing, true);
+					aPainter->setPen(Qt::NoPen);
+					aPainter->setBrush(blend(ground, ink, 0.12));
+					aPainter->drawRoundedRect(pill, 4.0, 4.0);
+					aPainter->setPen(ink);
+					aPainter->setFont(font);
+					aPainter->drawText(pill, Qt::AlignCenter, word);
+					aPainter->setFont(opt.font);
+					indent = pill.width() + 7;
+				}
 				aPainter->setPen(quiet);
-				aPainter->drawText(QRect(text.left(), text.top(), text.width(), lineH), Qt::AlignLeft | Qt::AlignVCenter,
-								   opt.fontMetrics.elidedText(badge + q(hit->Title), Qt::ElideRight, text.width()));
+				aPainter->drawText(QRect(text.left() + indent, text.top(), text.width() - indent, lineH), Qt::AlignLeft | Qt::AlignVCenter,
+								   opt.fontMetrics.elidedText(badge + q(hit->Title), Qt::ElideRight, text.width() - indent));
 				// The excerpt starts just before the match, so the matched words are always in view.
 				const std::string_view spoken(hit->Text);
 				const auto             begin  = static_cast<std::size_t>(std::clamp<std::int64_t>(hit->MatchBegin, 0, static_cast<std::int64_t>(spoken.size())));
 				const auto             full   = q(spoken);
 				const auto             before = q(spoken.substr(0, begin)).size();
-				auto                   start  = std::max<qsizetype>(0, before - 48);
+				// A topic is one sentence, so it is read from its beginning.
+				auto start = hit->Key.Topic ? 0 : std::max<qsizetype>(0, before - 48);
 				if (start > 0) {
 					if (const auto space = full.indexOf(' ', start); space >= 0 && space < before) {
 						start = space + 1;
@@ -333,6 +354,10 @@ namespace fim::qt {
 				layout.draw(aPainter, origin);
 				if (last.isValid() && last.textStart() + last.textLength() < excerpt.size()) {
 					aPainter->drawText(QPointF(origin.x() + last.naturalTextWidth(), origin.y() + last.y() + last.ascent()), QStringLiteral(" …"));
+				} else if (!hit->Quote.empty() && origin.y() + y + lineH <= text.bottom() + 1) {
+					aPainter->setPen(quiet);
+					aPainter->drawText(QRect(text.left(), static_cast<int>(origin.y() + y), text.width(), lineH), Qt::AlignLeft | Qt::AlignVCenter,
+									   opt.fontMetrics.elidedText("“" + q(hit->Quote) + "”", Qt::ElideRight, text.width()));
 				}
 				aPainter->restore();
 			}
@@ -568,6 +593,7 @@ namespace fim::qt {
 				int          Row = -1; ///< Its result row, or -1 when the list does not reach it.
 				int          Ordinal{ };
 				milliseconds Time{ };
+				bool         Topic{ };
 			};
 			/// Matches in time order, over a recording of aLength.
 			void set_matches(std::vector<match> aMatches, milliseconds aLength)
@@ -611,6 +637,11 @@ namespace fim::qt {
 					const double x    = x_of(Matches[index].Time);
 					const double wide = static_cast<int>(index) == Hovered ? 5.0 : 3.0;
 					painter.setBrush(theme.Trim);
+					if (Matches[index].Topic) {
+						// A dot, so it reads as a place in the recording and not as a word that was said.
+						painter.drawEllipse(QPointF(x, track.center().y()), wide * 0.6 + 1.6, wide * 0.6 + 1.6);
+						continue;
+					}
 					painter.drawRect(QRectF(x - wide / 2.0, track.top() + 2.0, wide, track.height() - 4.0));
 				}
 				// The needle stands proud of the strip on both sides, so it reads as a position and not as another match.
@@ -633,7 +664,8 @@ namespace fim::qt {
 				}
 				Hovered = index;
 				setCursor(index >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
-				setToolTip(index >= 0 ? "Match at " + q(timecode(Matches[static_cast<std::size_t>(index)].Time)) : QString{ });
+				const auto* match = index >= 0 ? &Matches[static_cast<std::size_t>(index)] : nullptr;
+				setToolTip(match ? (match->Topic ? "Topic at " : "Match at ") + q(timecode(match->Time)) : QString{ });
 				update();
 			}
 			void leaveEvent(QEvent* aEvent) override
@@ -695,7 +727,10 @@ namespace fim::qt {
 			}
 			void describe()
 			{
-				const auto count = Matches.size() == 1U ? QStringLiteral("1 match") : QString::number(Matches.size()) + " matches";
+				const auto topics = static_cast<std::size_t>(std::ranges::count(Matches, true, &match::Topic));
+				const auto said   = Matches.size() - topics;
+				const auto count  = (topics ? QString::number(topics) + (topics == 1 ? " topic" : " topics") : QString{ })
+					+ (topics && said ? ", " : "") + (said || !topics ? QString::number(said) + (said == 1 ? " match" : " matches") : QString{ });
 				setAccessibleDescription(count + ". Showing " + q(timecode(Moment)) + " of " + q(timecode(Length)) + ".");
 				update();
 			}
@@ -769,6 +804,10 @@ namespace fim::qt {
 		QLabel*                                   ScopeLabel;
 		QLabel*                                   ResultLabel;
 		shelf_menu*                               Shelf{ };
+		topic_menu*                               Topics{ };
+		QComboBox*                                Kinds{ };
+		quiet_button*                             EveryKind{ };
+		quiet_button*                             IdleTopics{ };
 		shelf_id                                  ShownShelf{ library_shelf };
 		std::string                               ShelfProblem;
 		QLabel*                                   ContextTitle;
@@ -947,7 +986,18 @@ namespace fim::qt {
 			// Several recordings can move to another shelf together.
 			Library->setSelectionMode(QAbstractItemView::ExtendedSelection);
 			Library->setContextMenuPolicy(Qt::CustomContextMenu);
-			QObject::connect(Library, &QListView::customContextMenuRequested, Window, [this](const QPoint& aAt) { Shelf->offer_move(Library->viewport()->mapToGlobal(aAt)); });
+			QObject::connect(Library, &QListView::customContextMenuRequested, Window, [this](const QPoint& aAt) {
+				if (shelf_choice().Recordings.empty()) {
+					return;
+				}
+				auto* menu = new QMenu(Window);
+				menu->setObjectName("libraryMenu");
+				menu->setAttribute(Qt::WA_DeleteOnClose);
+				Topics->offer(*menu);
+				menu->addSeparator();
+				Shelf->offer_move(*menu);
+				menu->popup(Library->viewport()->mapToGlobal(aAt));
+			});
 			Library->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 			Library->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 			Library->setResizeMode(QListView::Adjust);
@@ -977,7 +1027,18 @@ namespace fim::qt {
 			CaptionVariants->setAttribute(Qt::WA_LayoutUsesWidgetRect, true);
 			ResultLabel->setMinimumHeight(add->sizeHint().height());
 			ResultLabel->setObjectName("resultCount");
+			// The choice appears with the first topics. Until then there is only what was said.
+			Kinds = new quiet_combo(center);
+			Kinds->setObjectName("resultKinds");
+			Kinds->setAccessibleName("Which results to show");
+			Kinds->addItem("Said and topics", static_cast<int>(result_kinds::everything));
+			Kinds->addItem("Only what was said", static_cast<int>(result_kinds::said));
+			Kinds->addItem("Only topics", static_cast<int>(result_kinds::topics));
+			enable_row_accessibility(Kinds->view());
+			Kinds->hide();
+			QObject::connect(Kinds, &QComboBox::currentIndexChanged, Window, [this] { run_search(); });
 			resultHeader->addWidget(ResultLabel, 1);
+			resultHeader->addWidget(Kinds);
 			resultHeader->addWidget(CaptionVariants);
 			centerLayout->addLayout(resultHeader);
 			update_variant_eligibility();
@@ -1042,12 +1103,21 @@ namespace fim::qt {
 			EveryShelf->setObjectName("widenAllShelves");
 			TryVariants = new quiet_button("Include caption variants", NoMatchActions);
 			TryVariants->setObjectName("widenVariants");
-			for (auto* choice : { AnyWord, EveryMedia, EveryShelf, TryVariants }) {
+			EveryKind = new quiet_button("Search what was said and topics", NoMatchActions);
+			EveryKind->setObjectName("widenAllKinds");
+			for (auto* choice : { EveryKind, AnyWord, EveryMedia, EveryShelf, TryVariants }) {
 				widerChoices->addWidget(choice, 0, Qt::AlignHCenter);
 			}
 			emptyLayout->addWidget(NoMatchActions);
+			IdleTopics = new quiet_button({ }, emptyPage);
+			IdleTopics->setObjectName("idleFindTopics");
+			IdleTopics->setToolTip("An agent reads the transcripts and notes what each part is about");
+			IdleTopics->hide();
+			emptyLayout->addWidget(IdleTopics, 0, Qt::AlignHCenter);
+			QObject::connect(IdleTopics, &QPushButton::clicked, Window, [this] { Topics->find(); });
 			NoMatchActions->hide();
 			QObject::connect(AnyWord, &QPushButton::clicked, Window, [this] { Mode->setCurrentIndex(static_cast<int>(search_mode::any_word)); });
+			QObject::connect(EveryKind, &QPushButton::clicked, Window, [this] { Kinds->setCurrentIndex(0); });
 			QObject::connect(EveryMedia, &QPushButton::clicked, all, &QPushButton::click);
 			QObject::connect(EveryShelf, &QPushButton::clicked, Window, [this] { Host.choose_shelf(all_shelves); });
 			QObject::connect(TryVariants, &QPushButton::clicked, CaptionVariants, [this] { CaptionVariants->setChecked(true); });
@@ -1278,6 +1348,12 @@ namespace fim::qt {
 			settings->setMenuRole(QAction::PreferencesRole);
 			settings->setShortcut(QKeySequence("Ctrl+,"));
 			Shelf->add_to(*Window->menuBar());
+			Topics = new topic_menu(Host, Window, [this] { return shelf_choice(); }, [this, settings] {
+				settings->trigger();
+				if (SettingsWindow) {
+					SettingsWindow->focus_agent();
+				} });
+			Topics->add_to(*Window->menuBar());
 			// The same six themes the Settings window offers, one click away.
 			auto* view      = Window->menuBar()->addMenu("&View");
 			auto* themeMenu = view->addMenu("&Theme");
@@ -1388,10 +1464,10 @@ namespace fim::qt {
 						SourceScopes->setCurrentIndex(0);
 					}
 					show_scope(q(media->Title));
+					// Without words to look for, its topics are listed beside its transcript.
+					run_search();
 					if (Query->text().isEmpty()) {
 						Host.show_context(media->Id);
-					} else {
-						run_search();
 					}
 				}
 			});
@@ -1450,6 +1526,8 @@ namespace fim::qt {
 			QObject::connect(&Host, &host::settings_changed, Window,
 							 [this](const settings_projection& aP) { apply_settings(aP); });
 			QObject::connect(&Host, &host::shelves_changed, Window, [this](const shelves_projection& aP) { show_shelves(aP); });
+			QObject::connect(&Host, &host::topics_changed, Window, [this](const topics_projection& aP) { show_topics(aP); });
+			show_topics(Host.topics());
 			QObject::connect(&Host, &host::library_changed, Window, [this](const library_projection& aP) {
 				Applying = true;
 				MediaModel->apply(aP.Media);
@@ -1477,11 +1555,21 @@ namespace fim::qt {
 				SearchingTimer->stop();
 				CueRows->set_marks(searched_words(aP.Query, static_cast<search_mode>(Mode->currentIndex()), aP.Hits));
 				Transcript->viewport()->update();
-				Applying = true;
+				const bool  contents = aP.Query.empty() && !aP.Hits.empty();
+				const auto* before   = ResultModel->at(Results->currentIndex().row());
+				const auto  chosen   = before ? before->Key : result_key{ };
+				Applying             = true;
 				ResultModel->apply(aP.Hits);
+				if (const auto* now = ResultModel->at(Results->currentIndex().row()); contents && now && now->Key != chosen) {
+					// Nobody chose a topic yet, so the transcript stays where it is.
+					Results->setCurrentIndex({ });
+				}
 				Applying              = false;
-				const auto countLabel = QString::number(aP.Hits.size()) + (aP.HasMore ? "+ matches" : (aP.Hits.size() == 1 ? " match" : " matches"));
-				ResultLabel->setText(aP.Query.empty() ? QString{ } : countLabel);
+				const bool topics     = std::ranges::all_of(aP.Hits, [](const auto& aHit) { return aHit.Key.Topic != 0; }) && !aP.Hits.empty();
+				const auto what       = topics ? QStringLiteral(" topic") : QStringLiteral(" match");
+				const auto countLabel = QString::number(aP.Hits.size()) + (aP.HasMore ? "+" : "") + what + (aP.Hits.size() == 1 && !aP.HasMore ? "" : topics ? "s"
+																																							 : "es");
+				ResultLabel->setText(aP.Query.empty() && !contents ? QString{ } : countLabel);
 				ResultLabel->setToolTip(aP.HasMore ? "More moments match. Refine the search to see them." : QString{ });
 				ResultStack->setCurrentIndex(aP.Hits.empty() ? 0 : 1);
 				NoMatchActions->hide();
@@ -1491,6 +1579,9 @@ namespace fim::qt {
 					show_status(aP.Error);
 				} else if (!aP.Query.empty() && aP.Hits.empty()) {
 					show_no_matches(q(aP.Query));
+				} else if (contents) {
+					show_status(countLabel.toStdString() + " in " + aP.Hits.front().Title);
+					show_timeline();
 				} else if (aP.Query.empty()) {
 					show_idle();
 					if (!OperationError) {
@@ -1502,7 +1593,7 @@ namespace fim::qt {
 				if (!OperationError && aP.Error.empty() && !aP.Query.empty()) {
 					show_status(countLabel.toStdString() + " for “" + aP.Query + "”");
 				}
-				if (!aP.Hits.empty()) {
+				if (!aP.Hits.empty() && !contents) {
 					if (!Results->currentIndex().isValid()) {
 						Results->setCurrentIndex(ResultModel->index(0));
 					} else if (const auto* hit = ResultModel->at(Results->currentIndex().row())) {
@@ -1532,7 +1623,7 @@ namespace fim::qt {
 									 Progress->setValue(aP.Permille);
 								 }
 
-								 const bool importing = std::ranges::any_of(Host.imports().Jobs, [](const auto& aJob) { return aJob.State == import_state::running || aJob.State == import_state::stopping; });
+								 const bool importing = std::ranges::any_of(Host.imports().Jobs, [](const auto& aJob) { return !aJob.Topics && (aJob.State == import_state::running || aJob.State == import_state::stopping); });
 								 Cancel->setVisible(aP.Busy && !importing);
 								 Progress->setVisible(aP.Busy && !importing);
 
@@ -1600,6 +1691,28 @@ namespace fim::qt {
 			// Preferences that cannot be written still get the theme for this session.
 			show_theme(aMode);
 		}
+		void show_search_hint()
+		{
+			const auto* shelf = apart();
+			const auto  what  = Host.topics().Any ? QStringLiteral("Search the words spoken and the topics ") : QStringLiteral("Search the words spoken ");
+			Query->setPlaceholderText(what + (shelf ? "on " + q(shelf->Name) : QStringLiteral("in your media")) + "…");
+		}
+		void show_topics(const topics_projection& aP)
+		{
+			Kinds->setVisible(aP.Any);
+			if (!aP.Any && Kinds->currentIndex()) {
+				Kinds->setCurrentIndex(0);
+			}
+			Query->setAccessibleName(aP.Any ? "Search spoken words and topics" : "Search spoken words");
+			show_search_hint();
+			if (!aP.Error.empty()) {
+				OperationError = true;
+				show_status("Topics are unavailable. " + aP.Error);
+			}
+			if (Query->text().isEmpty()) {
+				show_idle();
+			}
+		}
 		/// The shelf being shown while there are others, or null when nothing is kept apart.
 		[[nodiscard]] const shelf* apart() const
 		{
@@ -1614,7 +1727,7 @@ namespace fim::qt {
 				clear_scope();
 			}
 			const auto* shelf = apart();
-			Query->setPlaceholderText(shelf ? "Search the words spoken on " + q(shelf->Name) + "…" : QStringLiteral("Search the words spoken in your media…"));
+			show_search_hint();
 			for (auto* wider : { AllMedia, EveryMedia }) {
 				wider->setText(shelf ? "Search this whole shelf" : "Search all media");
 			}
@@ -1676,6 +1789,7 @@ namespace fim::qt {
 		/// What the centre says in place of results: one clear line, then what to do about it.
 		void say(const QString& aTitle, const QString& aBody)
 		{
+			IdleTopics->hide();
 			EmptyTitle->setText(aTitle);
 			Empty->setText(aBody);
 			Empty->setVisible(!aBody.isEmpty());
@@ -1687,6 +1801,7 @@ namespace fim::qt {
 			const bool                      several  = aQuery.split(gap, Qt::SkipEmptyParts).size() > 1;
 			const bool                      scoped   = !ScopeRow->isHidden();
 			const bool                      anyWord  = several && Mode->currentIndex() != static_cast<int>(search_mode::any_word);
+			const bool                      narrowed = Kinds->currentIndex() != 0;
 			const bool                      variants = CaptionVariants->isEnabled() && !CaptionVariants->isChecked();
 			const auto*                     shelf    = apart();
 			const auto                      where    = scoped ? " in " + ScopeLabel->toolTip() : shelf ? " on " + q(shelf->Name)
@@ -1696,8 +1811,9 @@ namespace fim::qt {
 			AnyWord->setVisible(anyWord);
 			EveryMedia->setVisible(scoped);
 			EveryShelf->setVisible(shelf != nullptr);
+			EveryKind->setVisible(narrowed);
 			TryVariants->setVisible(variants);
-			NoMatchActions->setVisible(anyWord || scoped || shelf || variants);
+			NoMatchActions->setVisible(narrowed || anyWord || scoped || shelf || variants);
 		}
 		/// The centre of the window while nothing is being searched.
 		void show_idle()
@@ -1713,7 +1829,7 @@ namespace fim::qt {
 				say("Your library starts with a transcript", "Import VTT or SRT captions, a media file with its captions beside it, or a captioned YouTube video.");
 			}
 			const auto& jobs       = Host.imports().Jobs;
-			const bool  unfinished = !LibraryTotal && std::ranges::any_of(jobs, [shelf](const auto& aJob) { return aJob.State != import_state::complete && (!shelf || aJob.Shelf == shelf->Id); });
+			const bool  unfinished = !LibraryTotal && std::ranges::any_of(jobs, [shelf](const auto& aJob) { return !aJob.Topics && aJob.State != import_state::complete && (!shelf || aJob.Shelf == shelf->Id); });
 			if (unfinished) {
 				const bool limited  = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Limited; });
 				const bool chess    = std::ranges::any_of(jobs, [](const auto& aJob) { return aJob.Request.Chess; });
@@ -1727,6 +1843,10 @@ namespace fim::qt {
 				}
 				say(title, text);
 			}
+			// Offered for the recording being read, or until there are any topics at all.
+			const auto* current = Host.shelves().current();
+			IdleTopics->setText(Scope ? "Find topics in this recording…" : "Find topics…");
+			IdleTopics->setVisible(LibraryTotal && SourceScope.empty() && (Scope || !Host.topics().Any) && Host.topics().Error.empty() && (!current || current->Topics != topic_policy::never));
 			ReviewImports->setVisible(unfinished);
 			FirstImport->setVisible(!unfinished);
 			EmptyActions->setVisible(LibraryTotal == 0);
@@ -1805,18 +1925,18 @@ namespace fim::qt {
 			std::vector<match_timeline::match> found;
 			for (int row = 0; row < ResultModel->rowCount(); ++row) {
 				if (const auto* hit = ResultModel->at(row); Context.Media.Id && hit && hit->Key.MediaId == Context.Media.Id) {
-					found.push_back({ row, hit->Key.CueOrdinal, hit->StartMs });
+					found.push_back({ row, hit->Key.CueOrdinal, hit->StartMs, hit->Key.Topic != 0 });
 				}
 			}
 			const bool surveyed = Context.Media.Id && Moments.MediaId == Context.Media.Id;
 			if (surveyed) {
-				std::set<int> listed;
+				std::set<std::pair<int, bool>> listed;
 				for (const auto& match : found) {
-					listed.insert(match.Ordinal);
+					listed.emplace(match.Ordinal, match.Topic);
 				}
 				for (const auto& mark : Moments.Marks) {
-					if (!listed.contains(mark.Ordinal)) {
-						found.push_back({ -1, mark.Ordinal, mark.Time });
+					if (!listed.contains({ mark.Ordinal, mark.Topic })) {
+						found.push_back({ -1, mark.Ordinal, mark.Time, mark.Topic });
 					}
 				}
 			}
@@ -1824,7 +1944,10 @@ namespace fim::qt {
 			auto meta = Context.Media.Id ? q(timecode(Context.Media.DurationMs)) + " long, " + QString::number(Context.Media.CueCount) + (Context.Media.CueCount == 1 ? " caption" : " captions")
 										 : QString{ };
 			if (!found.empty()) {
-				meta += ", " + QString::number(found.size()) + (surveyed && Moments.HasMore ? "+ matches" : (found.size() == 1 ? " match" : " matches"));
+				const bool topics = std::ranges::all_of(found, &match_timeline::match::Topic);
+				const bool more   = surveyed && Moments.HasMore;
+				meta += ", " + QString::number(found.size()) + (more ? "+" : "") + (topics ? " topic" : " match") + (found.size() == 1 && !more ? "" : topics ? "s"
+																																							  : "es");
 			}
 			ContextMeta->setText(meta);
 			Timeline->set_matches(std::move(found), Context.Media.DurationMs);
@@ -1886,7 +2009,7 @@ namespace fim::qt {
 			}
 			QStringList parts{ tr("Imports") };
 			if (running) {
-				parts << tr("1 running");
+				parts << tr("%1 running").arg(running);
 			}
 			if (queued > waiting) {
 				parts << tr("%1 queued").arg(queued - waiting);
@@ -1940,7 +2063,7 @@ namespace fim::qt {
 			update_variant_eligibility();
 			OperationError = false;
 			Host.search(Query->text().toStdString(), static_cast<search_mode>(Mode->currentIndex()),
-						Scope, SourceScope, CaptionVariants->isChecked());
+						Scope, SourceScope, CaptionVariants->isChecked(), static_cast<result_kinds>(Kinds->currentData().toInt()));
 		}
 		void import_files()
 		{

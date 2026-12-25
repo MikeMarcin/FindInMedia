@@ -44,7 +44,10 @@ namespace fim::qt {
 			if constexpr (std::is_same_v<Row, media>) {
 				text = q(row->Title);
 			} else {
-				text = q(timecode(row->StartMs)) + ", " + q(row->Title) + "\n" + q(row->Text);
+				text = q(timecode(row->StartMs)) + ", " + q(row->Title) + "\n" + (row->Key.Topic ? "Topic: " : "") + q(row->Text);
+				if (!row->Quote.empty()) {
+					text += "\nSaid: “" + q(row->Quote) + "”";
+				}
 				if (row->MatchClass != match_class::exact) {
 					text += "\n[" + q(match_class_name(row->MatchClass)) + ": " + q(row->MatchedTerm) + "]";
 				}

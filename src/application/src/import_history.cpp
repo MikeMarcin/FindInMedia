@@ -86,6 +86,9 @@ namespace fim {
 			if (aJob.Shelf != library_shelf) {
 				value.insert("shelf", static_cast<qint64>(aJob.Shelf));
 			}
+			if (aJob.Topics) {
+				value.insert("topics", QJsonObject{ { "sources", strings(aJob.Topics->Sources) }, { "shelf", static_cast<qint64>(aJob.Topics->Shelf) }, { "agent", q(aJob.Topics->Agent) }, { "model", q(aJob.Topics->Model) }, { "again", q(aJob.Topics->Again) }, { "standing", aJob.Topics->Standing } });
+			}
 			if (!request.Page.Source.Url.empty()) {
 				value.insert("page", QJsonDocument::fromJson(QByteArray::fromStdString(source_page_json(request.Page))).object());
 			}
@@ -158,7 +161,11 @@ namespace fim {
 				const auto obj = value.toObject();
 				job.EarlierIssues.push_back({ str(obj, "stage"), str(obj, "reason"), static_cast<std::size_t>(obj.value("count").toInteger()), strings(obj.value("titles"), 50) });
 			}
-			if (job.Id.empty() || job.Id.size() > 128 || (job.Files.empty() && !job.Compact && !job.youtube() && job.State != import_state::complete)) {
+			if (aValue.contains("topics")) {
+				const auto topics = aValue.value("topics").toObject();
+				job.Topics        = topic_request{ strings(topics.value("sources"), max_topic_choice), topics.value("shelf").toInteger(), str(topics, "agent"), str(topics, "model"), { }, str(topics, "again"), topics.value("standing").toBool() };
+			}
+			if (job.Id.empty() || job.Id.size() > 128 || (job.Files.empty() && !job.Compact && !job.Topics && !job.youtube() && job.State != import_state::complete)) {
 				throw error("Invalid saved import");
 			}
 			if (job.State == import_state::paused) {

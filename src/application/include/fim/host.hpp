@@ -31,8 +31,10 @@ namespace fim {
 		/// \brief Moves everything imported from a channel, playlist or video, and proposes the shelf for later imports.
 		void move_source(std::string aUrl, shelf_id aShelf);
 		/// \brief Searches the shelf being shown; results arrive through search_changed.
+		///
+		/// Without a query but with a media item, its topics arrive instead, if it has any.
 		void search(std::string aQuery, search_mode aMode = search_mode::all_words, media_id aScope = 0,
-					std::string aSourceScope = { }, bool aCaptionVariants = false);
+					std::string aSourceScope = { }, bool aCaptionVariants = false, result_kinds aKinds = result_kinds::everything);
 		/// \brief Loads a page of the media list of the shelf being shown.
 		void load_library(std::size_t aOffset = 0);
 		/// \brief Loads the transcript around a cue of a media item.
@@ -66,6 +68,16 @@ namespace fim {
 		void continue_youtube_queue();
 		/// \brief Remove a finished or paused entry without deleting any library data.
 		void dismiss_import(const std::string& aId);
+		/// \brief Whether there are topics. Observe topics_changed for updates.
+		const topics_projection& topics() const;
+		/// \brief Works out what finding topics would send, without sending it; the answer arrives through topics_planned.
+		void plan_topics(topic_request aRequest);
+		/// \brief Queues finding topics with the agent chosen in settings, beside any imports.
+		bool find_topics(topic_request aRequest, std::string aTitle);
+		/// \brief Forgets the topics of some transcripts, by source key.
+		void remove_topics(std::vector<std::string> aSources);
+		/// \brief Looks for an agent and whether it is signed in; the answer arrives through agent_checked.
+		void check_agent(std::string aAgent);
 		/// \brief Schedule chess maintenance through the same serial writer.
 		bool compact_chess(bool aDiscardEvidence = false);
 		/// \brief Loads a page of imported collections with recordings on the shelf being shown.
@@ -104,6 +116,9 @@ namespace fim {
 		void source_changed(const fim::source_projection& aProjection);
 		void collections_changed(const fim::collections_projection& aProjection);
 		void imports_changed();
+		void topics_changed(const fim::topics_projection& aProjection);
+		void topics_planned(const fim::topic_plan_projection& aProjection);
+		void agent_checked(const fim::agent_projection& aProjection);
 		void caption_batch_changed(const fim::caption_batch& aBatch);
 		void settings_changed(const fim::settings_projection& aProjection);
 		void preview_changed(const fim::preview_projection& aPreview);

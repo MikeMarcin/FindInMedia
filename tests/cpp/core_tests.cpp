@@ -203,6 +203,14 @@ namespace {
 		}
 		CHECK(checked(many).Topics.size() == fim::max_section_topics && checked(many).Unreadable == 5);
 		CHECK(fim::check_topics({ }, many).Outside == static_cast<int>(many.size()));
+		// A time in a silence, or without its fraction, means the caption nearest to it.
+		const fim::transcript_section sparse{ { { 0, 0, 4'000, "just push it" }, { 1, 64'500, 69'000, "and he runs out of moves" }, { 2, 70'000, 74'000, "that is the trick" } }, 0 };
+		const auto                    starts = [&](const char* aStart, const char* aQuote) { return fim::check_topics(sparse, { { aStart, "00:01:14", "Topic", aQuote } }).Topics.at(0).CueOrdinal; };
+		CHECK(starts("00:01:04", "runs out of moves") == 1);
+		CHECK(starts("00:01:02", "runs out of moves") == 1);
+		CHECK(starts("00:01:02", "that is the trick") == 1);
+		CHECK(starts("00:00:06", "runs out of moves") == 0);
+		CHECK(starts("00:01:12", "runs out of moves") == 1);
 	}
 	void topic_results()
 	{

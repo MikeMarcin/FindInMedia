@@ -1,9 +1,12 @@
 #include "fim/shelf_menu.hpp"
+#include "fim/accessibility.hpp"
 #include "fim/models.hpp"
+#include "fim/topic_menu.hpp"
 
 #include <QAction>
 #include <QActionGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -65,6 +68,26 @@ namespace fim::qt {
 		chess->setObjectName("shelfChess");
 		chess->setChecked(aShelf.Chess);
 		layout->addWidget(chess);
+		auto* reading = new QFormLayout;
+		reading->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+		auto* topics = new quiet_combo(&dialog);
+		topics->setObjectName("shelfTopics");
+		topics->setAccessibleName("When an agent may find topics on this shelf");
+		topics->addItem("When I ask", static_cast<int>(topic_policy::ask));
+		topics->addItem("In everything here, now and later", static_cast<int>(topic_policy::always));
+		topics->addItem("Never read this shelf", static_cast<int>(topic_policy::never));
+		topics->setCurrentIndex(topics->findData(static_cast<int>(aShelf.Topics)));
+		enable_row_accessibility(topics->view());
+		reading->addRow("Find &topics", topics);
+		auto* note = new quiet_field(q(aShelf.TopicNote), &dialog);
+		note->setObjectName("shelfTopicNote");
+		note->setAccessibleName("What to look for on this shelf");
+		note->setPlaceholderText("Optional, such as: name every opening");
+		note->setEnabled(aShelf.Topics != topic_policy::never);
+		reading->addRow("Look &for", note);
+		QObject::connect(topics, &QComboBox::currentIndexChanged, &dialog, [topics, note] { note->setEnabled(topics->currentData().toInt() != static_cast<int>(topic_policy::never)); });
+		reading->labelForField(topics)->setMinimumWidth(form->labelForField(language)->sizeHint().width()); // Both forms line up.
+		layout->addLayout(reading);
 		auto* problem = new QLabel(&dialog);
 		problem->setObjectName("shelfProblem");
 		problem->setTextFormat(Qt::PlainText);
@@ -80,7 +103,28 @@ namespace fim::qt {
 			edited.Name            = name->text().toStdString();
 			edited.CaptionLanguage = language->text().toStdString();
 			edited.Chess           = chess->isChecked();
-			const auto refusal     = aHost.save_shelf(std::move(edited), aRecordings);
+			edited.Topics          = static_cast<topic_policy>(topics->currentData().toInt());
+			edited.TopicNote       = note->text().toStdString();
+			std::string refusal;
+			try {
+				edited = plan_shelf(std::move(edited), aHost.shelves().Shelves);
+			} catch (const error& wrong) {
+				refusal = wrong.what();
+			}
+			if (refusal.empty() && edited.Topics == topic_policy::always && aShelf.Topics != topic_policy::always) {
+				topic_request request;
+				request.Sources = aRecordings;
+				request.Shelf   = aShelf.Id;
+				if (!aShelf.Id && aRecordings.empty()) {
+					request.Sources.emplace_back(); // An empty new shelf: nothing to read yet.
+				}
+				if (!confirm_topics(aHost, &dialog, "Find topics in everything on " + q(edited.Name), request, true)) {
+					return;
+				}
+			}
+			if (refusal.empty()) {
+				refusal = aHost.save_shelf(std::move(edited), aRecordings);
+			}
 			if (refusal.empty()) {
 				dialog.accept();
 				return;
@@ -199,12 +243,10 @@ namespace fim::qt {
 			}
 		}
 	}
-	void shelf_menu::offer_move(const QPoint& aAt)
+	void shelf_menu::offer_move(QMenu& aMenu)
 	{
 		prepare();
-		if (Move->menuAction()->isEnabled()) {
-			Move->popup(aAt);
-		}
+		aMenu.addAction(Move->menuAction());
 	}
 	void shelf_menu::present(const shelves_projection& aShelves)
 	{

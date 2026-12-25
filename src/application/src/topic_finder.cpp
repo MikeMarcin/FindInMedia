@@ -29,6 +29,10 @@ namespace fim {
 			}
 			return *found;
 		}
+		bool allows(const shelf& aShelf, const topic_request& aRequest)
+		{
+			return aRequest.Standing ? aShelf.Topics == topic_policy::always : aShelf.Topics != topic_policy::never;
+		}
 		bool done(const read_sections& aRead, const transcript_section& aSection, const topic_request& aRequest)
 		{
 			const auto found = aRead.find(aSection.Fingerprint);
@@ -97,10 +101,13 @@ namespace fim {
 		}
 		topic_plan plan;
 		for (auto& item : wanted) {
+			if (!item.CueCount) {
+				continue;
+			}
 			if (aStop.stop_requested()) {
 				throw error("Cancelled");
 			}
-			if (shelf_of(aDirectory, item.SourceKey).Topics == topic_policy::never) {
+			if (!allows(shelf_of(aDirectory, item.SourceKey), aRequest)) {
 				++plan.Refused;
 				continue;
 			}
@@ -156,7 +163,7 @@ namespace fim {
 	}
 
 	topic_report find_topics(const std::filesystem::path& aDirectory, library& aLibrary, const topic_request& aRequest, std::stop_token aStop,
-							 const std::function<void(const std::string&)>& aProgress, const agent_call& aAsk)
+							 const std::function<void(const std::string&, int)>& aProgress, const agent_call& aAsk)
 	{
 		topic_report report;
 		topic_plan   plan;
@@ -195,11 +202,12 @@ namespace fim {
 					return report;
 				}
 				const auto shelf = shelf_of(aDirectory, item.SourceKey);
-				if (shelf.Topics == topic_policy::never) {
+				if (!allows(shelf, aRequest)) {
 					refused = true;
 					break;
 				}
-				aProgress(fmt::format("Reading {} of {}{}: {}", number, plan.Transcripts.size(), sections.size() > 1 ? fmt::format(", part {} of {}", part, sections.size()) : "", item.Title));
+				aProgress(fmt::format("Reading {} of {}{}: {}", number, plan.Transcripts.size(), sections.size() > 1 ? fmt::format(", part {} of {}", part, sections.size()) : "", item.Title),
+						  static_cast<int>((1000 * ((number - 1) * sections.size() + part - 1)) / (plan.Transcripts.size() * sections.size())));
 				try {
 					const auto prompt  = topic_prompt(section, item.Title, aRequest.Instructions, shelf.TopicNote);
 					const auto checked = check_topics(section, read_agent_reply((aAsk ? aAsk : agent_call(ask_agent))(aRequest.Agent, aRequest.Model, prompt, aStop)));
@@ -240,7 +248,8 @@ namespace fim {
 		const auto  count = [](std::size_t aCount, std::string_view aOne) { return fmt::format("{} {}{}", aCount, aOne, aCount == 1 ? "" : "s"); };
 		std::string summary;
 		if (aReport.Transcripts || aReport.Topics) {
-			summary = fmt::format("Found {} in {}.", count(aReport.Topics, "topic"), aReport.Finished == aReport.Transcripts ? count(aReport.Transcripts, "transcript") : fmt::format("{} of {}", aReport.Finished, count(aReport.Transcripts, "transcript")));
+			summary = aReport.Finished == aReport.Transcripts ? fmt::format("Found {} in {}.", count(aReport.Topics, "topic"), count(aReport.Transcripts, "transcript"))
+															  : fmt::format("Found {}. Read {} of {} to the end.", count(aReport.Topics, "topic"), aReport.Finished, count(aReport.Transcripts, "transcript"));
 		} else if (aReport.AlreadyRead) {
 			summary = "Nothing new to read.";
 		} else if (!aReport.Refused) {
@@ -251,7 +260,7 @@ namespace fim {
 			add(fmt::format("Dropped {} that did not match the transcript.", aReport.Dropped));
 		}
 		if (aReport.Refused) {
-			add(fmt::format("Left out {} on a shelf that is never read.", aReport.Refused));
+			add(fmt::format("Left out {} because of a shelf's setting.", aReport.Refused));
 		}
 		if (!aReport.Problem.empty()) {
 			add(aReport.Problem);

@@ -68,12 +68,49 @@ recordings to Library.
 Imports land on the shelf they were started from, even if you switch or restart
 before they run. From All shelves they land on Library. An import never takes a
 recording off another shelf you made, and its message says how many stayed there.
-Each shelf can set a caption language and whether chess analysis starts ticked. The
+Each shelf can set a caption language, whether chess analysis starts ticked and
+whether an agent may [find topics](#topics) there. The
 YouTube dialog proposes the shelf a channel or playlist last used.
 
 Shelves are kept in `shelves.sqlite` beside the library, made with your first shelf.
 If that file is damaged or from a newer version, the app says so, leaves it alone and
 shows every recording.
+
+### Topics
+
+People often explain a thing without saying its name. An agent can read a transcript
+and note what each part is about, so searching "zugzwang" finds the moment where
+someone only says that every move loses.
+
+Choose a recording and then **Topics ▸ Find topics** (Cmd+Shift+T, Ctrl on other
+platforms), or right-click it. **Find topics on** the shelf covers one transcript of
+every recording there. The app first names the agent and says how many transcripts it
+will read. Nothing is sent until you agree.
+
+- Topics appear among the search results, marked **Topic** and followed by the words
+  they rest on. The list above the results narrows it to what was said or to topics.
+  On the strip under the picture a topic is a dot.
+- With no words in the search field, a chosen recording lists its topics in order.
+- Imports shows progress. Imports go on beside it, topics can be used as soon as each
+  part is read, and a paused or failed run continues with the parts that are left.
+- **Remove topics** forgets them. Topics never enter a transcript or an export.
+
+In a shelf's settings, **Find topics** decides for the whole shelf: when you ask, in
+everything there now and later, or never. Never also holds for a recording moved there
+after you asked, and for the command line. **Look for** adds a note for that shelf,
+such as "name every opening".
+
+The agent is your own [Claude Code](https://claude.com/claude-code) or Codex
+installation, under your own sign-in, and reading counts toward its usage. It gets the
+title and words of a transcript, about half an hour of speech at a time, with its tools
+switched off. Video, audio, files and other recordings are not sent. Choose the agent
+and its model, see whether it is signed in, and edit or reset its instructions under
+Settings ▸ Topics. Whatever it answers, a topic is kept only when the words it quotes
+were said near that time. An agent can still describe a passage wrongly.
+
+Topics are kept in `topics.sqlite` beside the library, made by the first run. If that
+file is damaged or from a newer version, the app says so, leaves it alone and searches
+what was said.
 
 Drag the dividers to resize the three panes. The window reopens at the size and
 pane widths you left, kept in `window.ini` beside the library. **View ▸ Reset
@@ -180,8 +217,16 @@ build/dev/fim --data-dir build/example-library transcript 1 --format vtt
 build/dev/fim --data-dir build/example-library shelves --add Golf
 build/dev/fim --data-dir build/example-library import swing.vtt --shelf Golf
 build/dev/fim --data-dir build/example-library search tempo --shelf Golf
+build/dev/fim --data-dir build/example-library topics find 1
+build/dev/fim --data-dir build/example-library topics find --shelf Golf --agent codex
+build/dev/fim --data-dir build/example-library topics list 1
+build/dev/fim --data-dir build/example-library search tempo --with-topics
 build/dev/fim --data-dir build/example-library doctor
 ```
+
+`topics find` sends transcripts to the agent as soon as it runs; the command is the
+agreement. It reads only what was not read before unless you add `--again`. Without
+`--with-topics` a search prints what was said, as it always has.
 
 The CLI imports caption files; `--media PATH_OR_URL` links playback for the
 desktop. Matching sidecars are available through the desktop. YouTube discovery and caption collection import are available through both entrypoints.
@@ -534,6 +579,7 @@ it. Libraries it created may still exist on disk. The Qt app and `fim` refuse
 an unrecognized, foreign or newer database without modifying it; they never
 silently open or migrate a Rust library.
 
-Semantic/AI search, ASR, model training, speakers/diarization,
-and embedded playback are outside this rewrite's current scope. The active
-product focuses on fast, reliable local caption search.
+Semantic (embedding) search, a bundled language model, ASR, model training,
+speakers/diarization and embedded playback are outside this rewrite's current scope.
+The active product focuses on fast, reliable local caption search. [Topics](#topics)
+add text for that search to look in; the search itself stays exact and local.

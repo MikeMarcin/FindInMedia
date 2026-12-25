@@ -34,8 +34,8 @@ namespace fim::qt {
 		shelf_menu(host& aHost, QWidget* aWindow, std::function<shelf_selection()> aSelect, std::function<void(shelf_id)> aMoved);
 		/// \brief Adds the same commands to the menu bar, where their shortcuts live.
 		void add_to(QMenuBar& aBar);
-		/// \brief Shows the move choices for the current selection at a point on screen.
-		void offer_move(const QPoint& aAt);
+		/// \brief Adds the move choices for the current selection to a menu about to be shown.
+		void offer_move(QMenu& aMenu);
 		/// \brief Shows the shelves and how much the current one holds.
 		void present(const shelves_projection& aShelves);
 

@@ -208,10 +208,15 @@ Recording: )"
 				continue;
 			}
 			// It starts at a caption, no later than the words it quotes, and lasts at least as long as they do.
-			const auto& begin = cue_at(aSection.Cues, std::min(start, from->StartMs));
-			found.CueOrdinal  = begin.Ordinal;
-			found.StartMs     = begin.StartMs;
-			found.EndMs       = std::min(last, std::max(end, from->EndMs));
+			// The transcript shows times without their fraction, so a caption may begin up to a second after the claimed one.
+			const auto* begin = &cue_at(aSection.Cues, std::min(start + 999, from->StartMs));
+			// A time in a silence belongs to whichever caption is nearer.
+			if (begin != from && begin->EndMs < start && begin + 1 <= &aSection.Cues.back() && (begin + 1)->StartMs - start < start - begin->EndMs) {
+				++begin;
+			}
+			found.CueOrdinal = begin->Ordinal;
+			found.StartMs    = begin->StartMs;
+			found.EndMs      = std::min(last, std::max(end, from->EndMs));
 			if (seen.emplace(found.StartMs, words.Text).second) {
 				checked.Topics.push_back(std::move(found));
 			}

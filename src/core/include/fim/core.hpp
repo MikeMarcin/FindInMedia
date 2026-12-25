@@ -222,6 +222,9 @@ namespace fim {
 		moments,
 		shelves,
 		topics,
+		plans,
+		coverage,
+		contents,
 		agent,
 		count
 	};

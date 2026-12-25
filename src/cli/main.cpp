@@ -224,7 +224,7 @@ namespace {
 			if (!plan.Transcripts.empty()) {
 				std::cerr << fim::agent_name(values.Agent) << " will read " << plan.Transcripts.size() << (plan.Transcripts.size() == 1 ? " transcript.\n" : " transcripts.\n");
 			}
-			const auto report = fim::find_topics(aDirectory, aLibrary, request, interruption.token(), [](const std::string& aProgress) { std::cerr << aProgress << '\n'; });
+			const auto report = fim::find_topics(aDirectory, aLibrary, request, interruption.token(), [](const std::string& aProgress, int) { std::cerr << aProgress << '\n'; });
 			std::cout << fim::topic_summary(report) << (report.Cancelled ? " Stopped; run it again to read the rest.\n" : "\n");
 			return report.Cancelled || !report.Problem.empty() || (report.Refused && !report.Transcripts && !report.AlreadyRead) ? 1 : 0;
 		}

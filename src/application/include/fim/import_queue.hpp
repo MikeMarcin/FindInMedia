@@ -3,6 +3,8 @@
 
 #include "fim/media_import.hpp"
 #include "fim/shelves.hpp"
+#include "fim/topic_finder.hpp"
+#include <optional>
 
 namespace fim {
 	/// \brief Lifecycle of a single desktop request, including all its pages.
@@ -24,16 +26,17 @@ namespace fim {
 	/// \brief One stable queue entry. The live video list is limited to the current page.
 	struct import_job
 	{
-		std::string               Id, Title, Message;
-		import_state              State{ import_state::queued };
-		media_request             Request;
-		std::vector<std::string>  Files;
-		std::string               BatchId;
-		caption_batch             Current;
-		std::vector<import_issue> EarlierIssues;
-		int                       Permille{ -1 };
-		bool                      Limited{ }, Compact{ }, DiscardEvidence{ };
-		std::int64_t              Created{ };
+		std::string                  Id, Title, Message;
+		import_state                 State{ import_state::queued };
+		media_request                Request;
+		std::vector<std::string>     Files;
+		std::string                  BatchId;
+		caption_batch                Current;
+		std::vector<import_issue>    EarlierIssues;
+		int                          Permille{ -1 };
+		bool                         Limited{ }, Compact{ }, DiscardEvidence{ };
+		std::optional<topic_request> Topics; ///< Set when it finds topics, which runs beside the imports.
+		std::int64_t                 Created{ };
 		/// Where its recordings go. all_shelves stands for the current one until the host has read which that is.
 		shelf_id Shelf{ library_shelf };
 

@@ -66,6 +66,8 @@ namespace fim {
 						   const std::vector<media_binding>* aScope = nullptr, shelf_id aShelf = all_shelves);
 		/// \brief Reads topics from a file topic_store has opened, so that they can be searched and listed.
 		void use_topics(const std::filesystem::path& aTopics);
+		/// \brief Whether that file holds any topic; needs use_topics.
+		bool has_topics();
 		/// \brief Runs a planned query over topics, best first, with the scopes search has; needs use_topics.
 		search_page search_topics(const query& aQuery, std::stop_token aStop = { },
 								  const std::vector<media_binding>* aScope = nullptr, shelf_id aShelf = all_shelves);

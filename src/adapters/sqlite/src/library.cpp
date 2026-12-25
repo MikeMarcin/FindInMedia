@@ -600,6 +600,11 @@ AND (?3=0 OR EXISTS(SELECT 1 FROM query_scope qs WHERE qs.id=m.id AND qs.source_
 			attach(Impl->Db, aTopics, "ATTACH DATABASE ?1 AS noting");
 		}
 	}
+	bool library::has_topics()
+	{
+		statement any(Impl->Db, "SELECT 1 FROM noting.topics LIMIT 1");
+		return any.step();
+	}
 	search_page library::search_topics(const query& aQuery, std::stop_token aStop,
 									   const std::vector<media_binding>* aScope, shelf_id aShelf)
 	{

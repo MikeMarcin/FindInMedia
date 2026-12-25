@@ -343,7 +343,9 @@ private slots:
 		QVERIFY(dialog);
 		auto* pages = dialog->findChild<QListWidget*>("settingsPages");
 		QVERIFY(pages);
-		pages->setCurrentRow(2);
+		const auto storage = pages->findItems("Library & tools", Qt::MatchExactly);
+		QCOMPARE(storage.size(), 1);
+		pages->setCurrentItem(storage.front());
 		auto* cleanup  = dialog->findChild<QPushButton*>("freeChessSpace");
 		auto* evidence = dialog->findChild<QCheckBox*>("keepChessEvidence");
 		QVERIFY(cleanup && cleanup->isVisible() && evidence && evidence->isVisible() && !evidence->isChecked());

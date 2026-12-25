@@ -10,28 +10,7 @@ import sys
 import tempfile
 import time
 
-# Stands in for both agents. It keeps what it was given and replies as the scenario file says.
-AGENT = r'''
-import json, os, pathlib, sys, time
-root = pathlib.Path(__file__).parent
-name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
-prompt = sys.stdin.read()
-with open(root / 'calls.jsonl', 'a') as calls:
-    calls.write(json.dumps({'name': name, 'args': args, 'prompt': prompt, 'files': os.listdir('.'),
-                            'env': sorted(k for k in os.environ if k.startswith(('GIT_', 'CLAUDE')))}) + '\n')
-steps = json.loads((root / 'steps.json').read_text())
-step = steps.pop(0) if steps else {'reply': '{"none":true}'}
-(root / 'steps.json').write_text(json.dumps(steps))
-time.sleep(step.get('sleep', 0))
-if 'fail' in step:
-    sys.stderr.write(step['fail'])
-    sys.exit(1)
-if name == 'codex':
-    print(json.dumps({'type': 'thread.started'}))
-    print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': step['reply']}}))
-else:
-    print(json.dumps({'is_error': 'error' in step, 'result': step.get('error', step.get('reply'))}))
-'''
+AGENT = (Path(__file__).parent / 'agent_fixture.py').read_text()
 
 
 def stamp(seconds):
@@ -118,7 +97,7 @@ with tempfile.TemporaryDirectory(prefix='fim-topics-') as temporary:
     part = lambda seconds: {'reply': topic(seconds, f'Part at {seconds}', f'sentence number {seconds // 5} of a long')}
     script(part(0), {'fail': 'fetch failed: network'}, part(5000))
     failed = run('topics', 'find', lecture, success=False)
-    assert 'Found 2 topics in 0 of 1 transcript. Claude Code could not be reached.' in failed.stdout, failed.stdout
+    assert 'Found 2 topics. Read 0 of 1 transcript to the end. Claude Code could not be reached.' in failed.stdout, failed.stdout
     all_parts = [call['prompt'] for call in calls()]
     assert len(all_parts) == 3
     script(part(2500))
@@ -169,7 +148,7 @@ with tempfile.TemporaryDirectory(prefix='fim-topics-') as temporary:
     with sqlite3.connect(data / 'shelves.sqlite') as db:
         db.execute("UPDATE shelves SET topic_policy=2 WHERE name='Private'")
     script()
-    assert 'Left out 1 on a shelf that is never read.' in run('topics', 'find', secret, '--again', success=False).stdout
+    assert "Left out 1 because of a shelf's setting." in run('topics', 'find', secret, '--again', success=False).stdout
     run('topics', 'find', '--shelf', 'private', '--again', success=False)
     assert not calls()
     assert 'Left out 1' in run('topics', 'find', secret, ending, '--again').stdout and len(calls()) == 1

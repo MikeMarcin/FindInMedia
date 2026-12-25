@@ -115,6 +115,23 @@ int main(int aArgc, char** aArgv)
 		pump(900);
 		ok = save(window, outDir, "fim-" + id + "-no-matches") && ok;
 
+		// A recording's topics beside its transcript, and the question before an agent reads.
+		if (auto* library = window.findChild<QListView*>("library"); library && library->model()->rowCount()) {
+			search->clear();
+			library->setCurrentIndex(library->model()->index(0, 0));
+			pump(1200);
+			ok = save(window, outDir, "fim-" + id + "-contents") && ok;
+			QTimer::singleShot(2000, &window, [&] {
+				if (auto* dialog = window.findChild<QDialog*>("findTopics")) {
+					ok = save(*dialog, outDir, "fim-" + id + "-find-topics") && ok;
+					dialog->reject();
+				}
+			});
+			window.findChild<QAction*>("findTopicsAction")->trigger();
+			window.findChild<QPushButton*>("allMedia")->click();
+			pump(300);
+		}
+
 		// The shelf menu under the library's heading, and the editor behind New shelf.
 		if (auto* shelf = window.findChild<QPushButton*>("shelfMenu")) {
 			shelf->menu()->popup(QPoint(0, 0));

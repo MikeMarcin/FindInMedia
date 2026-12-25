@@ -15,6 +15,7 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShortcut>
@@ -135,6 +136,10 @@ namespace fim::qt {
 		QSpinBox*                 LeadIn;
 		QSpinBox*                 ChessLimit;
 		QCheckBox*                KeepEvidence;
+		QComboBox*                Agent;
+		QLineEdit*                AgentModel;
+		QLabel*                   AgentState;
+		QPlainTextEdit*           Instructions;
 		QLineEdit*                Language;
 		QComboBox*                Format;
 		QLabel*                   Filename;
@@ -301,6 +306,55 @@ namespace fim::qt {
 								"The export dialog starts with this format. Original captions remain in your local library.");
 			add_page("Import & export", { importCard, exportCard });
 
+			auto* agentCard = new settings_card("agentCard", "Agent", Window);
+			Agent           = new quiet_combo(agentCard);
+			Agent->setObjectName("agent");
+			for (const auto* id : { "claude", "codex" }) {
+				Agent->addItem(q(agent_name(id)), id);
+			}
+			enable_row_accessibility(Agent->view());
+			agentCard->add_row("Find topics with", Agent, "The command-line app reads transcripts under your own sign-in, with its tools switched off. Shelves that read everything use it from their next run.");
+			AgentModel = new quiet_field(agentCard);
+			AgentModel->setObjectName("agentModel");
+			AgentModel->setMaxLength(100);
+			AgentModel->setPlaceholderText("Chosen by the agent");
+			AgentModel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+			AgentModel->setFixedWidth(220);
+			agentCard->add_row("Model", AgentModel, "Leave empty to let the agent choose. Otherwise use a name it knows, such as haiku for Claude Code.");
+			auto* check = new quiet_button("Check again", agentCard);
+			check->setObjectName("checkAgent");
+			check->setAccessibleName("Check the agent again");
+			AgentState = agentCard->add_value_row("Status", { }, check);
+			AgentState->setObjectName("agentStatus");
+			auto* instructionCard = new settings_card("instructionCard", "Instructions", Window);
+			auto* builtin         = new quiet_button("Reset", instructionCard);
+			builtin->setObjectName("resetInstructions");
+			builtin->setAccessibleName("Reset instructions to the built-in ones");
+			builtin->setToolTip("Go back to the built-in instructions");
+			instructionCard->add_header_button(builtin);
+			auto* lede = new QLabel("What the agent is told to look for. Each shelf can add its own note. The reply format and the checks on what comes back are added afterwards and stay the same.", instructionCard);
+			lede->setWordWrap(true);
+			style_muted(lede);
+			instructionCard->add_wide(lede);
+			Instructions = new QPlainTextEdit(instructionCard);
+			Instructions->setObjectName("topicInstructions");
+			Instructions->setTabChangesFocus(true);
+			Instructions->setMinimumHeight(Instructions->fontMetrics().lineSpacing() * 14);
+			style_paper(Instructions);
+			instructionCard->add_wide(Instructions);
+			SearchIndex.push_back({ "Topic instructions", "Topics, Instructions", Pages->count(), Instructions });
+			add_page("Topics", { agentCard, instructionCard }, "An agent can note what each part of a transcript is about, so you can search by subject. It reads nothing until you ask, or until a shelf is set to read everything.");
+			QObject::connect(Agent, &QComboBox::currentIndexChanged, Window, [this] {
+				AgentModel->clear(); // It names a model of the other agent.
+				check_agent();
+				update_buttons();
+			});
+			QObject::connect(AgentModel, &QLineEdit::textChanged, Window, [this] { update_buttons(); });
+			QObject::connect(Instructions, &QPlainTextEdit::textChanged, Window, [this] { update_buttons(); });
+			QObject::connect(check, &QPushButton::clicked, Window, [this] { check_agent(); });
+			QObject::connect(builtin, &QPushButton::clicked, Window, [this] { Instructions->setPlainText(q(builtin_topic_instructions())); });
+			QObject::connect(&Host, &host::agent_checked, Window, [this](const agent_projection& aP) { show_agent(aP); });
+
 			auto* libraryCard = new settings_card("libraryCard", "Library", Window);
 			auto* reveal      = new quiet_button("Open Folder", libraryCard);
 			reveal->setObjectName("revealLibrary");
@@ -394,6 +448,9 @@ namespace fim::qt {
 			QObject::connect(PageList, &QListWidget::currentRowChanged, Window, [this](int aRow) {
 				if (aRow >= 0) {
 					Pages->setCurrentIndex(aRow);
+					if (Loaded && AgentState->text().isEmpty() && Pages->currentWidget()->isAncestorOf(AgentState)) {
+						check_agent();
+					}
 				}
 			});
 			QObject::connect(SearchEdit, &QLineEdit::textChanged, Window,
@@ -467,8 +524,30 @@ namespace fim::qt {
 			Frames->setAccessibleName("Video frame reader path");
 			Fetcher->setAccessibleName("Thumbnail fetcher path");
 			Thumbnails->setAccessibleName("Show video thumbnails");
+			Agent->setAccessibleName("Agent that finds topics");
+			AgentModel->setAccessibleName("Agent model");
+			AgentState->setAccessibleName("Agent status");
+			Instructions->setAccessibleName("Instructions for finding topics");
 			PageList->setCurrentRow(0);
 			apply(Host.settings());
+		}
+		void check_agent()
+		{
+			Host.check_agent(Agent->currentData().toString().toStdString());
+		}
+		void show_agent(const agent_projection& aP)
+		{
+			if (q(aP.Agent) != Agent->currentData().toString()) {
+				return;
+			}
+			using enum agent_status::state;
+			const auto version = aP.Status.Version.empty() ? QString{ } : "Version " + q(aP.Status.Version) + ", ";
+			const auto state   = aP.Status.State;
+			AgentState->setText(aP.Busy ? QStringLiteral("Checking…") : state == missing ? QStringLiteral("Not found")
+									: state == signed_out                                ? version + "not signed in"
+									: state == ready                                     ? version + "signed in"
+																						 : version + "sign-in unknown");
+			AgentState->setToolTip(q(aP.Status.Path));
 		}
 		void update_search(const QString& aQuery)
 		{
@@ -509,11 +588,22 @@ namespace fim::qt {
 			values.YoutubeThumbnails     = Thumbnails->isChecked();
 			values.ChessIndexGiB         = ChessLimit->value();
 			values.KeepChessEvidence     = KeepEvidence->isChecked();
+			values.Agent                 = Agent->currentData().toString().toStdString();
+			values.AgentModel            = AgentModel->text().trimmed().toStdString();
+			const auto instructions      = Instructions->toPlainText().trimmed();
+			values.TopicInstructions     = instructions == q(builtin_topic_instructions()) ? std::string{ } : instructions.toStdString();
 			return values;
 		}
 		void set_fields(const settings& aValues)
 		{
-			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format), t(Thumbnails), b(ChessLimit), k(KeepEvidence);
+			const QSignalBlocker m(Mode), s(LiveSearch), l(Limit), p(LeadIn), c(Language), e(Format), t(Thumbnails), b(ChessLimit), k(KeepEvidence), a(Agent), o(AgentModel), i(Instructions);
+			const bool           otherAgent = Agent->currentData().toString() != q(aValues.Agent);
+			Agent->setCurrentIndex(Agent->findData(q(aValues.Agent)));
+			AgentModel->setText(q(aValues.AgentModel));
+			Instructions->setPlainText(q(aValues.TopicInstructions.empty() ? builtin_topic_instructions() : std::string_view(aValues.TopicInstructions)));
+			if (otherAgent && !AgentState->text().isEmpty()) {
+				check_agent();
+			}
 			KeepEvidence->setChecked(aValues.KeepChessEvidence);
 			ChessLimit->setValue(aValues.ChessIndexGiB);
 			Thumbnails->setChecked(aValues.YoutubeThumbnails);
@@ -545,7 +635,7 @@ namespace fim::qt {
 				set_fields(aP.Values);
 			}
 			const bool editable = aP.Ready && !aP.Busy && aP.Writable;
-			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format, Themes, Thumbnails, ChessLimit, KeepEvidence };
+			QWidget*   fields[]{ Mode, LiveSearch, Limit, LeadIn, Language, Format, Themes, Thumbnails, ChessLimit, KeepEvidence, Agent, AgentModel, Instructions };
 			for (auto* field : fields) {
 				field->setEnabled(editable);
 			}
@@ -584,13 +674,28 @@ namespace fim::qt {
 				QAccessible::updateAccessibility(&announcement);
 			}
 		}
+		void focus(const QWidget* aTarget)
+		{
+			SearchEdit->clear();
+			for (const auto& entry : SearchIndex) {
+				if (entry.Target == aTarget) {
+					PageList->setCurrentRow(entry.Page);
+					entry.Target->setFocus(Qt::ShortcutFocusReason);
+					break;
+				}
+			}
+		}
 		void save(bool aClose)
 		{
 			try {
 				validate_settings(draft());
 			} catch (const error& failure) {
 				show_status(q(failure.what()));
-				Language->setFocus();
+				if (valid_caption_language(Language->text().trimmed().toStdString())) {
+					focus(AgentModel);
+				} else {
+					focus(Language);
+				}
 				return;
 			}
 			if (draft() == Host.settings().Values && Host.settings().Error.empty()) {
@@ -611,14 +716,11 @@ namespace fim::qt {
 	settings_window::~settings_window() = default;
 	void settings_window::focus_chess_limit()
 	{
-		Impl->SearchEdit->clear();
-		for (const auto& entry : Impl->SearchIndex) {
-			if (entry.Target == Impl->ChessLimit) {
-				Impl->PageList->setCurrentRow(entry.Page);
-				Impl->ChessLimit->setFocus(Qt::ShortcutFocusReason);
-				Impl->ChessLimit->selectAll();
-				break;
-			}
-		}
+		Impl->focus(Impl->ChessLimit);
+		Impl->ChessLimit->selectAll();
+	}
+	void settings_window::focus_agent()
+	{
+		Impl->focus(Impl->Agent);
 	}
 } // namespace fim::qt
