@@ -31,17 +31,23 @@ namespace fim {
 		QString             Folder; ///< Where it runs.
 		QStringList         Withheld; ///< Beginnings of environment names it does not inherit.
 		QProcessEnvironment Extra; ///< Added to what it inherits.
+		/// Asked while it runs; false ends it as unwanted.
+		std::function<bool()> Watch;
 	};
 	/// \brief How a filter_command ended. What it wrote is for the caller to interpret, never to show as it is.
 	struct filter_result
 	{
 		bool       Succeeded{ };
 		bool       TimedOut{ };
+		bool       Unwanted{ }; ///< Its Watch ended it.
+		int        ExitCode{ -1 }; ///< Set when it ended by itself.
 		QByteArray Output;
 		QByteArray Problem;
 	};
 	/// \brief Runs a filter in its own process group; throws fim::error only when cancelled or not startable.
 	filter_result run_filter(const filter_command& aCommand, std::chrono::milliseconds aTimeout, std::stop_token aStop);
+	/// \brief Launches a program that outlives this one, in its own session without standard streams. False when it can't start.
+	bool start_detached(const QString& aProgram, const QStringList& aArguments);
 } // namespace fim
 
 #endif // FIM_SRC_APPLICATION_INCLUDE_FIM_PROCESS_CONTROL_HPP

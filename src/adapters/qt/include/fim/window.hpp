@@ -7,6 +7,10 @@
 #include <functional>
 #include <memory>
 
+namespace fim {
+	class update_service;
+}
+
 namespace fim::qt {
 	/// \brief Where the window sits and how its panes divide it, as opaque Qt state.
 	struct window_layout
@@ -28,6 +32,10 @@ namespace fim::qt {
 		void restore_layout(const window_layout& aLayout);
 		/// \brief Registers the callback that keeps the layout when the window closes.
 		void set_on_close(std::function<void(const window_layout&)> aSave);
+		/// \brief Adds Check for Updates, its window and its notice line. aOpenPage opens a release page in the browser.
+		///
+		/// The service must outlive the window or stop calling back before it goes.
+		void offer_updates(update_service& aService, std::function<void(const std::string&)> aOpenPage);
 
 	protected:
 		void closeEvent(QCloseEvent* aEvent) override;

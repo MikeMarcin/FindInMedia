@@ -8,6 +8,7 @@
 #include "fim/shelf_menu.hpp"
 #include "fim/topic_menu.hpp"
 #include "fim/ui_kit.hpp"
+#include "fim/update_dialog.hpp"
 #include "fim/youtube_dialog.hpp"
 
 #include <QAbstractButton>
@@ -841,6 +842,9 @@ namespace fim::qt {
 		QPointer<settings_window>                 SettingsWindow;
 		QPointer<chess_study>                     ChessWindow;
 		QPointer<imports_window>                  ImportsWindow;
+		QPointer<update_dialog>                   UpdateWindow;
+		QMenu*                                    HelpMenu{ };
+		QVBoxLayout*                              Page{ };
 		quiet_button*                             Imports;
 		quiet_button *                            ReviewImports, *FirstImport;
 
@@ -889,6 +893,7 @@ namespace fim::qt {
 			auto* page = new QVBoxLayout;
 			page->setContentsMargins(kPaneMargin, 12, kPaneMargin, 8);
 			rootLayout->addLayout(page, 1);
+			Page           = rootLayout;
 			auto* splitter = new QSplitter(Qt::Horizontal, root);
 			Panes          = splitter;
 			page->addWidget(splitter, 1);
@@ -1383,6 +1388,7 @@ namespace fim::qt {
 			});
 			auto* help  = Window->menuBar()->addMenu("&Help");
 			auto* about = help->addAction("About FindInMedia");
+			HelpMenu    = help;
 			Debounce    = new QTimer(Window);
 			Debounce->setSingleShot(true);
 			Debounce->setInterval(220);
@@ -2127,6 +2133,35 @@ namespace fim::qt {
 				Host.open_media(hit->Key.MediaId, hit->StartMs);
 			}
 		}
+		void offer_updates(update_service& aService, const std::function<void(const std::string&)>& aOpenPage)
+		{
+			const auto show = [this, &aService, aOpenPage] {
+				if (!UpdateWindow) {
+					UpdateWindow = new update_dialog(aService, aOpenPage, Window);
+					UpdateWindow->setAttribute(Qt::WA_DeleteOnClose);
+				}
+				UpdateWindow->show();
+				UpdateWindow->raise();
+				UpdateWindow->activateWindow();
+			};
+			// Under the search field, above the library.
+			auto* notice = new update_notice(show, [&aService] { aService.dismiss_notice(); }, Window->centralWidget());
+			Page->insertWidget(1, notice);
+			// macOS moves this into the application menu, under About.
+			auto* check = HelpMenu->addAction(tr("Check for &Updates…"));
+			check->setObjectName("checkForUpdatesAction");
+			check->setMenuRole(QAction::ApplicationSpecificRole);
+			QObject::connect(check, &QAction::triggered, Window, [&aService, show] {
+				show();
+				aService.check(true);
+			});
+			aService.set_on_change([this, notice](const update_view& aView) {
+				notice->present(q(aView.Notice));
+				if (UpdateWindow) {
+					UpdateWindow->present(aView);
+				}
+			});
+		}
 		void focus_search()
 		{
 			Query->setFocus(Qt::ShortcutFocusReason);
@@ -2197,6 +2232,10 @@ namespace fim::qt {
 	void window::set_on_close(std::function<void(const window_layout&)> aSave)
 	{
 		Impl->SaveLayout = std::move(aSave);
+	}
+	void window::offer_updates(update_service& aService, std::function<void(const std::string&)> aOpenPage)
+	{
+		Impl->offer_updates(aService, aOpenPage);
 	}
 	void window::closeEvent(QCloseEvent* aEvent)
 	{

@@ -4,6 +4,7 @@
 #include "fim/topic_store.hpp"
 #ifdef FIM_YOUTUBE
 	#include "fim/agent.hpp"
+	#include "fim/app_update.hpp"
 	#include "fim/chess_service.hpp"
 	#include "fim/diagnostics.hpp"
 	#include "fim/local_asr.hpp"
@@ -231,6 +232,53 @@ namespace {
 #endif
 		throw fim::error("Use topics find ID...|--shelf NAME, topics list ID, or topics remove ID...");
 	}
+#ifdef FIM_YOUTUBE
+	/// Says whether there is a newer release. Installs nothing and opens no library.
+	int run_update(const std::vector<std::string>& aArgs)
+	{
+		fim::update_config config;
+		config.Executable     = QCoreApplication::applicationFilePath().toStdString();
+		config.RunningVersion = FIM_BINARY_VERSION;
+		bool json{ };
+		for (std::size_t i = 0; i < aArgs.size(); ++i) {
+			if (aArgs[i] == "--json") {
+				json = true;
+			} else if (aArgs[i] == "--api-url" && i + 1 < aArgs.size()) {
+				config.ApiUrl = aArgs[++i];
+			} else {
+				throw fim::error("Use update [--json]");
+			}
+		}
+		interrupt_scope interruption;
+		const auto      found   = fim::check_for_update(config, interruption.token());
+		const auto      blocker = fim::describe_blocker(fim::update::inspect_installation(config.Executable, config.Trust).Blocker);
+		if (json) {
+			QJsonObject out{ { "schema", "findinmedia.update-check.v1" }, { "status", !found.Answered ? "unknown" : found.Current ? "current"
+																																  : "available" },
+							 { "running", QString::fromStdString(config.RunningVersion) },
+							 { "problem", QString::fromStdString(found.Problem) },
+							 { "self_update", blocker.empty() },
+							 { "self_update_reason", QString::fromStdString(blocker) } };
+			if (found.Release) {
+				out.insert("version", QString::fromStdString(found.Release->Version.text()));
+				out.insert("page", QString::fromStdString(found.Release->PageUrl));
+				out.insert("notes", QString::fromStdString(found.Release->Notes));
+			}
+			std::cout << QJsonDocument(out).toJson().toStdString();
+		} else if (!found.Answered) {
+			std::cerr << found.Problem << '\n';
+		} else if (found.Current) {
+			std::cout << "FindInMedia " << config.RunningVersion << " is up to date.\n";
+		} else {
+			std::cout << "FindInMedia " << found.Release->Version.text() << " is available. You have " << config.RunningVersion << ".\n"
+					  << found.Release->PageUrl << '\n'
+					  << (!found.Problem.empty() ? found.Problem : blocker.empty() ? "Open FindInMedia and choose Check for Updates to install it."
+																				   : blocker)
+					  << '\n';
+		}
+		return found.Answered ? 0 : 1;
+	}
+#endif
 	void help()
 	{
 		std::cout << "FindInMedia — local spoken-media search\n\n"
@@ -254,6 +302,7 @@ namespace {
 					 "fim [--data-dir PATH] import-youtube --resume BATCH [--shelf NAME] --json\n"
 					 "fim [--data-dir PATH] source acquire --selection PILOT_JSON --json\n"
 					 "fim [--data-dir PATH] collections [--offset N] --json\n"
+					 "fim update [--json]\n"
 					 "Search scopes: --scope-video URL, --scope-playlist URL, --scope-channel URL\n";
 	}
 	std::filesystem::path utf8_path(std::string_view aText)
@@ -273,6 +322,17 @@ int main(int argc, char** argv)
 			help();
 			return 0;
 		}
+#ifdef FIM_YOUTUBE
+		// The app starts its own fim as the installer. It opens no library and reports to the app it opens.
+		if (args.size() == 3 && args[0] == "update" && args[1] == "--finish") {
+			return fim::update::finish_update(utf8_path(args[2])) == fim::update::install_result::updated ? 0 : 1;
+		}
+		// Held until this command ends, so an update never replaces the app underneath it.
+		fim::update::bundle_lock running;
+		if (!fim::update::hold_running_bundle(running, QCoreApplication::applicationFilePath().toStdString())) {
+			throw fim::error("FindInMedia is being updated. Run this again in a moment.");
+		}
+#endif
 		std::filesystem::path directory;
 		if (args.front() == "--data-dir") {
 			if (args.size() < 3) {
@@ -286,6 +346,9 @@ int main(int argc, char** argv)
 		const auto command = args.front();
 		args.erase(args.begin());
 #ifdef FIM_YOUTUBE
+		if (command == "update") {
+			return run_update(args);
+		}
 		const bool                writing = command == "import-youtube" || command == "import" || (command == "topics" && !args.empty() && args.front() == "find") || (command == "chess" && !args.empty() && (args.front() == "index" || args.front() == "compact") && std::find(args.begin(), args.end(), "--capabilities") == args.end());
 		fim::diagnostics::session diagnostics(writing ? directory : std::filesystem::path{ }, true);
 		if (command == "chess") {

@@ -94,6 +94,12 @@ namespace fim {
 		void load_previews(std::vector<preview_request> aRequests);
 		/// \brief Cancels the pending import, export or batch.
 		void cancel_operation();
+		/// \brief Brings imports and topic runs to rest at their next saved point and starts nothing new, or lets everything go on.
+		///
+		/// An export finishes first. Work stopped this way is queued again, so quitting saves it like any other quit.
+		void hold_work(bool aHold);
+		/// \brief Whether nothing is running that quitting would interrupt.
+		bool at_rest() const;
 		/// \brief The directory that holds the library.
 		std::string data_directory() const;
 		/// \brief The latest settings projection.

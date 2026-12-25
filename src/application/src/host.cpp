@@ -104,6 +104,7 @@ namespace fim {
 		QTimer                          RetryTimer;
 		std::string                     Active;
 		std::string                     ActiveTopics;
+		bool                            Holding{ }; // Nothing new starts, because the app is about to be replaced.
 		bool                            CoverAgain{ }; // An import finished while its shelf was being read.
 		topics_projection               Topics;
 		bool                            HistoryWritable{ true }, Saving{ }, Dirty{ }, AwaitingPage{ };
@@ -509,12 +510,18 @@ namespace fim {
 			if (current == Queue.Jobs.end()) {
 				return;
 			}
+			const bool held   = Holding && aError && current->State == import_state::running;
 			const bool paused = current->State == import_state::stopping && aError;
-			current->State    = paused ? import_state::paused : aError ? import_state::attention
-																	   : import_state::complete;
-			current->Message  = paused ? "Paused. Completed work is saved." : aMessage;
-			current->Limited  = aLimited || (aError && current->Limited);
-			if (aLimited && !paused) {
+			if (held) {
+				aMessage = "Stopped for the update. Completed work is saved.";
+				aError   = false;
+			}
+			current->State   = held ? import_state::queued : paused ? import_state::paused
+				: aError                                            ? import_state::attention
+																	: import_state::complete;
+			current->Message = paused ? "Paused. Completed work is saved." : aMessage;
+			current->Limited = aLimited || (aError && current->Limited);
+			if (aLimited && !paused && !held) {
 				// Only the caption pass remains. Never re-run chess to retry subtitles.
 				if (current->Request.Retry.exhausted()) {
 					current->Message += " Automatic caption retries ended. Resume captions later.";
@@ -557,8 +564,10 @@ namespace fim {
 				return;
 			}
 			const auto summary = topic_summary(aReport);
-			current->State     = aReport.Cancelled ? import_state::paused : aError.empty() && aReport.Problem.empty() ? import_state::complete
-																													  : import_state::attention;
+			const bool held    = Holding && (aReport.Cancelled || !aError.empty()) && current->State == import_state::running;
+			current->State     = held ? import_state::queued : aReport.Cancelled ? import_state::paused
+				: aError.empty() && aReport.Problem.empty()                      ? import_state::complete
+																				 : import_state::attention;
 			current->Message   = !aError.empty() ? aError : aReport.Cancelled ? "Paused. " + (aReport.Topics ? summary : std::string("Topics found so far are kept."))
 																			  : summary;
 			const auto message = current->Title + ": " + current->Message;
@@ -662,6 +671,9 @@ namespace fim {
 		}
 		void drive()
 		{
+			if (Holding) {
+				return;
+			}
 			drive_topics();
 			drive_imports();
 		}
@@ -1643,6 +1655,27 @@ namespace fim {
 				post(guard, [preview = std::move(preview)](host& aHost) { emit aHost.preview_changed(preview); });
 			}
 		});
+	}
+	void host::hold_work(bool aHold)
+	{
+		if (Impl->Holding == aHold) {
+			return;
+		}
+		Impl->Holding = aHold;
+		if (!aHold) {
+			Impl->drive();
+			return;
+		}
+		if (!Impl->Active.empty()) {
+			Impl->Writes.cancel(channel::mutation);
+		}
+		if (!Impl->ActiveTopics.empty()) {
+			Impl->Finding.cancel(channel::topics);
+		}
+	}
+	bool host::at_rest() const
+	{
+		return Impl->Active.empty() && Impl->ActiveTopics.empty() && !Impl->Session.pending(channel::mutation) && !Impl->Saving;
 	}
 	void host::cancel_operation()
 	{

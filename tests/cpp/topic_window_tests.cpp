@@ -428,6 +428,40 @@ private slots:
 		desk.choose("Lecture");
 		QTRY_COMPARE(desk.rows(), 2);
 	}
+	void an_update_waits_for_the_agent()
+	{
+		const scene scene;
+		scene.add_lecture();
+		QVERIFY(scene.steps({ reply(topic(0, "Opening words", "sentence number 0 of")), reply("", true), reply("", true), reply(topic(3400, "Closing words", "sentence number 680 of")) }));
+		{
+			desk desk(scene);
+			QTRY_VERIFY(desk.ready());
+			desk.choose("Lecture");
+			const QScopedPointer said(desk.agree());
+			desk.trigger("findTopicsAction");
+			QTRY_COMPARE(scene.asked(), 2U);
+			QVERIFY(!desk.Host.at_rest());
+			desk.Host.hold_work(true);
+			QTRY_VERIFY(desk.Host.at_rest());
+			QCOMPARE(desk.job().State, fim::import_state::queued);
+			QCOMPARE(scene.asked(), 2U);
+			// Without the update it goes on by itself, and only with what is left.
+			desk.Host.hold_work(false);
+			QTRY_COMPARE(scene.asked(), 3U);
+			QCOMPARE(scene.calls()[2].value("prompt"), scene.calls()[1].value("prompt"));
+			desk.Host.hold_work(true);
+			QTRY_VERIFY(desk.Host.at_rest());
+		}
+		// After it, the agent is not started unasked.
+		desk desk(scene);
+		QTRY_VERIFY(desk.ready());
+		QTest::qWait(100);
+		QCOMPARE(desk.job().State, fim::import_state::paused);
+		QCOMPARE(scene.asked(), 3U);
+		desk.Host.resume_import(desk.job().Id);
+		QTRY_COMPARE(desk.job().State, fim::import_state::complete);
+		QCOMPARE(scene.asked(), 4U);
+	}
 	void never_means_never()
 	{
 		const scene scene;

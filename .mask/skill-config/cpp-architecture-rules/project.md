@@ -11,7 +11,8 @@
   only `src/core`). `architecture.py` is the architecture gate (Qt adapter
   performs no I/O and never includes persistence headers; SQLite stays in
   `src/adapters/sqlite`; `QProcess` only in the named host process owners; no
-  POSIX process launch or network stack; no string streams in first-party C++;
+  POSIX process launch or network stack; code signatures and the exchange of
+  the installed app only in `src/adapters/update`; no string streams in first-party C++;
   CPM packages and downloads carry SHA-256 pins; CMake link ownership per
   layer target).
 - Rules are native, not a port: there was no earlier gate to stay equal to

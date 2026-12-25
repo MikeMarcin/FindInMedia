@@ -161,7 +161,8 @@ namespace fim {
 			result.Output += process.readAllStandardOutput();
 			result.Problem += process.readAllStandardError();
 			result.TimedOut = std::chrono::steady_clock::now() >= deadline;
-			if (aStop.stop_requested() || result.TimedOut || result.Output.size() + result.Problem.size() > most) {
+			result.Unwanted = aCommand.Watch && !aCommand.Watch();
+			if (aStop.stop_requested() || result.TimedOut || result.Unwanted || result.Output.size() + result.Problem.size() > most) {
 				kill_process_tree(process);
 				if (aStop.stop_requested()) {
 					throw error("Cancelled");
@@ -171,7 +172,18 @@ namespace fim {
 		} while (process.state() != QProcess::NotRunning);
 		result.Output += process.readAllStandardOutput();
 		result.Problem += process.readAllStandardError();
-		result.Succeeded = process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+		result.ExitCode  = process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+		result.Succeeded = result.ExitCode == 0;
 		return result;
+	}
+	bool start_detached(const QString& aProgram, const QStringList& aArguments)
+	{
+		QProcess process;
+		process.setProgram(aProgram);
+		process.setArguments(aArguments);
+		process.setStandardInputFile(QProcess::nullDevice());
+		process.setStandardOutputFile(QProcess::nullDevice());
+		process.setStandardErrorFile(QProcess::nullDevice());
+		return process.startDetached();
 	}
 } // namespace fim

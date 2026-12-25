@@ -3,6 +3,7 @@
 #include "fim/shelves.hpp"
 #include "fim/sources.hpp"
 #include "fim/topics.hpp"
+#include "fim/update.hpp"
 #include <algorithm>
 #include <iostream>
 
@@ -487,6 +488,76 @@ int main()
 		add("fffffffffff", "failed", "failed");
 		const auto arrived = fim::arrived_recordings(batch);
 		CHECK(arrived.size() == 3 && arrived.back().ends_with("eeeeeeeeeee"));
+	}
+	{
+		using verdict = fim::release_verdict;
+		CHECK(fim::parse_app_version("0.10.2") == fim::app_version({ 0, 10, 2 }) && *fim::parse_app_version("0.10.0") > *fim::parse_app_version("0.9.9"));
+		for (const auto* bad : { "", "1", "1.2", "1.2.3.4", "v1.2.3", "1.2.3-rc.1", "01.2.3", "1.2.03", "1..3", "+1.2.3", "1.2.-3", "1.2.3 ", "1.2.99999999999" }) {
+			CHECK(!fim::parse_app_version(bad));
+		}
+		const std::string digest(64, 'a');
+		const auto        file = [&](const std::string& aArchitecture) {
+			const auto name = "FindInMedia-0.10.0-" + aArchitecture + ".dmg";
+			return fim::release_file{ name, "https://github.com/o/r/releases/download/v0.10.0/" + name, "sha256:" + digest, 7, true };
+		};
+		const fim::release_facts good{ "v0.10.0", "Line one\r\nLine\x1b two", true, { file("x86_64"), file("arm64") } };
+		const auto               judge = [](const fim::release_facts& aFacts, fim::app_version aRunning = { 0, 9, 9 }) { return fim::judge_release(aFacts, "https://github.com/o/r", aRunning, "arm64"); };
+		const auto               newer = judge(good);
+		CHECK(newer.Verdict == verdict::newer && newer.Reason.empty() && newer.Release->PackageBytes == 7 && newer.Release->Sha256 == digest);
+		CHECK(newer.Release->PageUrl == "https://github.com/o/r/releases/tag/v0.10.0" && newer.Release->PackageName == "FindInMedia-0.10.0-arm64.dmg");
+		CHECK(newer.Release->Notes == "Line one\nLine two");
+		CHECK(judge(good, { 0, 10, 0 }).Verdict == verdict::current && judge(good, { 1, 0, 0 }).Verdict == verdict::current);
+		for (const auto* tag : { "", "0.10.0", "v0.10.0-rc.1", "v0.10" }) {
+			auto facts = good;
+			facts.Tag  = tag;
+			CHECK(judge(facts).Verdict == verdict::invalid && !judge(facts).Release && !judge(facts).Reason.empty());
+		}
+		auto unfinished     = good;
+		unfinished.Finished = false;
+		CHECK(judge(unfinished).Verdict == verdict::invalid && !judge(unfinished).Release);
+		const auto unusable = [&](std::vector<fim::release_file> aFiles) {
+			auto facts      = good;
+			facts.Files     = std::move(aFiles);
+			const auto seen = judge(facts);
+			return seen.Verdict == verdict::no_package && !seen.Reason.empty() && seen.Release;
+		};
+		CHECK(unusable({ }) && unusable({ file("x86_64") }) && unusable({ file("arm64"), file("arm64") }));
+		const auto changed = [&](auto aChange) {
+			auto one = file("arm64");
+			aChange(one);
+			return unusable({ one });
+		};
+		CHECK(changed([](auto& aFile) { aFile.Uploaded = false; }));
+		CHECK(changed([](auto& aFile) { aFile.Bytes = 0; }));
+		CHECK(changed([](auto& aFile) { aFile.Bytes = fim::update_policy::max_package_bytes + 1; }));
+		CHECK(changed([](auto& aFile) { aFile.Digest.clear(); }));
+		CHECK(changed([](auto& aFile) { aFile.Digest = "sha256:" + std::string(64, 'g'); }));
+		CHECK(changed([&](auto& aFile) { aFile.Digest = "sha512:" + digest; }));
+		CHECK(changed([](auto& aFile) { aFile.Url = "https://example.com/FindInMedia-0.10.0-arm64.dmg"; }));
+		const auto notes = [&](std::string aText) {
+			auto facts  = good;
+			facts.Notes = std::move(aText);
+			return judge(facts).Release->Notes;
+		};
+		CHECK(notes("| System | Download |\n| --- | --- |\n\n## Changes since [v0.9.0](x)\n\n### New\n- One #2\n\n### Fixed\n- Two\n\n") == "New\n- One #2\n\nFixed\n- Two");
+		CHECK(notes("## Changes").empty() && notes("#1 is fixed\n") == "#1 is fixed" && notes("####") == "####");
+		// Long notes are cut between characters. Each of these takes two bytes, after one of padding.
+		std::string accents = "x";
+		for (std::size_t i = 0; i < fim::update_policy::max_notes_bytes; ++i) {
+			accents += "é";
+		}
+		CHECK(notes(accents).size() == fim::update_policy::max_notes_bytes - 1);
+
+		constexpr std::int64_t day = 86'400;
+		fim::update_state      state;
+		CHECK(fim::update_check_due(state, 10 * day));
+		state.LastAttempt = 10 * day;
+		CHECK(!fim::update_check_due(state, 11 * day - 1) && fim::update_check_due(state, 11 * day));
+		// A clock that was a year ahead starts one normal wait, not a year of silence or a check right away.
+		state.LastAttempt = 375 * day;
+		CHECK(!fim::update_check_due(state, 10 * day) && state.LastAttempt == 10 * day && fim::update_check_due(state, 11 * day));
+		state.Automatic = false;
+		CHECK(!fim::update_check_due(state, 100 * day));
 	}
 	return failures ? 1 : 0;
 }

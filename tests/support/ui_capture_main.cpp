@@ -1,8 +1,10 @@
 // Renders the main window and every Settings page off screen, one PNG per theme, for visual review.
 // Usage: fim_ui_capture --data-dir <disposable library> --out <directory> [--query <text>] [--themes id,id,...] [--compact 1]
 
+#include "fim/app_update.hpp"
 #include "fim/appearance.hpp"
 #include "fim/host.hpp"
+#include "fim/update_dialog.hpp"
 #include "fim/window.hpp"
 
 #include <QAction>
@@ -81,6 +83,11 @@ int main(int aArgc, char** aArgv)
 	if (compact) {
 		window.resize(window.minimumSize());
 	}
+	fim::update_config updates;
+	updates.DataDirectory  = dataDir;
+	updates.RunningVersion = "0.2.0";
+	fim::update_service updater(updates);
+	window.offer_updates(updater, { });
 	window.show();
 	pump(1500);
 
@@ -180,6 +187,60 @@ int main(int aArgc, char** aArgv)
 			}
 		});
 		window.findChild<QAction*>("youtubeImportAction")->trigger();
+
+		// The updater, in states a real check would lead to. Nothing here contacts GitHub.
+		{
+			using fim::update_phase;
+			fim::qt::update_dialog dialog(updater, { }, &window);
+			dialog.setAttribute(Qt::WA_DontShowOnScreen, true);
+			fim::update_view view;
+			view.Running               = "0.2.0";
+			view.CanCheckItself        = true;
+			view.CanInstall            = true;
+			view.Phase                 = update_phase::available;
+			view.Heading               = "FindInMedia 0.3.0 is available";
+			view.Release               = fim::app_release{ };
+			view.Release->Version      = { 0, 3, 0 };
+			view.Release->Notes        = "New\n- Search your golf lessons by swing position.\n- Move several recordings to a shelf at once.\n\nFixed\n- The match strip keeps its place when the window is resized.";
+			view.Release->PackageBytes = 48'000'000;
+			const auto shot            = [&](const char* aName) {
+				dialog.present(view);
+				dialog.show();
+				pump(80);
+				ok = save(dialog, outDir, "fim-" + id + "-update-" + aName) && ok;
+			};
+			shot("available");
+			view.Phase    = update_phase::downloading;
+			view.Heading  = "Downloading FindInMedia 0.3.0…";
+			view.Received = 17'000'000;
+			shot("downloading");
+			view.Phase   = update_phase::ready;
+			view.Heading = "FindInMedia 0.3.0 is ready to install";
+			view.Detail  = "FindInMedia closes, updates and opens again. Your library and settings stay as they are. Anything still running is paused first.";
+			shot("ready");
+			view.Phase   = update_phase::pausing;
+			view.Heading = "Waiting for running work to pause…";
+			view.Detail  = "Everything that is finished is kept. FindInMedia then closes, updates and opens again.";
+			shot("pausing");
+			view.Phase          = update_phase::available;
+			view.Heading        = "FindInMedia 0.3.0 is available";
+			view.CanInstall     = false;
+			view.CanCheckItself = false;
+			view.Detail         = fim::describe_blocker(fim::update::update_blocker::unsigned_app);
+			shot("blocked");
+			view         = { };
+			view.Running = "0.2.0";
+			view.Phase   = update_phase::failed;
+			view.Heading = "Couldn't check for updates";
+			view.Detail  = "GitHub can't be reached. Check your connection and try again.";
+			shot("failed");
+			dialog.close();
+			auto* notice = dynamic_cast<fim::qt::update_notice*>(window.findChild<QWidget*>("UpdateNotice"));
+			notice->present("FindInMedia 0.3.0 is available.");
+			pump(150);
+			ok = save(window, outDir, "fim-" + id + "-update-notice") && ok;
+			notice->present({ });
+		}
 
 		window.findChild<QAction*>("settingsAction")->trigger();
 		pump(200);

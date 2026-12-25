@@ -28,7 +28,12 @@ CLEAN = {
     ),
     "src/application/CMakeLists.txt": (
         "target_link_libraries(fim_worker PUBLIC fim_core PRIVATE Threads::Threads)\n"
-        "target_link_libraries(fim_host PUBLIC fim_core Qt6::Core PRIVATE fim_library fim_worker Qt6::Gui ZLIB::ZLIB)\n"
+        "target_link_libraries(fim_process PUBLIC fim_core Qt6::Core PRIVATE fim_logging)\n"
+        "target_link_libraries(fim_host PUBLIC fim_core fim_process fim_update Qt6::Core PRIVATE fim_library fim_worker Qt6::Gui ZLIB::ZLIB)\n"
+    ),
+    "src/adapters/update/CMakeLists.txt": (
+        "target_link_libraries(fim_update PUBLIC fim_core PRIVATE fim_process Qt6::Core fmt::fmt)\n"
+        'target_link_libraries(fim_update PRIVATE "-framework Security" "-framework CoreFoundation")\n'
     ),
     "src/adapters/qt/CMakeLists.txt": "target_link_libraries(fim_presentation PUBLIC fim_host Qt6::Widgets)\n",
     "src/app/CMakeLists.txt": "target_link_libraries(findinmedia PRIVATE fim_presentation fim_library)\n",
@@ -83,6 +88,25 @@ class ArchitectureContract(BoundaryContract):
     def test_no_network_stack(self):
         self.assert_fires({HOST: "QNetworkAccessManager manager;\n"}, "network.none")
         self.assert_fires({HOST: "#include <curl/curl.h>\n"}, "network.none")
+
+    def test_app_replacement_stays_in_its_adapter(self):
+        for call in ("SecStaticCodeCheckValidity(code, 0, rule);", 'renamex_np("a", "b", RENAME_SWAP);'):
+            with self.subTest(call=call):
+                body = "void g() { " + call + " }\n"
+                self.assert_fires({HOST: body}, "update.owner")
+                self.assert_fires({"src/app/main.cpp": body}, "update.owner")
+                self.assert_quiet({
+                    "src/adapters/update/src/app_bundle.cpp": body,
+                    HOST: f"// {call}\n/* {call} */\nconst char* raw = R\"z({call})z\";\nint SecondStaticCode = 0;\n",
+                })
+
+    def test_update_adapter_links_no_network_or_widgets(self):
+        path = "src/adapters/update/CMakeLists.txt"
+        for library in ("Qt6::Network", "Qt6::Widgets", "fim_host"):
+            with self.subTest(library=library):
+                invalid = f"target_link_libraries(fim_update PRIVATE {library})\n"
+                self.assert_fires({path: CLEAN[path] + invalid}, "cmake.link-ownership")
+                self.assert_quiet({path: CLEAN[path] + "# " + invalid})
 
     def test_string_streams(self):
         for use in ("std::ostringstream out;", "std::stringstream s;", "ostringstream out;"):

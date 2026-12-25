@@ -6,6 +6,8 @@
   owning worker).
 - External tools run only through the application host's process owners.
 - Nothing first-party uses a network stack; acquisition runs external tools.
+- Code signatures and the exchange of the installed app stay in
+  ``src/adapters/update``.
 - CPM dependencies and downloads carry SHA-256 pins.
 - First-party C++ formats strings with ``fmt``, not string streams.
 - CMake link ownership follows the layer graph.
@@ -25,6 +27,7 @@ FIRST_PARTY = (*SOURCES, "tests/**/*.hpp", "tests/**/*.cpp")
 QT = ("src/adapters/qt/**/*.hpp", "src/adapters/qt/**/*.cpp")
 SQLITE_LAYER = "src/adapters/sqlite/**"
 VISION_LAYER = "src/adapters/chess_vision/**"
+UPDATE_LAYER = "src/adapters/update/**"
 VISION_CMAKE = "src/adapters/chess_vision/CMakeLists.txt"
 ROOT_CMAKE = "CMakeLists.txt"
 CMAKE_FILES = ("cmake/**/*.cmake", "src/**/CMakeLists.txt")
@@ -49,6 +52,7 @@ PERSISTENCE_HEADER = (
 )
 NETWORK = r"\bQNetwork\w*|\bQTcpSocket\b|\bQUdpSocket\b|\bcurl_\w+|#[ \t]*include[ \t]*[<\"]curl/"
 POSIX_PROCESS = r"(?<![\w:.>])(?:popen|fork|vfork|execl|execlp|execv|execvp|posix_spawnp?|system)[ \t]*\("
+APP_REPLACEMENT = r"\b(?:Sec(?:StaticCode|Requirement|Code)\w*|renamex_np|renameatx_np)\b"
 STRING_STREAM = r"\b(?:std::)?o?stringstream\b"
 ML_HEADER = r"(?m)^[ \t]*#[ \t]*include[ \t]*[<\"](?:onnxruntime|opencv2?/|onnx/)"
 ML_API = r"\bOrt::\w+|\bOrt(?:Api|Session|Env)\w*\b|\bcv::(?:dnn|Mat|imread|resize)\b"
@@ -59,9 +63,20 @@ LINKS = {
     (ROOT_CMAKE, "fim_library"): {"fim_core", "fim_sqlite", "fmt::fmt"},
     (ROOT_CMAKE, "fim"): {"fim_library", "fim_host"},
     ("src/application/CMakeLists.txt", "fim_worker"): {"fim_core", "Threads::Threads"},
+    ("src/application/CMakeLists.txt", "fim_process"): {"fim_core", "fim_logging", "Qt6::Core"},
+    ("src/adapters/update/CMakeLists.txt", "fim_update"): {
+        "fim_core",
+        "fim_process",
+        "Qt6::Core",
+        "fmt::fmt",
+        "-framework Security",
+        "-framework CoreFoundation",
+    },
     ("src/application/CMakeLists.txt", "fim_host"): {
         "fim_logging",
         "fim_core",
+        "fim_process",
+        "fim_update",
         "Qt6::Core",
         "Qt6::Gui",
         "fim_library",
@@ -194,6 +209,14 @@ def build() -> RuleSet:
                 view="code",
                 pattern=NETWORK,
                 message="{path} uses a network stack ({match}); acquisition runs external tools",
+            ),
+            Forbid(
+                id="update.owner",
+                scope=SOURCES,
+                exclude=(UPDATE_LAYER,),
+                view="bare",
+                pattern=APP_REPLACEMENT,
+                message="App replacement leaves src/adapters/update in {path}: {match}",
             ),
             Forbid(
                 id="format.no-string-stream",
