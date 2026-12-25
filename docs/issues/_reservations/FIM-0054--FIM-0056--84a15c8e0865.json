@@ -1,0 +1,12 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0054",
+    "FIM-0055",
+    "FIM-0056"
+  ],
+  "reserve_for": "app-updates",
+  "purpose": "RFC-FIM-0054 app updates",
+  "created": "2026-12-25T07:34:17.613700+00:00",
+  "base": "3bc763cb5fe5f6161949f9831a08f80823c8d5b8"
+}

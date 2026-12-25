@@ -1,0 +1,89 @@
+{
+  "schema": "implement-rfc.milestone-plan.v1",
+  "id": "app-updates",
+  "scope": {
+    "rfcs": [
+      "RFC-FIM-0054"
+    ],
+    "issues": [
+      "FIM-0054",
+      "FIM-0055",
+      "FIM-0056"
+    ]
+  },
+  "milestones": [
+    {
+      "id": "update-engine",
+      "outcome": "A verified release can replace a disposable installation, or leave it as it was",
+      "work": [
+        {
+          "issue": "FIM-0054"
+        },
+        {
+          "rfc": "RFC-FIM-0054",
+          "criteria": [
+            "AC01",
+            "AC03",
+            "AC04",
+            "AC05"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "exit_criteria": [
+        "Refuse every bad release, transfer, signature and changed copy.",
+        "Exchange, roll back and survive a killed installer with disposable signed apps."
+      ],
+      "boundary": "Core rules, update adapter, bundle locks and the installer in fim."
+    },
+    {
+      "id": "update-desktop",
+      "outcome": "Updates are offered on the desktop and wait for running work",
+      "work": [
+        {
+          "issue": "FIM-0055"
+        },
+        {
+          "rfc": "RFC-FIM-0054",
+          "criteria": [
+            "AC02",
+            "AC06",
+            "AC07"
+          ]
+        }
+      ],
+      "depends_on": [
+        "update-engine"
+      ],
+      "exit_criteria": [
+        "Bring imports and topic runs to rest, cancel, and continue after a restart in host tests.",
+        "Inspect every state of the window in light and dark, and rehearse with two packaged ad-hoc versions."
+      ],
+      "boundary": "Update service, host rest, window, notice, command line, documentation and version 0.2.0."
+    },
+    {
+      "id": "signed-upgrade",
+      "outcome": "A signed release updates itself to the next one",
+      "work": [
+        {
+          "issue": "FIM-0056"
+        },
+        {
+          "rfc": "RFC-FIM-0054",
+          "criteria": [
+            "AC08"
+          ]
+        }
+      ],
+      "depends_on": [
+        "update-desktop"
+      ],
+      "exit_criteria": [
+        "Update between two notarized versions after the owner allows signing."
+      ],
+      "boundary": "Signed packages and closeout. No product change is expected."
+    }
+  ],
+  "coverage": "complete",
+  "unplanned_work": []
+}

@@ -23,3 +23,4 @@ Live RFCs describe bounded work. Immutable imported packs live in assets; adopte
 | [RFC-FIM-0047 Find every moment](RFC-FIM-0047-every-moment.md) | Auto-Verified | [Plan](plans/every-moment/milestone-plan.json), [import](every-moment.LIVE_IMPORT.md), [verification](plans/every-moment/verification.md) |
 | [RFC-FIM-0049 Keep subjects apart with shelves](RFC-FIM-0049-shelves.md) | Auto-Verified | [Plan](plans/shelves/milestone-plan.json), [import](shelves.LIVE_IMPORT.md), [verification](plans/shelves/verification.md) |
 | [RFC-FIM-0051 Find moments by topic with an agent](RFC-FIM-0051-agent-topics.md) | Auto-Verified | [Plan](plans/agent-topics/milestone-plan.json), [import](agent-topics.LIVE_IMPORT.md), [verification](plans/agent-topics/verification.md) |
+| [RFC-FIM-0054 Update the installed app](RFC-FIM-0054-app-updates.md) | Proposed | [Plan](plans/app-updates/milestone-plan.json) |
