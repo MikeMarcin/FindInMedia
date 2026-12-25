@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0056"
 title: "Update between two signed releases"
-status: "Backlog"
+status: "Ready"
 rfcs: ["RFC-FIM-0054"]
 depends_on: ["FIM-0055"]
 closeout_for: ["RFC-FIM-0054"]
