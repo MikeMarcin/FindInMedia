@@ -1,6 +1,7 @@
 #include "fim/library.hpp"
 #include "fim/shelf_store.hpp"
 #include "fim/source_catalog.hpp"
+#include "fim/topic_store.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -426,10 +427,79 @@ int main()
 			refused("foreign.sqlite");
 			sql(temp / "other.sqlite", "PRAGMA application_id=7; CREATE TABLE mine(value TEXT)");
 			refused("other.sqlite");
-			sql(temp / "newer.sqlite", "PRAGMA application_id=0x46494d48; PRAGMA user_version=2; CREATE TABLE shelves(later TEXT)");
+			sql(temp / "newer.sqlite", "PRAGMA application_id=0x46494d48; PRAGMA user_version=3; CREATE TABLE shelves(later TEXT)");
 			refused("newer.sqlite");
 			std::ofstream(temp / "damaged.sqlite") << std::string(4096, 'x');
 			refused("damaged.sqlite");
+		}
+		{
+			// A shelves file from before topics gains the choice and loses nothing.
+			const auto file = temp / "shelves-v1.sqlite";
+			sql(file, "CREATE TABLE shelves(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE COLLATE NOCASE,caption_language TEXT NOT NULL,chess INTEGER NOT NULL);"
+					  "CREATE TABLE placements(recording TEXT PRIMARY KEY,shelf_id INTEGER NOT NULL REFERENCES shelves(id) ON DELETE CASCADE) WITHOUT ROWID;"
+					  "CREATE TABLE sources(url TEXT PRIMARY KEY,shelf_id INTEGER NOT NULL REFERENCES shelves(id) ON DELETE CASCADE) WITHOUT ROWID;"
+					  "CREATE TABLE state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),current INTEGER NOT NULL);"
+					  "INSERT INTO shelves VALUES(1,'Library','',0),(2,'Golf','de',1); INSERT INTO placements VALUES('/swing',2); INSERT INTO state VALUES(1,2);"
+					  "PRAGMA application_id=0x46494d48; PRAGMA user_version=1;");
+			{
+				fim::shelf_store store(file);
+				const auto       shelves = store.shelves();
+				CHECK((shelves == std::vector<fim::shelf>{ { 1, "Library", "", false, 0 }, { 2, "Golf", "de", true, 0 } }));
+				CHECK(store.current() == 2 && store.shelf_of("/swing") == 2 && store.shelf_of("/new") == fim::library_shelf);
+				auto golf      = shelves.back();
+				golf.Topics    = fim::topic_policy::never;
+				golf.TopicNote = " Name the drill ";
+				CHECK(store.save(golf).TopicNote == "Name the drill");
+			}
+			CHECK(fim::shelf_store(file).shelves().back().Topics == fim::topic_policy::never);
+			sql(file, "UPDATE shelves SET topic_policy=9 WHERE id=1");
+			CHECK(fim::shelf_store(file).shelves().front().Topics == fim::topic_policy::never);
+		}
+		{
+			const auto root = temp / "topics";
+			std::filesystem::create_directory(root);
+			fim::library                library(root / "library.sqlite3");
+			const std::vector<fim::cue> cues{ { 0, 0, 4000, "push it and he runs out of moves" }, { 1, 5000, 9000, "that is all" } };
+			const auto                  chess   = library.import_track({ "/chess.vtt", "Chess", "file:///chess.mp4" }, { cues, { } });
+			const auto                  golf    = library.import_track({ "/golf.vtt", "Golf", "" }, { { { 0, 0, 4000, "slow the takeaway" } }, { } });
+			const auto                  section = fim::plan_sections(library.read_all(chess.Id)).front();
+			const auto                  file    = fim::topics_path(root);
+			fim::topic_store            store(file);
+			store.save("/chess.vtt", section, { { 0, 0, 0, 4000, "Zugzwang in pawn endings", "he runs out of moves" }, { 0, 1, 5000, 9000, "Summary of the ending", "that is all" } }, { "run", "claude", "" });
+			store.save("/golf.vtt", fim::plan_sections(library.read_all(golf.Id)).front(), { { 0, 0, 0, 4000, "Slowing the backswing ending", "slow the takeaway" } }, { });
+			CHECK((store.sections("/chess.vtt") == std::map<std::int64_t, std::string>{ { section.Fingerprint, "run" } }));
+			library.use_topics(file);
+			const auto found = [&](const char* aText, fim::shelf_id aShelf = fim::all_shelves, fim::media_id aMedia = 0) { return library.search_topics(fim::plan_query(aText, fim::search_mode::all_words, aMedia, 100), { }, nullptr, aShelf).Hits; };
+			const auto hits  = found("zugzwang");
+			CHECK(library.search(fim::plan_query("zugzwang", fim::search_mode::all_words, 0, 100)).Hits.empty());
+			CHECK(hits.size() == 1 && hits.front().Key.MediaId == chess.Id && hits.front().Key.Topic && hits.front().Quote == "he runs out of moves" && hits.front().PlaybackUri == "file:///chess.mp4");
+			CHECK((hits.size() == 1 && hits.front().Marks == std::vector<fim::text_range>{ { 0, 8 } }));
+			// Another form of the word finds it, and scopes hold.
+			CHECK(found("endings").size() == 3 && found("ending", fim::all_shelves, golf.Id).size() == 1);
+			{
+				fim::shelf_store shelves(fim::shelves_path(root));
+				const auto       shelf = shelves.save({ 0, "Golf", "", false, 0 });
+				shelves.move({ fim::recording_of("/golf.vtt") }, shelf.Id);
+				library.use_shelves(fim::shelves_path(root));
+				CHECK(found("ending", shelf.Id).size() == 1 && found("ending", fim::library_shelf).size() == 2);
+			}
+			// Reading a section again replaces it. Refreshed captions leave the caption to be found by time.
+			store.save("/chess.vtt", section, { { 0, 1, 5000, 9000, "Zugzwang explained", "that is all" } }, { "again", "claude", "" });
+			CHECK(store.topics("/chess.vtt").size() == 1 && found("ending", fim::library_shelf).empty());
+			library.import_track({ "/chess.vtt", "Chess", "" }, { { { 0, 0, 1000, "push it" }, { 1, 1000, 4000, "he runs out" }, { 2, 5000, 9000, "that is all" } }, { } });
+			const auto listed = library.list_topics(chess.Id);
+			CHECK(listed.size() == 1 && listed.front().Key.CueOrdinal == 2 && listed.front().StartMs == 5000);
+			store.keep_only("/chess.vtt", fim::plan_sections(library.read_all(chess.Id)));
+			CHECK(library.list_topics(chess.Id).empty() && store.sources() == std::vector<std::string>{ "/golf.vtt" });
+			CHECK(rejects([&] { store.save("/golf.vtt", section, { { 0, 0, 0, 1, "", "" } }, { }); }) && store.topics("/golf.vtt").size() == 1);
+			CHECK(store.remove({ "/golf.vtt", "/absent" }) == 1 && found("ending").empty() && store.sources().empty());
+
+			sql(root / "foreign.sqlite", "CREATE TABLE mine(value TEXT)");
+			sql(root / "newer.sqlite", "PRAGMA application_id=0x46494d54; PRAGMA user_version=2; CREATE TABLE sections(later TEXT)");
+			for (const auto* name : { "foreign.sqlite", "newer.sqlite" }) {
+				const auto before = read_bytes(root / name);
+				CHECK(rejects([&] { const fim::topic_store refused(root / name); }) && read_bytes(root / name) == before);
+			}
 		}
 		sql(legacy, "CREATE TABLE rust_data(value TEXT); INSERT INTO rust_data VALUES('retained')");
 		const auto legacyBytes = read_bytes(legacy);

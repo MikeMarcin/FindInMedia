@@ -1,5 +1,6 @@
 #include "fim/core.hpp"
 #include "fim/moments.hpp"
+#include "fim/topics.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -567,6 +568,19 @@ namespace fim {
 		if (aSettings.Theme != "system" && aSettings.Theme != "light" && aSettings.Theme != "dark" && aSettings.Theme != "high_contrast_system"
 			&& aSettings.Theme != "high_contrast_light" && aSettings.Theme != "high_contrast_dark") {
 			throw error("Choose one of the built-in themes");
+		}
+		if (aSettings.Agent != "claude" && aSettings.Agent != "codex") {
+			throw error("Choose Claude Code or Codex to find topics");
+		}
+		// The model is passed to a command line, so it must not read as an option.
+		const auto& model = aSettings.AgentModel;
+		if (model.size() > 100 || model.starts_with('-') || !std::all_of(model.begin(), model.end(), [](char aC) {
+				return (aC >= 'a' && aC <= 'z') || (aC >= 'A' && aC <= 'Z') || (aC >= '0' && aC <= '9') || std::string_view("-._:/@[]").find(aC) != std::string_view::npos;
+			})) {
+			throw error("Use a model name such as haiku, or leave it empty");
+		}
+		if (aSettings.TopicInstructions.size() > max_topic_instructions || !valid_utf8(aSettings.TopicInstructions)) {
+			throw error("Instructions for finding topics can be at most 8 KB");
 		}
 	}
 	milliseconds playback_start(milliseconds aTimestamp, int aLeadInSeconds)

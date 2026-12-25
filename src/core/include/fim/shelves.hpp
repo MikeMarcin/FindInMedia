@@ -2,6 +2,7 @@
 #define FIM_SRC_CORE_INCLUDE_FIM_SHELVES_HPP
 
 #include "fim/sources.hpp"
+#include "fim/topics.hpp"
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,8 @@ namespace fim {
 		std::string  CaptionLanguage; ///< Empty follows the language in Settings.
 		bool         Chess{ }; ///< Whether chess analysis starts ticked.
 		std::int64_t Items{ }; ///< Transcripts on the shelf, where the reader counted them.
+		topic_policy Topics{ topic_policy::ask };
+		std::string  TopicNote{ }; ///< What finding topics should also look for here.
 		bool         operator==(const shelf&) const = default;
 	};
 

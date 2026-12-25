@@ -65,7 +65,13 @@ namespace fim {
 		int                  ChessIndexGiB{ 4 };
 		/// Retain frame samples for detailed review after successful automatic indexing.
 		bool KeepChessEvidence{ };
-		bool operator==(const settings&) const = default;
+		/// The command-line agent that finds topics: claude or codex.
+		std::string Agent{ "claude" };
+		/// The model it uses; empty leaves the choice to the agent.
+		std::string AgentModel{ };
+		/// Replaces the built-in instructions for finding topics when not empty.
+		std::string TopicInstructions{ };
+		bool        operator==(const settings&) const = default;
 	};
 
 	/// \brief Whether a caption language code is 2 to 16 letters, digits and inner hyphens.
@@ -149,7 +155,9 @@ namespace fim {
 		media_id MediaId{ };
 		int      CueOrdinal{ };
 		int      ByteOffset{ };
-		bool     operator==(const result_key&) const = default;
+		/// The topic it stands for; zero for spoken words.
+		std::int64_t Topic{ };
+		bool         operator==(const result_key&) const = default;
 	};
 
 	/// \brief Origin and reproducibility metadata for retained captions.
@@ -195,7 +203,9 @@ namespace fim {
 		bool Together{ true };
 		/// The words that matched in Text around this moment, in order.
 		std::vector<text_range> Marks;
-		bool                    operator==(const hit&) const = default;
+		/// For a topic, words said there that show it.
+		std::string Quote{ };
+		bool        operator==(const hit&) const = default;
 	};
 
 	/// \brief Independent interaction lanes; each tracks its own request generation.
@@ -211,6 +221,8 @@ namespace fim {
 		previews,
 		moments,
 		shelves,
+		topics,
+		agent,
 		count
 	};
 	/// \brief Identifies one request on a channel so stale completions can be discarded.

@@ -124,6 +124,13 @@ namespace fim::sqlite_detail {
 		sqlite3*        Db;
 		std::stop_token Stop;
 	};
+	inline void attach(sqlite3* aDb, const std::filesystem::path& aFile, const char* aSql)
+	{
+		const auto name = aFile.u8string();
+		statement  attach(aDb, aSql);
+		attach.bind(1, std::string_view(reinterpret_cast<const char*>(name.data()), name.size()));
+		attach.step();
+	}
 	/// Lets a connection filter by shelf: the shelves file as schema "shelving", and fim_recording(source key).
 	inline void attach_shelves(sqlite3* aDb, const std::filesystem::path& aShelves)
 	{
@@ -145,10 +152,7 @@ namespace fim::sqlite_detail {
 				  },
 				  nullptr, nullptr, nullptr),
 			  aDb);
-		const auto name = aShelves.u8string();
-		statement  attach(aDb, "ATTACH DATABASE ?1 AS shelving");
-		attach.bind(1, std::string_view(reinterpret_cast<const char*>(name.data()), name.size()));
-		attach.step();
+		attach(aDb, aShelves, "ATTACH DATABASE ?1 AS shelving");
 	}
 
 } // namespace fim::sqlite_detail

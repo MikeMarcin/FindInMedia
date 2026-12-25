@@ -103,6 +103,15 @@ namespace fim {
 				}
 				values.KeepChessEvidence = object.value("keep_chess_evidence").toBool();
 			}
+			if (object.contains("agent")) {
+				values.Agent = text(object, "agent");
+			}
+			if (object.contains("agent_model")) {
+				values.AgentModel = text(object, "agent_model");
+			}
+			if (object.contains("topic_instructions")) {
+				values.TopicInstructions = text(object, "topic_instructions");
+			}
 			validate_settings(values);
 			result.Values = std::move(values);
 		} catch (const std::exception& failure) {
@@ -139,7 +148,10 @@ namespace fim {
 								  { "theme", q(aSettings.Theme) },
 								  { "chess_index_gib", aSettings.ChessIndexGiB },
 								  { "keep_chess_evidence", aSettings.KeepChessEvidence },
-								  { "youtube_thumbnails", aSettings.YoutubeThumbnails } };
+								  { "youtube_thumbnails", aSettings.YoutubeThumbnails },
+								  { "agent", q(aSettings.Agent) },
+								  { "agent_model", q(aSettings.AgentModel) },
+								  { "topic_instructions", q(aSettings.TopicInstructions) } };
 		const auto        bytes = QJsonDocument(object).toJson(QJsonDocument::Indented);
 		const auto        name  = q(aFilename);
 		if (!QDir().mkpath(QFileInfo(name).absolutePath())) {

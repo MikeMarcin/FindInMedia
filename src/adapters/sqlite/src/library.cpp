@@ -117,6 +117,44 @@ namespace fim {
 			}
 			return " AND " + std::string(aItem) + " IN (SELECT s.id FROM media s WHERE coalesce((SELECT shelf_id FROM shelving.placements WHERE recording=fim_recording(s.source_key)),1)=?5) ";
 		}
+		/// Fills query_scope with the recordings a search may return, when it is limited to some.
+		void scope_to(sqlite3* aDb, const std::vector<media_binding>* aScope, std::stop_token aStop)
+		{
+			execute(aDb, "CREATE TEMP TABLE IF NOT EXISTS query_scope(id INTEGER,source_key TEXT,PRIMARY "
+						 "KEY(id,source_key)); DELETE FROM query_scope;");
+			if (!aScope) {
+				return;
+			}
+			if (aScope->size() > 50'000) {
+				throw error("Too many retained source bindings");
+			}
+			statement member(aDb, "INSERT OR IGNORE INTO query_scope VALUES(?1,?2)");
+			for (const auto& binding : *aScope) {
+				cancelled(aStop);
+				member.bind(1, binding.Id);
+				member.bind(2, binding.SourceKey);
+				member.step();
+				member.reset();
+			}
+		}
+		/// The columns of a topic row. Refreshed captions number differently, so the caption is then found by time.
+		constexpr const char* topic_columns = R"sql(
+SELECT m.id,coalesce((SELECT ordinal FROM cues WHERE media_id=m.id AND ordinal=t.ordinal AND start_ms=t.start_ms),
+ (SELECT max(ordinal) FROM cues WHERE media_id=m.id AND start_ms<=t.start_ms),0),
+t.id,m.title,t.text,m.playback_uri,t.start_ms,t.end_ms,t.quote
+)sql";
+		hit                   read_topic(statement& aRow)
+		{
+			hit found;
+			found.Key         = { aRow.integer(0), static_cast<int>(aRow.integer(1)), 0, aRow.integer(2) };
+			found.Title       = aRow.text(3);
+			found.Text        = aRow.text(4);
+			found.PlaybackUri = aRow.text(5);
+			found.StartMs     = aRow.integer(6);
+			found.EndMs       = aRow.integer(7);
+			found.Quote       = aRow.text(8);
+			return found;
+		}
 		media read_media(statement& aStatement)
 		{
 			return { aStatement.integer(0),
@@ -331,21 +369,7 @@ PRAGMA user_version=1;
 		const auto   plan = plan_query(aQuery.Literal, aQuery.Mode, aQuery.MediaId, aQuery.Limit, aQuery.CaptionVariants);
 		auto*        db   = Impl->Db;
 		cancellation cancellation(db, aStop);
-		execute(db, "CREATE TEMP TABLE IF NOT EXISTS query_scope(id INTEGER,source_key TEXT,PRIMARY "
-					"KEY(id,source_key)); DELETE FROM query_scope;");
-		if (aScope) {
-			if (aScope->size() > 50'000) {
-				throw error("Too many retained source bindings");
-			}
-			statement member(db, "INSERT OR IGNORE INTO query_scope VALUES(?1,?2)");
-			for (const auto& binding : *aScope) {
-				cancelled(aStop);
-				member.bind(1, binding.Id);
-				member.bind(2, binding.SourceKey);
-				member.step();
-				member.reset();
-			}
-		}
+		scope_to(db, aScope, aStop);
 		search_page page;
 		auto        warn = [&](std::string_view aText) {
 			if (!page.Warning.empty()) {
@@ -567,6 +591,77 @@ AND (?3=0 OR EXISTS(SELECT 1 FROM query_scope qs WHERE qs.id=m.id AND qs.source_
 			}
 		}
 		return page;
+	}
+
+	void library::use_topics(const std::filesystem::path& aTopics)
+	{
+		statement attached(Impl->Db, "SELECT 1 FROM pragma_database_list WHERE name='noting'");
+		if (!attached.step()) {
+			attach(Impl->Db, aTopics, "ATTACH DATABASE ?1 AS noting");
+		}
+	}
+	search_page library::search_topics(const query& aQuery, std::stop_token aStop,
+									   const std::vector<media_binding>* aScope, shelf_id aShelf)
+	{
+		cancelled(aStop);
+		const auto   plan = plan_query(aQuery.Literal, aQuery.Mode, aQuery.MediaId, aQuery.Limit);
+		auto*        db   = Impl->Db;
+		cancellation cancellation(db, aStop);
+		scope_to(db, aScope, aStop);
+		const auto topicsIn = topic_columns + std::string(R"sql(,f.rank,fim_matches(topic_fts)
+FROM noting.topic_fts f CROSS JOIN noting.topics t ON t.id=f.rowid CROSS JOIN noting.sections s ON s.id=t.section_id
+CROSS JOIN media m ON m.source_key=s.source_key
+WHERE f.topic_fts MATCH ?1 AND (?2=0 OR m.id=?2)
+AND (?3=0 OR EXISTS(SELECT 1 FROM query_scope qs WHERE qs.id=m.id AND qs.source_key=m.source_key))
+)sql") + on_shelf(aShelf, "m.id")
+			+ "ORDER BY f.rank LIMIT ?4";
+		statement rows(db, topicsIn.c_str());
+		rows.bind(1, plan.Match);
+		rows.bind(2, plan.MediaId);
+		rows.bind(3, aScope ? 1 : 0);
+		rows.bind(4, static_cast<std::int64_t>(plan.Limit) + 1);
+		if (aShelf != all_shelves) {
+			rows.bind(5, aShelf);
+		}
+		search_page page;
+		while (rows.step()) {
+			cancelled(aStop);
+			if (page.Hits.size() == plan.Limit) {
+				page.HasMore = true;
+				break;
+			}
+			auto found = read_topic(rows);
+			found.Rank = rows.real(9);
+			auto words = unpack_matches(rows.bytes(10));
+			std::sort(words.begin(), words.end(), [](const term_match& aA, const term_match& aB) { return aA.Begin < aB.Begin; });
+			for (const auto& word : words) {
+				if (found.Marks.size() < max_hit_marks && (found.Marks.empty() || word.Begin >= found.Marks.back().End) && word.End <= found.Text.size()) {
+					found.Marks.push_back({ word.Begin, word.End });
+				}
+			}
+			if (!found.Marks.empty()) {
+				const auto first  = found.Marks.front();
+				found.MatchBegin  = static_cast<int>(first.Begin);
+				found.MatchEnd    = static_cast<int>(first.End);
+				found.MatchedTerm = found.Text.substr(first.Begin, first.End - first.Begin);
+			}
+			page.Hits.push_back(std::move(found));
+		}
+		return page;
+	}
+	std::vector<hit> library::list_topics(media_id aId)
+	{
+		const auto topicsIn = topic_columns + std::string(R"sql(
+FROM media m JOIN noting.sections s ON s.source_key=m.source_key JOIN noting.topics t ON t.section_id=s.id
+WHERE m.id=?1 ORDER BY t.start_ms,t.id LIMIT ?2)sql");
+		statement  rows(Impl->Db, topicsIn.c_str());
+		rows.bind(1, aId);
+		rows.bind(2, static_cast<std::int64_t>(max_results));
+		std::vector<hit> topics;
+		while (rows.step()) {
+			topics.push_back(read_topic(rows));
+		}
+		return topics;
 	}
 
 	transcript_page library::read_around(media_id aId, int aOrdinal, std::size_t aBefore, std::size_t aLimit)

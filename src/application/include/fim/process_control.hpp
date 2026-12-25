@@ -1,6 +1,7 @@
 #ifndef FIM_SRC_APPLICATION_INCLUDE_FIM_PROCESS_CONTROL_HPP
 #define FIM_SRC_APPLICATION_INCLUDE_FIM_PROCESS_CONTROL_HPP
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <chrono>
 #include <functional>
 #include <stop_token>
@@ -21,6 +22,26 @@ namespace fim {
 	QByteArray run_bounded_tool(const QString& aProgram, const QStringList& aArguments,
 								std::chrono::milliseconds aTimeout, std::stop_token aStop, std::function<void()> aCheckFiles = { });
 
+	/// \brief A command-line tool that answers what it is given on standard input.
+	struct filter_command
+	{
+		QString             Program;
+		QStringList         Arguments;
+		QByteArray          Input;
+		QString             Folder; ///< Where it runs.
+		QStringList         Withheld; ///< Beginnings of environment names it does not inherit.
+		QProcessEnvironment Extra; ///< Added to what it inherits.
+	};
+	/// \brief How a filter_command ended. What it wrote is for the caller to interpret, never to show as it is.
+	struct filter_result
+	{
+		bool       Succeeded{ };
+		bool       TimedOut{ };
+		QByteArray Output;
+		QByteArray Problem;
+	};
+	/// \brief Runs a filter in its own process group; throws fim::error only when cancelled or not startable.
+	filter_result run_filter(const filter_command& aCommand, std::chrono::milliseconds aTimeout, std::stop_token aStop);
 } // namespace fim
 
 #endif // FIM_SRC_APPLICATION_INCLUDE_FIM_PROCESS_CONTROL_HPP

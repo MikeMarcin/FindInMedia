@@ -61,10 +61,10 @@ namespace fim {
 			}
 			statement version(db, "PRAGMA user_version");
 			version.step();
-			if (version.integer(0) > 1) {
+			if (version.integer(0) > 2) {
 				throw error("The shelves file was made by a newer FindInMedia version");
 			}
-			ready = version.integer(0) == 1;
+			ready = version.integer(0) == 2;
 		}
 		execute(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
 		if (ready) {
@@ -82,21 +82,31 @@ CREATE TABLE IF NOT EXISTS sources(
  url TEXT PRIMARY KEY, shelf_id INTEGER NOT NULL REFERENCES shelves(id) ON DELETE CASCADE) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS sources_shelf ON sources(shelf_id);
 CREATE TABLE IF NOT EXISTS state(singleton INTEGER PRIMARY KEY CHECK(singleton=1), current INTEGER NOT NULL);
-INSERT OR IGNORE INTO shelves VALUES(1,'Library','',0);
+INSERT OR IGNORE INTO shelves(id,name,caption_language,chess) VALUES(1,'Library','',0);
 INSERT OR IGNORE INTO state VALUES(1,1);
 PRAGMA application_id=0x46494d48;
-PRAGMA user_version=1;
 )sql");
+		{
+			// Files from before topics lack these. Another connection may have added them since the check above.
+			statement added(db, "SELECT 1 FROM pragma_table_info('shelves') WHERE name='topic_policy'");
+			if (!added.step()) {
+				execute(db, "ALTER TABLE shelves ADD COLUMN topic_policy INTEGER NOT NULL DEFAULT 0; ALTER TABLE shelves ADD COLUMN topic_note TEXT NOT NULL DEFAULT '';");
+			}
+		}
+		execute(db, "PRAGMA user_version=2;");
 		tx.commit();
 	}
 	shelf_store::~shelf_store() = default;
 
 	std::vector<shelf> shelf_store::shelves()
 	{
-		statement          rows(Impl->Db, "SELECT id,name,caption_language,chess FROM shelves ORDER BY id<>1,name COLLATE NOCASE,id");
+		statement          rows(Impl->Db, "SELECT id,name,caption_language,chess,topic_policy,topic_note FROM shelves ORDER BY id<>1,name COLLATE NOCASE,id");
 		std::vector<shelf> shelves;
 		while (rows.step()) {
-			shelves.push_back({ rows.integer(0), rows.text(1), rows.text(2), rows.integer(3) != 0, 0 });
+			// A choice this version does not know means the safest one it does.
+			const auto policy = rows.integer(4) == 0 ? topic_policy::ask : rows.integer(4) == 1 ? topic_policy::always
+																								: topic_policy::never;
+			shelves.push_back({ rows.integer(0), rows.text(1), rows.text(2), rows.integer(3) != 0, 0, policy, rows.text(5) });
 		}
 		return shelves;
 	}
@@ -119,10 +129,12 @@ PRAGMA user_version=1;
 		auto*       db = Impl->Db;
 		transaction tx(db);
 		auto        saved = plan_shelf(aShelf, shelves());
-		statement   row(db, saved.Id ? "UPDATE shelves SET name=?1,caption_language=?2,chess=?3 WHERE id=?4" : "INSERT INTO shelves(name,caption_language,chess) VALUES(?1,?2,?3)");
+		statement   row(db, saved.Id ? "UPDATE shelves SET name=?1,caption_language=?2,chess=?3,topic_policy=?5,topic_note=?6 WHERE id=?4" : "INSERT INTO shelves(name,caption_language,chess,topic_policy,topic_note) VALUES(?1,?2,?3,?5,?6)");
 		row.bind(1, saved.Name);
 		row.bind(2, saved.CaptionLanguage);
 		row.bind(3, saved.Chess);
+		row.bind(5, static_cast<std::int64_t>(saved.Topics));
+		row.bind(6, saved.TopicNote);
 		if (saved.Id) {
 			row.bind(4, saved.Id);
 		}
@@ -193,6 +205,12 @@ PRAGMA user_version=1;
 		}
 		tx.commit();
 		return elsewhere;
+	}
+	shelf_id shelf_store::shelf_of(std::string_view aRecording)
+	{
+		statement place(Impl->Db, "SELECT shelf_id FROM placements WHERE recording=?1");
+		place.bind(1, aRecording);
+		return place.step() ? place.integer(0) : library_shelf;
 	}
 	std::unordered_map<std::string, shelf_id> shelf_store::placements()
 	{

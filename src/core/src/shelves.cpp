@@ -56,6 +56,10 @@ namespace fim {
 		if (!aDraft.CaptionLanguage.empty() && !valid_caption_language(aDraft.CaptionLanguage)) {
 			throw error("Use a caption language code such as en, es or pt-BR");
 		}
+		aDraft.TopicNote = trimmed(aDraft.TopicNote);
+		if (aDraft.TopicNote.size() > max_topic_note || !valid_utf8(aDraft.TopicNote)) {
+			throw error("Say what to look for in 500 characters or fewer");
+		}
 		if (!aDraft.Id && aExisting.size() >= max_shelves) {
 			throw error("A library can have 50 shelves");
 		}

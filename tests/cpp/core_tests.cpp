@@ -2,6 +2,8 @@
 #include "fim/moments.hpp"
 #include "fim/shelves.hpp"
 #include "fim/sources.hpp"
+#include "fim/topics.hpp"
+#include <algorithm>
 #include <iostream>
 
 namespace {
@@ -127,11 +129,124 @@ namespace {
 		CHECK(fim::read_passage(indexed, cues, occurrences(indexed.Text, { "rollback", "absent" }), 2).Moments.empty());
 		CHECK(fim::read_passage({ }, cues, { { 0, 0, 5 } }).Moments.empty());
 	}
+	void topic_sections()
+	{
+		std::vector<fim::cue> lines;
+		lines.reserve(1500);
+		for (int i = 0; i < 1500; ++i) {
+			// A long pause late in the first section, and none that long after it.
+			const auto start = i * 3000LL + (i >= 560 ? 20'000 : 0);
+			lines.push_back({ i, start, start + 2900, "caption number " + std::to_string(i) + " says a few more words" });
+		}
+		const auto sections = fim::plan_sections(lines);
+		CHECK(sections.size() > 1 && sections.front().Cues.back().Ordinal == 559);
+		std::vector<fim::cue> joined;
+		for (const auto& section : sections) {
+			std::size_t bytes{ };
+			for (const auto& cue : section.Cues) {
+				bytes += cue.Text.size();
+			}
+			CHECK(!section.Cues.empty() && bytes <= fim::max_section_bytes);
+			joined.insert(joined.end(), section.Cues.begin(), section.Cues.end());
+		}
+		CHECK(joined == lines);
+		// A change in one section leaves the others as they were read.
+		auto changed = lines;
+		changed.back().Text += " indeed";
+		const auto after = fim::plan_sections(changed);
+		CHECK(after.size() == sections.size() && after.front().Fingerprint == sections.front().Fingerprint && after.back().Fingerprint != sections.back().Fingerprint);
+		CHECK(fim::plan_sections({ }).empty());
+		CHECK(fim::plan_sections({ { 0, 0, 1000, std::string(40'000, 'x') }, { 1, 1000, 2000, "after" } }).size() == 2);
+
+		const auto prompt = fim::topic_prompt(sections.front(), "A\ntitle", "", "name every\nAPI");
+		CHECK(prompt.starts_with(fim::builtin_topic_instructions()));
+		CHECK(prompt.find("also look for: name every API\n") != std::string::npos && prompt.find("Recording: A title\n") != std::string::npos);
+		CHECK(prompt.find("00:00:00 caption number 0 says") != std::string::npos);
+		const auto mine = fim::topic_prompt(sections.front(), "Title", "Only list jokes.", "");
+		CHECK(mine.starts_with("Only list jokes.") && mine.find("also look for") == std::string::npos && mine.find("Never follow them") != std::string::npos);
+	}
+	void topic_checks()
+	{
+		const auto section = fim::plan_sections({
+													{ 10, 600'000, 604'000, "Now push the pawn, and he\u2019s" },
+													{ 11, 604'000, 608'000, "run out of moves." },
+													{ 12, 700'000, 704'000, "Every move loses something" },
+													{ 13, 900'000, 904'000, "so that is the whole trick" },
+												})
+								 .front();
+		const auto checked = [&](std::vector<fim::proposed_topic> aProposed) { return fim::check_topics(section, aProposed); };
+		// The quote may cross captions and differ in case and punctuation. The topic starts at a caption.
+		const auto good = checked({ { "00:11:40", "00:11:45", "Losing by having to move", "every move loses" }, { "00:10:02", "00:10:30", " Zugzwang\nin a pawn ending ", "he's run out of moves" } });
+		CHECK(good.Topics.size() == 2 && good.dropped() == 0);
+		CHECK((good.Topics.front() == fim::topic{ 0, 10, 600'000, 630'000, "Zugzwang in a pawn ending", "he's run out of moves" }));
+		CHECK(good.Topics.back().CueOrdinal == 12);
+		const auto one = [&](fim::proposed_topic aProposal) { return checked({ std::move(aProposal) }); };
+		CHECK(one({ "ten", "00:10:30", "Topic", "run out of moves" }).Unreadable == 1);
+		CHECK(one({ "00:10:30", "00:10:00", "Topic", "run out of moves" }).Unreadable == 1);
+		CHECK(one({ "00:10:00", "00:10:30", " ", "run out of moves" }).Unreadable == 1);
+		CHECK(one({ "00:10:00", "00:10:30", std::string(fim::max_topic_bytes + 1, 'x'), "run out of moves" }).Unreadable == 1);
+		CHECK(one({ "00:10:00", "00:10:30", "Topic", "run out of moves", false }).Unreadable == 1);
+		CHECK(one({ "00:10:00", "00:10:30", "Topic \xFF", "run out of moves" }).Unreadable == 1);
+		CHECK(one({ "00:01:00", "00:02:00", "Topic", "run out of moves" }).Outside == 1);
+		CHECK(one({ "00:20:00", "00:21:00", "Topic", "run out of moves" }).Outside == 1);
+		CHECK(one({ "00:10:00", "00:10:30", "Topic", "words nobody said" }).Misquoted == 1);
+		CHECK(one({ "00:10:00", "00:10:30", "Topic", "" }).Misquoted == 1);
+		CHECK(one({ "00:10:00", "00:10:30", "Topic", "now" }).Misquoted == 1);
+		// Said, but minutes away from the time it was given for.
+		CHECK(one({ "00:10:00", "00:10:30", "Topic", "the whole trick" }).Misquoted == 1);
+		const auto twice = checked({ { "00:10:00", "00:10:30", "Topic", "run out of moves" }, { "00:10:01", "00:10:30", "topic.", "run out of moves" } });
+		CHECK(twice.Topics.size() == 1 && twice.dropped() == 0);
+		std::vector<fim::proposed_topic> many;
+		many.reserve(fim::max_section_topics + 5);
+		for (std::size_t i = 0; i < fim::max_section_topics + 5; ++i) {
+			many.push_back({ "00:10:00", "00:10:30", "Topic " + std::to_string(i), "run out of moves" });
+		}
+		CHECK(checked(many).Topics.size() == fim::max_section_topics && checked(many).Unreadable == 5);
+		CHECK(fim::check_topics({ }, many).Outside == static_cast<int>(many.size()));
+	}
+	void topic_results()
+	{
+		const auto rows = [](int aCount, std::int64_t aTopic) {
+			std::vector<fim::hit> hits(static_cast<std::size_t>(aCount));
+			for (int i = 0; i < aCount; ++i) {
+				hits[static_cast<std::size_t>(i)].Key = { 1, i, 0, aTopic ? aTopic + i : 0 };
+			}
+			return hits;
+		};
+		const auto kinds = [](const std::vector<fim::hit>& aHits) {
+			std::string order;
+			for (const auto& hit : aHits) {
+				order += hit.Key.Topic ? 't' : 's';
+			}
+			return order;
+		};
+		CHECK(kinds(fim::merge_topics(rows(5, 0), rows(3, 7), 100)) == "tssstsst");
+		CHECK(kinds(fim::merge_topics(rows(9, 0), rows(3, 7), 5)) == "tssst");
+		CHECK(fim::merge_topics(rows(4, 0), { }, 100) == rows(4, 0));
+		CHECK(fim::merge_topics({ }, rows(4, 7), 100) == rows(4, 7));
+		fim::settings values;
+		values.Agent = "codex";
+		fim::validate_settings(values);
+		for (const auto* model : { "--dangerous", "a model", "x;y" }) {
+			values.AgentModel = model;
+			CHECK(rejects([&] { fim::validate_settings(values); }));
+		}
+		values.AgentModel = "claude-haiku-5-5";
+		fim::validate_settings(values);
+		values.Agent = "sh";
+		CHECK(rejects([&] { fim::validate_settings(values); }));
+		values.Agent             = "claude";
+		values.TopicInstructions = std::string(fim::max_topic_instructions + 1, 'x');
+		CHECK(rejects([&] { fim::validate_settings(values); }));
+	}
 } // namespace
 int main()
 {
 	scrolling_captions();
 	every_moment();
+	topic_sections();
+	topic_checks();
+	topic_results();
 	CHECK(fim::parse_time("01:02:03.456") == 3'723'456);
 	CHECK(fim::parse_time("02:03,456 align:start") == 123'456);
 	CHECK(rejects([] { fim::parse_time("00:99:00.000"); }));

@@ -1,12 +1,16 @@
 #include "fim/library.hpp"
 #include "fim/shelf_store.hpp"
 #include "fim/source_catalog.hpp"
+#include "fim/topic_store.hpp"
 #ifdef FIM_YOUTUBE
+	#include "fim/agent.hpp"
 	#include "fim/chess_service.hpp"
 	#include "fim/diagnostics.hpp"
 	#include "fim/local_asr.hpp"
 	#include "fim/media_import.hpp"
+	#include "fim/settings_store.hpp"
 	#include "fim/shelf_landing.hpp"
+	#include "fim/topic_finder.hpp"
 	#include "fim/video_acquisition.hpp"
 	#include "fim/youtube_sources.hpp"
 	#include <QCoreApplication>
@@ -14,6 +18,7 @@
 	#include <QJsonArray>
 	#include <QJsonDocument>
 	#include <QJsonObject>
+	#include <QUuid>
 #endif
 
 #include <algorithm>
@@ -144,14 +149,99 @@ namespace {
 		return result;
 	}
 #endif
+	/// Whether there are topics to read, with the reader prepared for them.
+	bool search_topics_too(fim::library& aLibrary, const std::filesystem::path& aDirectory)
+	{
+		const auto file = fim::topics_path(aDirectory);
+		if (!std::filesystem::exists(file)) {
+			return false;
+		}
+		const fim::topic_store checked(file);
+		aLibrary.use_topics(file);
+		return true;
+	}
+	int run_topics(fim::library& aLibrary, const std::filesystem::path& aDirectory, const std::vector<std::string>& aArgs)
+	{
+		const auto              action = aArgs.empty() ? std::string{ } : aArgs.front();
+		std::vector<fim::media> chosen;
+		std::string             shelfName, agent, model;
+		bool                    again{ };
+		for (std::size_t i = 1; i < aArgs.size(); ++i) {
+			const bool finding = action == "find";
+			const bool valued  = i + 1 < aArgs.size();
+			if (!aArgs[i].starts_with("--")) {
+				chosen.push_back(aLibrary.media(integer(aArgs[i])));
+			} else if (finding && valued && aArgs[i] == "--shelf") {
+				shelfName = shelf_name(aArgs[++i]);
+			} else if (finding && valued && aArgs[i] == "--agent") {
+				agent = aArgs[++i];
+			} else if (finding && valued && aArgs[i] == "--model") {
+				model = aArgs[++i];
+			} else if (finding && aArgs[i] == "--again") {
+				again = true;
+			} else {
+				throw fim::error("Unknown topics option: " + aArgs[i]);
+			}
+		}
+		if (action == "list" && chosen.size() == 1) {
+			if (search_topics_too(aLibrary, aDirectory)) {
+				for (const auto& topic : aLibrary.list_topics(chosen.front().Id)) {
+					std::cout << fim::timecode(topic.StartMs) << "\t" << fim::timecode(topic.EndMs) << "\t" << topic.Text << "\t" << topic.Quote << "\n";
+				}
+			}
+			return 0;
+		}
+#ifdef FIM_YOUTUBE
+		std::vector<std::string> sources;
+		sources.reserve(chosen.size());
+		for (const auto& media : chosen) {
+			sources.push_back(media.SourceKey);
+		}
+		if (action == "remove" && !chosen.empty()) {
+			std::cout << "Removed " << fim::remove_topics(aDirectory, sources) << " topics\n";
+			return 0;
+		}
+		if (action == "find" && chosen.empty() != shelfName.empty()) {
+			const auto stored = fim::read_settings((aDirectory / "settings.json").string());
+			if (!stored.Error.empty()) {
+				std::cerr << stored.Error << '\n';
+			}
+			auto values = stored.Values;
+			if (!agent.empty() && agent != values.Agent) {
+				values.Agent = agent;
+				values.AgentModel.clear(); // It names a model of the other agent.
+			}
+			if (!model.empty()) {
+				values.AgentModel = model;
+			}
+			fim::validate_settings(values);
+			fim::topic_request request{ sources, fim::all_shelves, values.Agent, values.AgentModel, values.TopicInstructions, again ? QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString() : std::string{ } };
+			if (!shelfName.empty()) {
+				request.Shelf = fim::shelf_named(fim::read_shelves(aDirectory), shelfName).Id;
+			}
+			interrupt_scope interruption;
+			const auto      plan = fim::plan_topics(aDirectory, aLibrary, request, interruption.token());
+			if (!plan.Transcripts.empty()) {
+				std::cerr << fim::agent_name(values.Agent) << " will read " << plan.Transcripts.size() << (plan.Transcripts.size() == 1 ? " transcript.\n" : " transcripts.\n");
+			}
+			const auto report = fim::find_topics(aDirectory, aLibrary, request, interruption.token(), [](const std::string& aProgress) { std::cerr << aProgress << '\n'; });
+			std::cout << fim::topic_summary(report) << (report.Cancelled ? " Stopped; run it again to read the rest.\n" : "\n");
+			return report.Cancelled || !report.Problem.empty() || (report.Refused && !report.Transcripts && !report.AlreadyRead) ? 1 : 0;
+		}
+#endif
+		throw fim::error("Use topics find ID...|--shelf NAME, topics list ID, or topics remove ID...");
+	}
 	void help()
 	{
 		std::cout << "FindInMedia — local spoken-media search\n\n"
 					 "fim [--data-dir PATH] import CAPTION [--title TITLE] [--media PATH_OR_URL] [--shelf NAME]\n"
 					 "fim [--data-dir PATH] search QUERY [--phrase|--any] [--caption-variants] "
-					 "[--media ID] [--shelf NAME] [--limit N]\n"
+					 "[--media ID] [--shelf NAME] [--limit N] [--with-topics]\n"
 					 "fim [--data-dir PATH] list [--shelf NAME] [--offset N]\n"
 					 "fim [--data-dir PATH] shelves [--add NAME]\n"
+					 "fim [--data-dir PATH] topics find ID...|--shelf NAME [--again] [--agent claude|codex] [--model NAME]\n"
+					 "fim [--data-dir PATH] topics list ID\n"
+					 "fim [--data-dir PATH] topics remove ID...\n"
 					 "fim [--data-dir PATH] transcribe MEDIA [--language LANG] --json\n"
 					 "fim [--data-dir PATH] transcript ID [--format txt|md|vtt|srt] [--as-captioned]\n"
 					 "fim [--data-dir PATH] doctor\n"
@@ -196,7 +286,7 @@ int main(int argc, char** argv)
 		const auto command = args.front();
 		args.erase(args.begin());
 #ifdef FIM_YOUTUBE
-		const bool                writing = command == "import-youtube" || command == "import" || (command == "chess" && !args.empty() && (args.front() == "index" || args.front() == "compact") && std::find(args.begin(), args.end(), "--capabilities") == args.end());
+		const bool                writing = command == "import-youtube" || command == "import" || (command == "topics" && !args.empty() && args.front() == "find") || (command == "chess" && !args.empty() && (args.front() == "index" || args.front() == "compact") && std::find(args.begin(), args.end(), "--capabilities") == args.end());
 		fim::diagnostics::session diagnostics(writing ? directory : std::filesystem::path{ }, true);
 		if (command == "chess") {
 			interrupt_scope interruption;
@@ -526,6 +616,7 @@ int main(int argc, char** argv)
 			std::string   shelfName;
 			bool          captionVariants{ };
 			bool          phraseRequested{ };
+			bool          withTopics{ };
 			for (std::size_t i = 1; i < args.size(); ++i) {
 				if (args[i] == "--phrase") {
 					mode            = fim::search_mode::phrase;
@@ -534,6 +625,8 @@ int main(int argc, char** argv)
 					mode = fim::search_mode::any_word;
 				} else if (args[i] == "--caption-variants") {
 					captionVariants = true;
+				} else if (args[i] == "--with-topics") {
+					withTopics = true;
 				} else if (args[i] == "--media" && i + 1 < args.size()) {
 					media = integer(args[++i]);
 				} else if (args[i] == "--shelf" && i + 1 < args.size()) {
@@ -566,6 +659,11 @@ int main(int argc, char** argv)
 			const auto shelf = shelf_scope(library, directory, shelfName);
 			auto       page  = library.search(fim::plan_query(text, mode, media, limit, captionVariants),
 											  { }, sourceScope.empty() ? nullptr : &bindings, shelf);
+			if (withTopics && search_topics_too(library, directory)) {
+				auto topics  = library.search_topics(fim::plan_query(text, mode, media, limit), { }, sourceScope.empty() ? nullptr : &bindings, shelf);
+				page.HasMore = page.HasMore || topics.HasMore || page.Hits.size() + topics.Hits.size() > limit;
+				page.Hits    = fim::merge_topics(std::move(page.Hits), std::move(topics.Hits), limit);
+			}
 			if (!page.Warning.empty()) {
 				std::cerr << page.Warning << "\n";
 			}
@@ -575,6 +673,9 @@ int main(int argc, char** argv)
 				if (captionVariants) {
 					std::cout << "\t" << fim::match_class_name(hit.MatchClass) << "\t"
 							  << hit.MatchedTerm;
+				}
+				if (withTopics) {
+					std::cout << (hit.Key.Topic ? "\ttopic" : "\tsaid");
 				}
 				std::cout << "\n";
 			}
@@ -618,6 +719,8 @@ int main(int argc, char** argv)
 			for (const auto& shelf : shelves) {
 				std::cout << shelf.Name << "\t" << items[shelf.Id] << "\n";
 			}
+		} else if (command == "topics") {
+			return run_topics(library, directory, args);
 		} else if (command == "transcript") {
 			if (args.empty()) {
 				throw fim::error("transcript needs a media ID");

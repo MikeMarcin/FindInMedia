@@ -64,6 +64,13 @@ namespace fim {
 		/// \brief Runs a planned query, optionally scoped to some media and to one shelf.
 		search_page search(const query& aQuery, std::stop_token aStop = { },
 						   const std::vector<media_binding>* aScope = nullptr, shelf_id aShelf = all_shelves);
+		/// \brief Reads topics from a file topic_store has opened, so that they can be searched and listed.
+		void use_topics(const std::filesystem::path& aTopics);
+		/// \brief Runs a planned query over topics, best first, with the scopes search has; needs use_topics.
+		search_page search_topics(const query& aQuery, std::stop_token aStop = { },
+								  const std::vector<media_binding>* aScope = nullptr, shelf_id aShelf = all_shelves);
+		/// \brief The topics of a media item in time order, at most max_results; needs use_topics.
+		std::vector<hit> list_topics(media_id aId);
 		/// \brief The media item imported from a source key, if any.
 		std::optional<media> find_source(std::string_view aSourceKey);
 		/// \brief A page of media items ordered by title, case-insensitively.

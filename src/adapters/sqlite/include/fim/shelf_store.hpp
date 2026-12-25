@@ -35,6 +35,8 @@ namespace fim {
 		///
 		/// A shelf that was deleted meanwhile leaves them on Library.
 		std::vector<shelf_id> land(const std::vector<std::string>& aRecordings, shelf_id aShelf);
+		/// \brief The shelf a recording is on.
+		shelf_id shelf_of(std::string_view aRecording);
 		/// \brief Every recording that has a place of its own.
 		std::unordered_map<std::string, shelf_id> placements();
 		/// \brief Records the shelf a channel or playlist was last imported or moved to.

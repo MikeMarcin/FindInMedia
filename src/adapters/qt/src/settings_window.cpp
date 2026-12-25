@@ -497,14 +497,19 @@ namespace fim::qt {
 		}
 		settings draft() const
 		{
-			return { static_cast<search_mode>(Mode->currentIndex()),
-					 LiveSearch->isChecked(),
-					 static_cast<std::size_t>(Limit->value()),
-					 LeadIn->value(),
-					 Language->text().trimmed().toStdString(),
-					 Format->currentData().toString().toStdString(),
-					 Themes->selected().toStdString(),
-					 Thumbnails->isChecked(), ChessLimit->value(), KeepEvidence->isChecked() };
+			// Anything without a field here keeps its saved value.
+			auto values                  = Host.settings().Values;
+			values.SearchMode            = static_cast<search_mode>(Mode->currentIndex());
+			values.SearchAsYouType       = LiveSearch->isChecked();
+			values.ResultLimit           = static_cast<std::size_t>(Limit->value());
+			values.PlaybackLeadInSeconds = LeadIn->value();
+			values.CaptionLanguage       = Language->text().trimmed().toStdString();
+			values.ExportFormat          = Format->currentData().toString().toStdString();
+			values.Theme                 = Themes->selected().toStdString();
+			values.YoutubeThumbnails     = Thumbnails->isChecked();
+			values.ChessIndexGiB         = ChessLimit->value();
+			values.KeepChessEvidence     = KeepEvidence->isChecked();
+			return values;
 		}
 		void set_fields(const settings& aValues)
 		{

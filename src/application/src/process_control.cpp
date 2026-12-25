@@ -2,8 +2,10 @@
 #include "fim/core.hpp"
 #include "fim/diagnostics.hpp"
 #include <QDir>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <algorithm>
 #ifdef Q_OS_UNIX
 	#include <csignal>
 	#include <unistd.h>
@@ -128,5 +130,48 @@ namespace fim {
 		}
 		return output;
 	}
-
+	filter_result run_filter(const filter_command& aCommand, std::chrono::milliseconds aTimeout, std::stop_token aStop)
+	{
+		constexpr qsizetype most = 4 * 1024 * 1024;
+		if (aStop.stop_requested()) {
+			throw error("Cancelled");
+		}
+		QProcess process;
+		isolate_process(process);
+		process.setWorkingDirectory(aCommand.Folder);
+		auto environment = QProcessEnvironment::systemEnvironment();
+		for (const auto& name : environment.keys()) {
+			if (std::ranges::any_of(aCommand.Withheld, [&](const auto& aStart) { return name.startsWith(aStart, Qt::CaseInsensitive); })) {
+				environment.remove(name);
+			}
+		}
+		environment.insert(aCommand.Extra);
+		process.setProcessEnvironment(environment);
+		process.start(aCommand.Program, aCommand.Arguments);
+		if (!process.waitForStarted(5000)) {
+			kill_process_tree(process);
+			throw error("Could not start " + QFileInfo(aCommand.Program).fileName().toStdString());
+		}
+		process.write(aCommand.Input);
+		process.closeWriteChannel();
+		const auto    deadline = std::chrono::steady_clock::now() + aTimeout;
+		filter_result result;
+		do {
+			process.waitForFinished(50);
+			result.Output += process.readAllStandardOutput();
+			result.Problem += process.readAllStandardError();
+			result.TimedOut = std::chrono::steady_clock::now() >= deadline;
+			if (aStop.stop_requested() || result.TimedOut || result.Output.size() + result.Problem.size() > most) {
+				kill_process_tree(process);
+				if (aStop.stop_requested()) {
+					throw error("Cancelled");
+				}
+				return result;
+			}
+		} while (process.state() != QProcess::NotRunning);
+		result.Output += process.readAllStandardOutput();
+		result.Problem += process.readAllStandardError();
+		result.Succeeded = process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+		return result;
+	}
 } // namespace fim

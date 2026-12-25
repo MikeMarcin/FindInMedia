@@ -67,7 +67,7 @@ class ArchitectureContract(BoundaryContract):
                 self.assert_fires({QT: f"void g() {{ {use} }}\n"}, *expected)
 
     def test_qt_never_reaches_persistence(self):
-        for header in ("library", "chess_store", "source_catalog", "settings_store"):
+        for header in ("library", "chess_store", "source_catalog", "settings_store", "shelf_store", "topic_store"):
             with self.subTest(header=header):
                 self.assert_fires({QT: f'#include "fim/{header}.hpp"\n'}, "qt.no-persistence-api")
 

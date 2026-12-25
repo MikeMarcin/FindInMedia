@@ -45,7 +45,7 @@ QT_IO = (
     r"|\bstd::(?:filesystem|ifstream|ofstream|fstream)\b|\bf(?:open|write|read)[ \t]*\("
 )
 PERSISTENCE_HEADER = (
-    r"(?m)^[ \t]*#[ \t]*include[ \t]*[<\"]fim/(?:library|chess_store|source_catalog|settings_store)\.hpp"
+    r"(?m)^[ \t]*#[ \t]*include[ \t]*[<\"]fim/(?:library|chess_store|source_catalog|settings_store|shelf_store|topic_store)\.hpp"
 )
 NETWORK = r"\bQNetwork\w*|\bQTcpSocket\b|\bQUdpSocket\b|\bcurl_\w+|#[ \t]*include[ \t]*[<\"]curl/"
 POSIX_PROCESS = r"(?<![\w:.>])(?:popen|fork|vfork|execl|execlp|execv|execvp|posix_spawnp?|system)[ \t]*\("

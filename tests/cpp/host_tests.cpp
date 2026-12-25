@@ -177,6 +177,9 @@ private slots:
 		QCOMPARE(absent.Values, fim::settings{ });
 		QVERIFY(!QFileInfo::exists(filename));
 		fim::settings values{ fim::search_mode::phrase, false, 25, 3, "pt-BR", "srt" };
+		values.Agent             = "codex";
+		values.AgentModel        = "some-model";
+		values.TopicInstructions = "Only list jokes.\nIn any language.";
 		fim::write_settings(name, values);
 		QCOMPARE(fim::read_settings(name).Values, values);
 		// Thumbnails are on unless the file says otherwise; the choice survives a round trip.
