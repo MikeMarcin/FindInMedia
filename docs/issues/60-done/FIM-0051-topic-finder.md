@@ -2,10 +2,11 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0051"
 title: "Find topics in a transcript"
-status: "In Progress"
+status: "Done"
 rfcs: ["RFC-FIM-0051"]
 depends_on: []
 metadata: {"milestone_plan":{"id":"agent-topics","path":"docs/rfcs/plans/agent-topics/milestone-plan.json"}}
+acceptance: [{"criterion":"AC02","outcome":"pass","revision":"e566cf23b359ffeebbf4e3b8f9a10a32d670aedf","evidence":{"kind":"artifact","detail":"docs/rfcs/plans/agent-topics/verification.md — Bad proposals are dropped and counted. A failure or interruption keeps finished parts and the next run sends only the rest."}},{"criterion":"AC05","outcome":"pass","revision":"e566cf23b359ffeebbf4e3b8f9a10a32d670aedf","evidence":{"kind":"artifact","detail":"docs/rfcs/plans/agent-topics/verification.md — Captions, exports, searches and chess commands print the same before topics and after removing them."}}]
 ---
 
 # Find topics in a transcript
