@@ -1,7 +1,7 @@
 ---
 id: "RFC-FIM-0054"
 title: "Update the installed app from its own releases"
-status: "Proposed"
+status: "Auto-Verified"
 metadata: {"milestone_plan":{"id":"app-updates","path":"docs/rfcs/plans/app-updates/milestone-plan.json"}}
 ---
 
@@ -80,6 +80,6 @@ Prerelease channels, silent installation, partial downloads, Windows and Linux, 
 - **AC07** The window, notice and command line show every state with one clear next step. A copy that can't update says why and offers the release page. All checks pass and the release audit accepts the packaged app.
 - **AC08** The whole path works on Apple silicon between two signed and notarized versions.
 
-AC08 needs Developer ID signing, notarization and two versions with an updater. It stays open until the owner allows that.
+AC08 needs Developer ID signing, notarization and two versions with an updater. The owner allowed it for 0.2.0.
 
 RFC_BASE_SHA: `3bc763cb5fe5f6161949f9831a08f80823c8d5b8`.

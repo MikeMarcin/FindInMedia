@@ -90,7 +90,8 @@ them, so changing either also means checking `src/core/src/update.cpp` and
   release can be downloaded by hand but no installed copy will take it.
 - The app's bundle version equals the tag.
 
-Notes appear in the update window from the `## Changes` heading on.
+Notes appear in the update window from the `## Changes` heading on, as plain text.
+Keep that part free of links and bold.
 
 Installed copies replace themselves with their own bundled `fim`. A broken
 installer in one release would therefore strand its users, so rehearse an update

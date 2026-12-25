@@ -1,6 +1,6 @@
 # App updates verification
 
-Product revision `8bd924649eaed35c1f0bfe7e54584c76c169724c`. Everything used stand-in hosts, locally signed copies and disposable folders. Nothing was signed with the Developer ID, notarized or published.
+Product revision `8bd924649eaed35c1f0bfe7e54584c76c169724c`. AC01 to AC07 used stand-in hosts, locally signed copies and disposable folders. AC08 used signed and notarized ones.
 
 ## AC01 — Which releases are offered
 
@@ -43,6 +43,13 @@ Both copies were signed ad hoc, so their publisher rule was relaxed and they rea
 - Checks: 40 desktop tests passed and the optional one that needs a private video was skipped. 12 core-only tests, both architecture gates, formatting, clang-tidy on the whole project and the secret scan passed.
 - The 0.2.0 package was built from `1e404f6e45c8cec77c376030d954d9ec9b890b9e`, which differs from the product revision only in a test. It passed the release audit and the smoke test.
 
-## Open
+## AC08 — Between two signed releases
 
-AC08, an update between two signed and notarized versions, needs the owner's permission to sign and notarize.
+Both apps were built from `4034fe2ee70df0d30c0265ae316320440bae8fdb`, signed with the Developer ID and notarized with the owner's permission. The first is the published 0.2.0. The second differs only in its version, 0.2.1, and was never published.
+
+- 0.2.0 was copied from its disk image to a disposable folder. A small driver ran the update service for that copy with the real publisher rule and a loopback release host. The installer was the `fim` inside 0.2.0.
+- A 0.2.1 package without the publisher's signature was refused and deleted, and 0.2.0 stayed.
+- The notarized 0.2.1 was accepted. The driver quit after 12.2 seconds. Within 3.9 seconds 0.2.1 had replaced the app, opened through macOS and confirmed itself, and its folder and image were gone. macOS assessed the result as "Notarized Developer ID". The library held the same content.
+- After 0.2.0 was published, the same service, told that it was running 0.1.0, found the release on GitHub, downloaded it and accepted it. The installed 0.2.0 reports that it is current and can update itself.
+
+The driver stood in for the buttons, which AC04's rehearsal covers.
