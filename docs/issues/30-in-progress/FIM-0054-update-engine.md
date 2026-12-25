@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0054"
 title: "Verify a release and exchange the installed app"
-status: "Ready"
+status: "In Progress"
 rfcs: ["RFC-FIM-0054"]
 depends_on: []
 metadata: {"milestone_plan":{"id":"app-updates","path":"docs/rfcs/plans/app-updates/milestone-plan.json"}}
