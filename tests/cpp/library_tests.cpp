@@ -136,20 +136,20 @@ int main()
 		{
 			// Words said together come first even when more passages hold them apart than a search may read.
 			fim::library library(":memory:");
-			std::string  long_line;
+			std::string  longLine;
 			for (int i = 0; i < 300; ++i) {
-				long_line += "filler ";
+				longLine += "filler ";
 			}
 			fim::track apart;
 			for (int i = 0; i < 2300; ++i) {
 				const auto at = i * 60'000LL;
 				apart.Cues.push_back({ 3 * i, at, at + 1000, "alpha" });
-				apart.Cues.push_back({ 3 * i + 1, at + 1000, at + 2000, long_line.substr(0, 25 * 7) });
+				apart.Cues.push_back({ 3 * i + 1, at + 1000, at + 2000, longLine.substr(0, 25 * 7) });
 				apart.Cues.push_back({ 3 * i + 2, at + 2000, at + 3000, "omega" });
 			}
 			library.import_track({ "apart", "Apart", "" }, apart);
 			const auto together = library.import_track({ "together", "Together", "" },
-													   { { { 0, 1000, 2000, "omega " + long_line }, { 1, 3000, 4000, "alpha then omega" } }, { } });
+													   { { { 0, 1000, 2000, "omega " + longLine }, { 1, 3000, 4000, "alpha then omega" } }, { } });
 			const auto page     = library.search(fim::plan_query("alpha omega", fim::search_mode::all_words, 0, 50));
 			CHECK(page.Hits.size() == 50 && page.HasMore);
 			CHECK(page.Hits.front().Key.MediaId == together.Id);
@@ -233,7 +233,7 @@ int main()
 					text += track.Cues[end].Text;
 					spans += std::to_string(text.size()) + ");";
 				}
-				rebuild += "INSERT INTO passages VALUES(" + std::to_string(passage++ + 10'000) + "," + std::to_string(id) + ",'" + text + "');" + spans;
+				rebuild.append("INSERT INTO passages VALUES(").append(std::to_string(passage++ + 10'000)).append(",").append(std::to_string(id)).append(",'").append(text).append("');").append(spans);
 				if (end == track.Cues.size()) {
 					break;
 				}

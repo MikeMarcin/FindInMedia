@@ -2356,7 +2356,7 @@ private slots:
 		QTest::keyClick(query, Qt::Key_Return);
 		QTRY_VERIFY_WITH_TIMEOUT(results->model()->rowCount() == 100 && results->model()->index(0, 0).data().toString().contains("café"), 5000);
 		QTest::qWait(50);
-		const auto marked_runs = [&] {
+		const auto markedRuns = [&] {
 			const auto image = results->viewport()->grab(results->visualRect(results->model()->index(1, 0))).toImage();
 			const auto ink   = fim::qt::current_theme_colors().Marker;
 			int        best{ };
@@ -2375,7 +2375,7 @@ private slots:
 			}
 			return best;
 		};
-		QVERIFY(marked_runs() >= 2);
+		QVERIFY(markedRuns() >= 2);
 
 		// A search that lists everything has nothing more to ask.
 		surveys.clear();

@@ -49,6 +49,7 @@ namespace {
 	std::vector<int> ordinals(const std::vector<fim::moment>& aMoments)
 	{
 		std::vector<int> result;
+		result.reserve(aMoments.size());
 		for (const auto& moment : aMoments) {
 			result.push_back(moment.CueOrdinal);
 		}
