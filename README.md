@@ -143,6 +143,29 @@ shortcut. Eject the image, then open the app from Applications.
 The installer targets macOS 14.4 or later on Apple silicon.
 Local builds are signed ad hoc. They have no Developer ID or notarization.
 
+### Update the app
+
+Choose **Check for Updates…** in the FindInMedia menu. The window shows the new
+version and what changed. **Download** checks that the update is signed by the
+FindInMedia publisher and notarized by Apple. **Install and Restart** closes the
+app, replaces it and opens it again. Nothing is installed until you choose it. If
+the new version can't start, the old one comes back. Your library and settings stay
+where they are.
+
+Running imports, chess analysis and topic runs pause first and keep what is
+finished. YouTube imports go on by themselves after the restart. Choose **Resume**
+in Imports for the rest.
+
+A signed copy in Applications also checks once a day. It asks GitHub for the newest
+release and sends nothing about you or your library. You can turn that off in the
+same window. A copy you built yourself, or one in a folder you can't change, can
+tell you about a new version but can't replace itself.
+
+Version 0.1.0 can't update itself. Install the next version from the disk image
+once. `fim update` does the same check in a terminal and installs nothing.
+
+### Use the command line
+
 The optional `fim` tool lives inside the app. Use it directly or add the
 following directory to your shell's PATH. Keep the executable inside the
 app so it can find its runtime.

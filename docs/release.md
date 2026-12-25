@@ -77,6 +77,27 @@ Investigate each finding. Revoke and remove a real secret. For a false positive,
 the exact value in the exact file to `scripts/betterleaks/config.toml`. Never allow a
 whole file or rule. A clean scan can't prove that no secret exists.
 
+## What the app updater expects
+
+Installed copies read the newest stable release and accept it only when all of
+the following hold. `scripts/publish_release.py` and the packaging script produce
+them, so changing either also means checking `src/core/src/update.cpp` and
+`src/adapters/update`.
+
+- The tag is `vX.Y.Z` and above the installed version. A candidate is never offered.
+- One asset is named `FindInMedia-X.Y.Z-ARCH.dmg`, at most 512 MiB.
+- The image and the app are signed by team `YTQKP2V2A8` and notarized. An ad-hoc
+  release can be downloaded by hand but no installed copy will take it.
+- The app's bundle version equals the tag.
+
+Notes appear in the update window from the `## Changes` heading on.
+
+Installed copies replace themselves with their own bundled `fim`. A broken
+installer in one release would therefore strand its users, so rehearse an update
+from the previous release before publishing. The old app comes back when a new one
+can't start, but a library the new one has already changed stays changed. Say so in
+the notes when a release changes a library format.
+
 ## Prepare publication
 
 Follow the repository's [publish-release skill](../.agents/skills/publish-release/SKILL.md).
@@ -89,13 +110,13 @@ the finished bytes and the copied app before distribution.
 
 For an offline rehearsal, set `tag` to the matching version tag and `notes`
 to release notes outside the checkout. Use the actual architecture and tag
-in the installer link. For example, the first release at the current version
+in the installer link. For example, a release at the current version
 on Apple silicon could start with the following table.
 
 ```md
 | System | Download |
 | --- | --- |
-| macOS 14.4+ · Apple silicon | [Download FindInMedia](https://github.com/MikeMarcin/FindInMedia/releases/download/v0.1.0/FindInMedia-0.1.0-arm64.dmg) |
+| macOS 14.4+ · Apple silicon | [Download FindInMedia](https://github.com/MikeMarcin/FindInMedia/releases/download/v0.2.0/FindInMedia-0.2.0-arm64.dmg) |
 
 ## Changes
 ```
@@ -107,6 +128,6 @@ python3 scripts/publish_release.py "$dist" --tag "$tag" --notes-file "$notes" --
 Dry runs verify local origin configuration, exact HEAD, version, assets and
 notes without contacting GitHub. Publication requires an approved existing
 remote tag at that commit, matching repository visibility and native trust
-checks. A release candidate uses a tag like `v0.1.0-rc.1` and stays out of
+checks. A release candidate uses a tag like `v0.2.0-rc.1` and stays out of
 Latest. The publisher never pushes a branch or tag. Stop on partial failure
 and inspect GitHub before trying again.
