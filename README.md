@@ -202,6 +202,24 @@ ctest --preset dev
 open build/dev/src/app/FindInMedia.app
 ```
 
+#### Tests that may skip
+
+CTest succeeds even when tests skip, and lists them under "The following tests
+did not run". Only these may:
+
+| Test | Skips without |
+| --- | --- |
+| `chess_extraction_cli` | a local OpenCV runtime named by `FIM_CHESS_OPENCV_RUNTIME` |
+| `coding_format_check` | clang-format 22 |
+| `local_asr` | ffmpeg |
+| `chess_index`, `chess_retention`, `chess_native_extract`, `media_import` | ffmpeg and ffprobe |
+
+Only `chess_extraction_cli` is expected to skip on a development machine. For the
+others, install the tool and run the test again before relying on the result.
+`media_import` checks captions before it skips, so the skip covers only the rest.
+`secret_scan` passes in CTest without its scanner but skips the cases that need
+it. Run `python3 scripts/betterleaks.py setup` to include them.
+
 On Linux or Windows, make Qt discoverable through `CMAKE_PREFIX_PATH` when needed,
 then use the same presets. Run `build/dev/src/app/findinmedia` on Linux or
 `build/dev/src/app/findinmedia.exe` on Windows. Native delivery has been verified

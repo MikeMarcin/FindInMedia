@@ -25,6 +25,8 @@ MASK-managed implement-rfc workflow and its direct strategy. Do not push or
 publish without authorization.
 
 Run cmake --preset dev, cmake --build --preset dev and ctest --preset dev.
+CTest succeeds when a test skips. Report every skip by name, and treat one that
+README.md does not allow under "Tests that may skip" as not verified.
 Architecture boundaries are enforced by the pinned cpp-architecture-rules
 engine: scripts/verify_architecture_boundaries.py --root . --gate core|architecture
 (Python 3.13+). A rule change needs firing and hostile cases in
