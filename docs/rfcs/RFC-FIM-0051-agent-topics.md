@@ -1,7 +1,7 @@
 ---
 id: "RFC-FIM-0051"
 title: "Find moments by topic with an agent"
-status: "Proposed"
+status: "Auto-Verified"
 metadata: {"milestone_plan":{"id":"agent-topics","path":"docs/rfcs/plans/agent-topics/milestone-plan.json"}}
 ---
 
