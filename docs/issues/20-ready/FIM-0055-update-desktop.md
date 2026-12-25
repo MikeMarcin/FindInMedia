@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0055"
 title: "Offer updates on the desktop"
-status: "Backlog"
+status: "Ready"
 rfcs: ["RFC-FIM-0054"]
 depends_on: ["FIM-0054"]
 metadata: {"milestone_plan":{"id":"app-updates","path":"docs/rfcs/plans/app-updates/milestone-plan.json"}}
