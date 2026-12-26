@@ -92,6 +92,27 @@ class SecretScanTests(unittest.TestCase):
         self.assertIn('"found.txt"', result.stdout)
         self.assertNotIn(TOKEN, result.stdout + result.stderr)
 
+    def test_deleted_archive_is_opened(self):
+        self.install()
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+            package.writestr("inner.txt", f"token = {TOKEN}\n")
+        for name, content in (("old.zip", archive.getvalue()), ("damaged.zip", archive.getvalue()[:-30])):
+            (self.repo / name).write_bytes(content)
+            self.git("add", name)
+            self.git("commit", "--quiet", "-m", "add")
+            self.git("rm", "--quiet", name)
+            self.git("commit", "--quiet", "-m", "delete")
+            if name == "old.zip":
+                added = subprocess.run(["git", "rev-parse", "HEAD~"], cwd=self.repo, check=True,
+                                       capture_output=True, text=True).stdout.strip()
+                findings = self.found()
+                self.assertTrue(findings and all(f["file"].startswith("old.zip") and f["commit"] == added
+                                                 for f in findings), findings)
+        result = self.scan()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("damaged.zip", result.stderr)
+
     def test_secret_deleted_from_another_branch_is_found(self):
         self.install()
         self.git("checkout", "--quiet", "-b", "side")

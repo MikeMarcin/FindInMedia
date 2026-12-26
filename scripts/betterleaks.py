@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SUPPORT = Path(__file__).resolve().with_suffix("")
 CACHE = ".cache/betterleaks"
 LEAKS = 10
+# File names the pinned scanner opens as archives. Matching a few more is harmless.
+ARCHIVE_NAME = re.compile(rb"\.(?:7z|br|bz2|gz|lz|lz4|mz|rar|s2|sz|tar|tgz|xz|zip|zst|zz)(?:\.[^/]*)?$", re.I)
 # Never serialize the match, line, secret, message or author.
 REPORT = ('{{range .}}{{dict "file" .File "rule" .RuleID "line" .StartLine '
           '"commit" .Commit | toJSON}}{{"\\n"}}{{end}}')
@@ -122,6 +124,31 @@ def copy_history(repo: Path, scratch: Path, target: Path) -> int:
     return int(git(target, scratch, "rev-list", "--all", "--count"))
 
 
+def copy_archives(view: Path, scratch: Path, target: Path) -> list[str]:
+    """Copy every archive-named file version out of history, once each.
+
+    The history scan reads diffs as text, so it never opens an archive. Returns
+    the commit that added each numbered copy.
+    """
+    listing = git(view, scratch, "log", "--all", "--full-history", "--root", "-m", "--raw",
+                  "--no-renames", "--no-abbrev", "-z", "--format=%H")
+    commits, commit, fields = {}, "", iter(listing.split(b"\0"))
+    for field in fields:
+        field = field.lstrip(b"\n")
+        if field.startswith(b":"):
+            _, file_mode, _, oid, _ = field.split()
+            name = next(fields)
+            if file_mode.startswith(b"100") and ARCHIVE_NAME.search(name):
+                commits[oid, name] = commit  # Newest first, so the oldest commit stays.
+        elif field:
+            commit = field.decode("ascii")
+    for number, (oid, name) in enumerate(commits):
+        copy = target / str(number) / os.fsdecode(name)
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(git(view, scratch, "cat-file", "blob", oid.decode("ascii")))
+    return list(commits.values())
+
+
 def unread_inputs(stderr: bytes) -> list:
     """Return inputs the scanner skipped; None marks one it did not name.
 
@@ -174,6 +201,17 @@ def scan(repo: Path) -> int:
                                 "--no-ext-diff --no-textconv --no-color")
         findings += past
         unread += skipped
+        added = copy_archives(scratch / "history", scratch, scratch / "archives")
+        if added:
+            def original(name: str) -> tuple[str, str]:
+                _, number, path = name.split("/", 2)
+                return path, added[int(number)]
+
+            inside, skipped = inspect(binary, scratch, "dir", "archives")
+            for finding in inside:
+                finding["file"], finding["commit"] = original(finding["file"])
+            findings += [finding for finding in inside if finding not in findings]
+            unread += [name and original(name)[0] for name in skipped]
     for finding in findings:
         finding["file"] = finding["file"].removeprefix("input/files/")
         print(json.dumps(finding))

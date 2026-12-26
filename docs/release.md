@@ -76,8 +76,8 @@ scanner or an incomplete scan.
 Investigate each finding. Revoke and remove a real secret. For a false positive,
 add the exact value in the exact file to `scripts/betterleaks/config.toml`.
 Never allow a whole file or rule. A clean scan can't prove that no secret
-exists. History scans read archives as raw bytes and do not open them, so a
-secret inside an archive that was later deleted is not found.
+exists. History scans also open every archive version found in history,
+including deleted ones, and report the commit that added it.
 
 ## What the app updater expects
 
