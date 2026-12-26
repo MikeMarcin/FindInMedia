@@ -113,7 +113,7 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(release, "run", local), patch.object(release.subprocess, "run", child), \
                 patch.object(sys, "argv", argv), self.assertRaises(release.subprocess.CalledProcessError):
             release.main()
-        self.assertEqual([call[-1] for call in calls], ["scan"])
+        self.assertEqual([call[-1] for call in calls], ["all"])
         self.assertFalse(self.mutations)
 
 

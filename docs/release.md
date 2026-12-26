@@ -58,26 +58,23 @@ owns the broader release criteria and version bump.
 
 ## Scan for secrets
 
-The release flow scans every tracked file and all local Git history with a pinned
-[BetterLeaks](https://github.com/betterleaks/betterleaks). Install it once per
-checkout, then scan before signing or submitting anything.
+The release flow scans every tracked file and all local Git history with the shared
+`secret-scan` skill, which MASK installs. In a new checkout run `mask register`, then
+install the pinned scanner once per user. Scan before signing or submitting anything.
 
 ```sh
-python3 scripts/betterleaks.py setup
-python3 scripts/betterleaks.py scan
+python3 -B .agents/skills/secret-scan/scripts/secret_scan.py setup
+python3 -B .agents/skills/secret-scan/scripts/secret_scan.py all
 ```
 
-Only `setup` uses the network. It checks the download against the SHA-256 values in
-`scripts/betterleaks/release.json` and installs under the ignored `.cache` folder.
-Findings name a file, line, rule and commit, never the value. The publisher runs the
-same scan in dry runs and before publishing, and stops on a finding, a missing
-scanner or an incomplete scan.
+Only `setup` uses the network. The publisher runs the same scan in dry runs and
+before publishing, and stops on a finding, a missing skill or scanner, or an
+incomplete scan.
 
 Investigate each finding. Revoke and remove a real secret. For a false positive,
-add the exact value in the exact file to `scripts/betterleaks/config.toml`.
-Never allow a whole file or rule. A clean scan can't prove that no secret
-exists. History scans also open every archive version found in history,
-including deleted ones, and report the commit that added it.
+add the exact value in the exact file to `.mask/skill-config/secret-scan/config.toml`,
+as the skill's project setup guide shows. A clean scan can't prove that no secret
+exists.
 
 ## What the app updater expects
 

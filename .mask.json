@@ -60,7 +60,8 @@
       "agentskills/grill-me",
       "agentskills/grill-rfc",
       "agentskills/implement-rfc",
-      "agentskills/remote-station"
+      "agentskills/remote-station",
+      "agentskills/secret-scan"
     ]
   },
   "default_agents": "all",
@@ -149,6 +150,10 @@
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
       ],
+      "source": "agentskills"
+    },
+    {
+      "id": "secret-scan",
       "source": "agentskills"
     }
   ],

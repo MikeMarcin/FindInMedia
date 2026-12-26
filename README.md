@@ -217,8 +217,6 @@ did not run". Only these may:
 Only `chess_extraction_cli` is expected to skip on a development machine. For the
 others, install the tool and run the test again before relying on the result.
 `media_import` checks captions before it skips, so the skip covers only the rest.
-`secret_scan` passes in CTest without its scanner but skips the cases that need
-it. Run `python3 scripts/betterleaks.py setup` to include them.
 
 On Linux or Windows, make Qt discoverable through `CMAKE_PREFIX_PATH` when needed,
 then use the same presets. Run `build/dev/src/app/findinmedia` on Linux or
