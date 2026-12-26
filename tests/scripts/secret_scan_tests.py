@@ -1,4 +1,5 @@
 """Secret scan controls in disposable repositories. No network."""
+import io
 import json
 from pathlib import Path
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/betterleaks.py"
@@ -70,6 +72,25 @@ class SecretScanTests(unittest.TestCase):
         self.commit("tests/notes.md", f"token = {TOKEN} # gitleaks:allow betterleaks:allow\n")
         findings = self.found()
         self.assertTrue(any(f["file"] == "tests/notes.md" and not f["commit"] for f in findings), findings)
+
+    def test_damaged_archive_is_not_a_pass(self):
+        self.install()
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+            package.writestr("inner.txt", f"token = {TOKEN}\n")
+        path = self.repo / "notes.zip"
+        path.write_bytes(archive.getvalue())
+        self.git("add", "notes.zip")
+        self.assertTrue(any("notes.zip" in f["file"] for f in self.found()))
+        path.write_bytes(archive.getvalue()[:-30])
+        self.git("add", "notes.zip")
+        self.commit("found.txt", f"token = {TOKEN}\n")
+        result = self.scan()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("notes.zip", result.stderr)
+        # Findings elsewhere still appear, and the value never does.
+        self.assertIn('"found.txt"', result.stdout)
+        self.assertNotIn(TOKEN, result.stdout + result.stderr)
 
     def test_secret_deleted_from_another_branch_is_found(self):
         self.install()

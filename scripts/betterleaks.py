@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tarfile
@@ -121,18 +122,40 @@ def copy_history(repo: Path, scratch: Path, target: Path) -> int:
     return int(git(target, scratch, "rev-list", "--all", "--count"))
 
 
-def inspect(binary: Path, scratch: Path, *command: str) -> list[dict]:
+def unread_inputs(stderr: bytes) -> list:
+    """Return inputs the scanner skipped; None marks one it did not name.
+
+    The pinned scanner exits 0 after skipping an unreadable file or damaged
+    archive. Its warnings are the only sign, apart from the findings summary.
+    """
+    unread = []
+    for line in stderr.splitlines():
+        if re.fullmatch(rb"\S+ WRN leaks found: \d+", line):
+            continue
+        if not re.match(rb"\S+ WRN ", line):
+            raise ScanError("The scanner reported an error. This is not a pass.")
+        match = re.search(rb' path=("(?:[^"\\]|\\.)*"|[^\s"]+)$', line)
+        try:
+            path = match[1].decode() if match else None
+            unread.append(json.loads(path) if path and path.startswith('"') else path)
+        except ValueError:
+            unread.append(None)
+    return unread
+
+
+def inspect(binary: Path, scratch: Path, *command: str) -> tuple[list[dict], list]:
     result = run([str(binary), *command, "--config", str(scratch / "config.toml"),
                   "--gitleaks-ignore-path", str(scratch / "empty.ignore"), "--ignore-gitleaks-allow",
                   "--validation=false", "--redact=100", "--max-decode-depth=5", "--max-archive-depth=8",
                   "--max-target-megabytes=0", "--report-format=template",
                   "--report-template", str(scratch / "report.tmpl"), "--report-path=-",
-                  f"--exit-code={LEAKS}", "--no-banner", "--no-color", "--log-level=error"],
+                  f"--exit-code={LEAKS}", "--no-banner", "--no-color", "--log-level=warn"],
                  scratch, allowed=(0, LEAKS))
+    unread = unread_inputs(result.stderr)
     findings = [json.loads(line) for line in result.stdout.splitlines()]
-    if result.stderr or bool(findings) != (result.returncode == LEAKS):
+    if bool(findings) != (result.returncode == LEAKS):
         raise ScanError("The scanner gave an inconsistent report. This is not a pass.")
-    return findings
+    return findings, unread
 
 
 def scan(repo: Path) -> int:
@@ -145,14 +168,20 @@ def scan(repo: Path) -> int:
         # Scan below a parent so a tracked ignore or config file is only content.
         files = copy_tracked(repo, scratch, scratch / "input/files")
         commits = copy_history(repo, scratch, scratch / "history")
-        findings = inspect(binary, scratch, "dir", "input")
-        findings += inspect(binary, scratch, "git", str(scratch / "history"),
-                            "--log-opts=--all --full-history --root -m --text --no-renames "
-                            "--no-ext-diff --no-textconv --no-color")
+        findings, unread = inspect(binary, scratch, "dir", "input")
+        past, skipped = inspect(binary, scratch, "git", str(scratch / "history"),
+                                "--log-opts=--all --full-history --root -m --text --no-renames "
+                                "--no-ext-diff --no-textconv --no-color")
+        findings += past
+        unread += skipped
     for finding in findings:
         finding["file"] = finding["file"].removeprefix("input/files/")
         print(json.dumps(finding))
     print(f"BetterLeaks: {len(findings)} findings in {files} tracked files and {commits} commits.")
+    if unread:
+        names = sorted({json.dumps(name.removeprefix("input/files/")) for name in unread if name})
+        raise ScanError(f"The scanner could not read {len(unread)} inputs. This is not a pass."
+                        + (" Paths: " + ", ".join(names[:20]) if names else ""))
     return 1 if findings else 0
 
 

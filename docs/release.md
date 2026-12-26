@@ -73,9 +73,11 @@ Findings name a file, line, rule and commit, never the value. The publisher runs
 same scan in dry runs and before publishing, and stops on a finding, a missing
 scanner or an incomplete scan.
 
-Investigate each finding. Revoke and remove a real secret. For a false positive, add
-the exact value in the exact file to `scripts/betterleaks/config.toml`. Never allow a
-whole file or rule. A clean scan can't prove that no secret exists.
+Investigate each finding. Revoke and remove a real secret. For a false positive,
+add the exact value in the exact file to `scripts/betterleaks/config.toml`.
+Never allow a whole file or rule. A clean scan can't prove that no secret
+exists. History scans read archives as raw bytes and do not open them, so a
+secret inside an archive that was later deleted is not found.
 
 ## What the app updater expects
 
