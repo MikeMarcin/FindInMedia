@@ -23,6 +23,12 @@ if(APPLE)
     set_target_properties(findinmedia PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
     install(DIRECTORY "${PROJECT_SOURCE_DIR}/third_party/notices/"
         DESTINATION "FindInMedia.app/Contents/Resources/notices")
+elseif(WIN32)
+    enable_language(RC)
+    set(brand_dir "${PROJECT_SOURCE_DIR}/resources/brand")
+    target_sources(findinmedia PRIVATE "${brand_dir}/FindInMedia.rc")
+    target_include_directories(findinmedia PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${brand_dir}>")
+    set_source_files_properties("${brand_dir}/FindInMedia.rc" PROPERTIES OBJECT_DEPENDS "${brand_dir}/FindInMedia.ico")
 endif()
 qt_add_resources(findinmedia brand PREFIX "/brand" BASE "${PROJECT_SOURCE_DIR}/resources/brand"
     FILES "${PROJECT_SOURCE_DIR}/resources/brand/FindInMedia.png")
