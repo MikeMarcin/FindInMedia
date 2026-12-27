@@ -1,0 +1,10 @@
+{
+  "schema": "implement-rfc.reservation.v1",
+  "ids": [
+    "FIM-0057"
+  ],
+  "reserve_for": "icon-design",
+  "purpose": "",
+  "created": "2026-12-27T04:42:40.213907+00:00",
+  "base": "75658829cce98a127795a721adb93f0f0f5df1f6"
+}
