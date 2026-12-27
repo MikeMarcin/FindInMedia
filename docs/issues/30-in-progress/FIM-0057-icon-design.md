@@ -2,7 +2,7 @@
 schema: "implement-rfc.card.v1"
 id: "FIM-0057"
 title: "Use an editable waveform SVG for application icons"
-status: "Ready"
+status: "In Progress"
 rfcs: []
 depends_on: []
 metadata: {"criterion_coverage":["AC01","AC02"]}
