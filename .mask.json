@@ -32,10 +32,6 @@
             "source": "agentskills"
           },
           {
-            "id": "remote-station",
-            "source": "agentskills"
-          },
-          {
             "id": "agent-docs",
             "source": "agentskills"
           },
@@ -60,7 +56,6 @@
       "agentskills/grill-me",
       "agentskills/grill-rfc",
       "agentskills/implement-rfc",
-      "agentskills/remote-station",
       "agentskills/secret-scan"
     ]
   },
@@ -140,13 +135,6 @@
     },
     {
       "id": "improve",
-      "introduced_by": [
-        "bundle:agentskills/spec-toolkit"
-      ],
-      "source": "agentskills"
-    },
-    {
-      "id": "remote-station",
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
       ],
