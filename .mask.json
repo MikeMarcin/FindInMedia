@@ -8,6 +8,10 @@
             "source": "agentskills"
           },
           {
+            "id": "implement-issue",
+            "source": "agentskills"
+          },
+          {
             "id": "author-rfc",
             "source": "agentskills"
           },
@@ -17,6 +21,10 @@
           },
           {
             "id": "grill-me",
+            "source": "agentskills"
+          },
+          {
+            "id": "design-spec",
             "source": "agentskills"
           },
           {
@@ -44,8 +52,8 @@
             "source": "agentskills"
           }
         ],
-        "commit": "20be402bdd7220ff0a16b6f967d92909215f3e4b",
-        "definition_digest": "sha256:20756b7c0d63d678b65467d9822e214503af1b1ad1c093d6405a8ad42ab2b169",
+        "commit": "3f258dee4dba9bd85fd17bbea14bb3242b537a91",
+        "definition_digest": "sha256:e8e209aab2c3fdd9313a22b05608350fbab14012c8d1294f39f938b14f76f1eb",
         "repository": "https://github.com/MikeMarcin/AgentSkills.git"
       }
     },
@@ -106,6 +114,13 @@
       "source": "agentskills"
     },
     {
+      "id": "design-spec",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
       "id": "grill-me",
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
@@ -114,6 +129,13 @@
     },
     {
       "id": "grill-rfc",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
+      "id": "implement-issue",
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
       ],
