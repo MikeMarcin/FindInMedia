@@ -54,10 +54,14 @@
           {
             "id": "cpp-contracts",
             "source": "agentskills"
+          },
+          {
+            "id": "formal-verification",
+            "source": "agentskills"
           }
         ],
-        "commit": "ce5f0c81b3e0f85dfca5b174fbf4d4bb3b12d115",
-        "definition_digest": "sha256:202667abfdb99b0f3bef3ecb3206683014c5e56f9879d2d84cbae79f1944d220",
+        "commit": "f5ee38f38b4a388ecafb04c6e812f6a9fc77070a",
+        "definition_digest": "sha256:c7ac5883b4cde94397bee48cf05ebab508369e1051c9d7e30a56b9607ce78304",
         "repository": "https://github.com/MikeMarcin/AgentSkills.git"
       }
     },
@@ -126,6 +130,13 @@
     },
     {
       "id": "design-spec",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
+      "source": "agentskills"
+    },
+    {
+      "id": "formal-verification",
       "introduced_by": [
         "bundle:agentskills/spec-toolkit"
       ],
