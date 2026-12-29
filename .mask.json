@@ -50,10 +50,14 @@
           {
             "id": "improve",
             "source": "agentskills"
+          },
+          {
+            "id": "cpp-contracts",
+            "source": "agentskills"
           }
         ],
-        "commit": "3f258dee4dba9bd85fd17bbea14bb3242b537a91",
-        "definition_digest": "sha256:e8e209aab2c3fdd9313a22b05608350fbab14012c8d1294f39f938b14f76f1eb",
+        "commit": "ce5f0c81b3e0f85dfca5b174fbf4d4bb3b12d115",
+        "definition_digest": "sha256:202667abfdb99b0f3bef3ecb3206683014c5e56f9879d2d84cbae79f1944d220",
         "repository": "https://github.com/MikeMarcin/AgentSkills.git"
       }
     },
@@ -111,6 +115,13 @@
     },
     {
       "id": "cpp-architecture-rules",
+      "source": "agentskills"
+    },
+    {
+      "id": "cpp-contracts",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
       "source": "agentskills"
     },
     {
