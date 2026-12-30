@@ -14,12 +14,12 @@
       "source": "agentskills"
     },
     {
-      "commit": "20be402bdd7220ff0a16b6f967d92909215f3e4b",
+      "commit": "70207ec137b98ed0e0a270960d128804af363546",
       "git_object_format": "sha1",
       "id": "attended-review",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/attended-review",
-      "payload_digest": "sha256:9bf5027a68aad7912161a62817736e7f053e1797d4af32ceeb21fc3a5fc2e964",
+      "payload_digest": "sha256:4bb53b20c0928092f996b2db46c51dc453c6de5b79fb1ba641ab2083b23659be",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
@@ -92,12 +92,12 @@
       "source": "agentskills"
     },
     {
-      "commit": "ce5f0c81b3e0f85dfca5b174fbf4d4bb3b12d115",
+      "commit": "70207ec137b98ed0e0a270960d128804af363546",
       "git_object_format": "sha1",
       "id": "cpp-contracts",
       "metadata_digest": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
       "path": "skills/cpp-contracts",
-      "payload_digest": "sha256:c41a426677d18edbb628d1a62aec773a64b5d66cba3309e58f2350e2f4d4ca10",
+      "payload_digest": "sha256:d3c1e5602b71b7e339d8c7c659c39d922519cebb83a65a7e98366da53a541253",
       "repository": "https://github.com/MikeMarcin/AgentSkills.git",
       "selector": {
         "ref": "refs/heads/main"
