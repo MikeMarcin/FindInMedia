@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "8579bf071279a4c626a0eb93b7a6f05f2df108645db943badc389fa3106cd600",
+  "contract_sha256": "b26abd738d016c27ab309fea96dd11b74673129b3eaa27fab72cca75da7a27d5",
   "coordinate": "agentskills/implement-rfc",
   "input_paths": {
     "execution-selection": ".mask/generated/implement-rfc/execution-selection.json",
@@ -12,7 +12,7 @@
     "project-rules": "46aa72c3b018a5680e3e6d2615b8e6489be8d014048bf9b8608f81f776752d1e"
   },
   "parameters_sha256": "af5c532cc1f9691784b11a327bce2bbca2923eabfab1d9cc6db2fb4919cc170c",
-  "role_inputs_sha256": "f524c5b15f4fe1c33636f4694a923944cf8314e67fdc39ee9337924972ec0737",
+  "role_inputs_sha256": "319a397182320a7a85c168dcb89c8a4a9f7671286403a18acd93171905781b8b",
   "roles": [
     {
       "agent": "claude",
@@ -22,7 +22,7 @@
     {
       "agent": "claude",
       "name": "sdd-integrator",
-      "sha256": "88e4642ad5a6d56626936bdcd7e0243935c8d284e8c4366fb9cd757068bbf0c1"
+      "sha256": "9b946a02f8e38bb6b6852fe855158f92fe6970a6519a53dc51d839bda6b2fe7a"
     },
     {
       "agent": "claude",
@@ -67,7 +67,7 @@
     {
       "agent": "codex",
       "name": "sdd-integrator",
-      "sha256": "6cf7a4fa0ef505762e15dfd9a1debfba5c57933778eda54aaf70ecb28d681537"
+      "sha256": "6bf03b940dae8b96edebec99d70e520df97cd9dea265554614df623cefa1e32c"
     },
     {
       "agent": "codex",
@@ -112,7 +112,7 @@
     {
       "agent": "gemini",
       "name": "sdd-integrator",
-      "sha256": "296d672505e9535e33f4201e70407c7c7590bb36e1821c55fbfc42aa01162db9"
+      "sha256": "678c93013e1bcb7e612214046d3169751a367bb9c88c171eff26a6a95f5aaa44"
     },
     {
       "agent": "gemini",
