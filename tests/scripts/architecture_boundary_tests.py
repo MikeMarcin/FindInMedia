@@ -39,7 +39,7 @@ CLEAN = {
     "src/app/CMakeLists.txt": "target_link_libraries(findinmedia PRIVATE fim_presentation fim_library)\n",
     "src/adapters/chess_vision/CMakeLists.txt": "target_link_libraries(fim_chess_vision PUBLIC fim_core PRIVATE fim_onnxruntime)\n",
     "src/adapters/chess_vision/src/onnx_square_classifier.cpp": (
-        "#include <onnxruntime_cxx_api.h>\nvoid load() { Ort::SessionOptions options; Ort::Env env; }\n"
+        '#include <onnxruntime_cxx_api.h>\nvoid load() { setenv("ORT_DISABLE_TELEMETRY", "1", 1); Ort::SessionOptions options; Ort::Env env; }\n'
     ),
     "src/adapters/qt/src/window.cpp": '#include "fim/host.hpp"\n#include <QFileDialog>\nvoid show() {}\n',
     "src/adapters/sqlite/src/library.cpp": "#include <sqlite3.h>\nvoid open(sqlite3 **db) { sqlite3_open(\"x\", db); }\n",
@@ -150,6 +150,28 @@ class ArchitectureContract(BoundaryContract):
              "target_link_libraries(fim_chess_vision PUBLIC fim_core PRIVATE fim_onnxruntime opencv_dnn)\n"},
             "cmake.link-ownership",
         )
+
+    def test_onnxruntime_starts_quiet(self):
+        vision = "src/adapters/chess_vision/src/onnx_square_classifier.cpp"
+        quiet = 'setenv("ORT_DISABLE_TELEMETRY", "1", 1); '
+        for text in (
+            "void g() { Ort::Env env; }\n",
+            "// " + quiet + "\nvoid g() { Ort::Env env; }\n",
+            "void g() { Ort::Env env; " + quiet + "}\n",
+            'void g() { setenv("ORT_DISABLE_TELEMETRY", "0", 1); Ort::Env env; }\n',
+            'void g() { log("setenv(ORT_DISABLE_TELEMETRY, 1)"); Ort::Env env; }\n',
+            "void g() { api->CreateEnv(level, name, &env); }\n",
+            'const char* a = R"x(' + quiet + ')x";\nvoid g() { Ort::Env env; }\n',
+        ):
+            with self.subTest(text=text):
+                self.assert_fires({vision: text}, "ml.quiet-start")
+        for text in (
+            'void g() { _putenv_s("ORT_DISABLE_TELEMETRY", "1"); Ort::Env env; }\n',
+            "void g(Ort::Env& aEnv);\n",
+            '// Ort::Env env;\nconst char* a = "Ort::Env env; CreateEnv";\nvoid g() { Ort::SessionOptions options; }\n',
+        ):
+            with self.subTest(text=text):
+                self.assert_quiet({vision: text})
 
     def test_dependency_pins(self):
         deps = "cmake/Dependencies.cmake"

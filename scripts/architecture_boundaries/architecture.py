@@ -12,13 +12,14 @@
 - First-party C++ formats strings with ``fmt``, not string streams.
 - CMake link ownership follows the layer graph.
 - ML inference (ONNX Runtime, OpenCV) stays in ``src/adapters/chess_vision``.
+- ONNX Runtime starts only after its usage reporting is turned off.
 """
 
 from __future__ import annotations
 
 import re
 
-from cpp_architecture_rules import cmake_text
+from cpp_architecture_rules import cmake_text, lexer
 from cpp_architecture_rules.engine import RuleSet
 from cpp_architecture_rules.rules import EffectOwner, Forbid, Procedure
 
@@ -57,6 +58,8 @@ STRING_STREAM = r"\b(?:std::)?o?stringstream\b"
 ML_HEADER = r"(?m)^[ \t]*#[ \t]*include[ \t]*[<\"](?:onnxruntime|opencv2?/|onnx/)"
 ML_API = r"\bOrt::\w+|\bOrt(?:Api|Session|Env)\w*\b|\bcv::(?:dnn|Mat|imread|resize)\b"
 ML_LINK = re.compile(r"onnxruntime|opencv|OpenCV", re.IGNORECASE)
+ML_START = re.compile(r"\bOrt[ \t]*::[ \t]*Env\b(?![ \t]*[&*])|\bCreateEnv\w*")
+ML_QUIET = re.compile(r'\b(?:setenv|_putenv_s)[ \t]*\([ \t]*"ORT_DISABLE_TELEMETRY"[ \t]*,[ \t]*"1"')
 
 # Allowed link items per (file, target). Visibility keywords are always allowed.
 LINKS = {
@@ -105,6 +108,24 @@ def ml_links_stay_in_vision(context, rule):
             for argument in invocation.arguments[1:]:
                 if ML_LINK.search(argument) and not (path == VISION_CMAKE and target == "fim_chess_vision"):
                     yield f"{path}: {target} links {argument}; only fim_chess_vision may link an ML runtime"
+
+
+def onnxruntime_starts_quiet(context, rule):
+    """A file that starts ONNX Runtime turns off its usage reporting first."""
+    for path in context.scope(FIRST_PARTY):
+        text = context.read_view(path, "raw") or ""
+        if "Ort" not in text and "CreateEnv" not in text:
+            continue
+        # Blank comments and literals in place, so positions still match the text.
+        code = "".join(
+            text[part.start : part.end] if part.kind == lexer.CODE else " " * (part.end - part.start)
+            for part in lexer.lex(text)
+        )
+        start = ML_START.search(code)
+        if start is None:
+            continue
+        if not any(code[quiet.start()] != " " for quiet in ML_QUIET.finditer(text, 0, start.start())):
+            yield f"{path} starts ONNX Runtime without setting ORT_DISABLE_TELEMETRY to 1 first"
 
 
 def links_follow_layers(context, rule):
@@ -242,6 +263,11 @@ def build() -> RuleSet:
                 view="bare",
                 pattern=ML_API,
                 message="ML runtime API used outside src/adapters/chess_vision in {path}: {match}",
+            ),
+            Procedure(
+                id="ml.quiet-start",
+                function=onnxruntime_starts_quiet,
+                needs=(),
             ),
             Procedure(
                 id="cmake.ml-link",

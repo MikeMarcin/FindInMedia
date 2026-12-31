@@ -13,6 +13,7 @@
   `src/adapters/sqlite`; `QProcess` only in the named host process owners; no
   POSIX process launch or network stack; code signatures and the exchange of
   the installed app only in `src/adapters/update`; no string streams in first-party C++;
+  ONNX Runtime usage reporting is turned off before the runtime starts;
   CPM packages and downloads carry SHA-256 pins; CMake link ownership per
   layer target).
 - Rules are native, not a port: there was no earlier gate to stay equal to

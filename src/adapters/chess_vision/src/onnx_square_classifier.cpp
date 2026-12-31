@@ -3,12 +3,27 @@
 #include <onnxruntime_cxx_api.h>
 
 #include <array>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
 namespace fim::chess::vision {
 	namespace {
 		constexpr std::array<std::int64_t, 4> input_shape{ 64, 3, square_input, square_input };
+
+		/// Turns off ONNX Runtime's usage reports to Microsoft, which official builds send by default.
+		/// The runtime reads the setting once, so this must run before the first environment exists.
+		void disable_usage_reporting()
+		{
+#ifdef _WIN32
+			static const bool disabled = _putenv_s("ORT_DISABLE_TELEMETRY", "1") == 0;
+#else
+			static const bool disabled = ::setenv("ORT_DISABLE_TELEMETRY", "1", 1) == 0;
+#endif
+			if (!disabled) {
+				throw std::runtime_error("cannot turn off ONNX Runtime usage reporting");
+			}
+		}
 	}
 
 	struct onnx_square_classifier::impl
@@ -21,8 +36,9 @@ namespace fim::chess::vision {
 	};
 
 	onnx_square_classifier::onnx_square_classifier(const std::filesystem::path& aModel)
-		: Impl(std::make_unique<impl>())
 	{
+		disable_usage_reporting();
+		Impl = std::make_unique<impl>();
 		try {
 			Ort::SessionOptions options;
 			options.SetIntraOpNumThreads(1);
