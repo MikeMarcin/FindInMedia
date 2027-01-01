@@ -4,6 +4,10 @@
       "agentskills/spec-toolkit": {
         "bindings": [
           {
+            "id": "spec-toolkit-core",
+            "source": "agentskills"
+          },
+          {
             "id": "author-issue",
             "source": "agentskills"
           },
@@ -60,8 +64,8 @@
             "source": "agentskills"
           }
         ],
-        "commit": "c847b47b5c0f340a86fb12fa5bf079a3270a14a6",
-        "definition_digest": "sha256:c7ac5883b4cde94397bee48cf05ebab508369e1051c9d7e30a56b9607ce78304",
+        "commit": "347e1194639a60afb2bbbd93568185be1800e875",
+        "definition_digest": "sha256:52cf8e20ae3731ba3b143f0343d01127e777f773575722d99715afb68d71d401",
         "repository": "https://github.com/MikeMarcin/AgentSkills.git"
       }
     },
@@ -186,6 +190,13 @@
     },
     {
       "id": "secret-scan",
+      "source": "agentskills"
+    },
+    {
+      "id": "spec-toolkit-core",
+      "introduced_by": [
+        "bundle:agentskills/spec-toolkit"
+      ],
       "source": "agentskills"
     }
   ],

@@ -11,7 +11,7 @@
     "path": "docs/issues/NEXT_ID"
   },
   "reservations_dir": "docs/issues/_reservations",
-  "allocate_id_command": "python3 .agents/skills/implement-rfc/scripts/issue_board.py --repo-root . allocate",
+  "allocate_id_command": "python3 .agents/skills/spec-toolkit-core/scripts/issue_board.py --repo-root . allocate",
   "lanes": {
     "inbox": "00-inbox",
     "backlog": "10-backlog",
@@ -32,7 +32,7 @@
   },
   "terminal_rfc_status": "Auto-Verified",
   "structure_gate": [
-    "python3 .agents/skills/implement-rfc/scripts/audit_board.py --repo-root ."
+    "python3 .agents/skills/spec-toolkit-core/scripts/audit_board.py --repo-root ."
   ],
   "attended_review_skill": null,
   "station_registry_doc": "docs/developer-guide/remote-stations.md",
