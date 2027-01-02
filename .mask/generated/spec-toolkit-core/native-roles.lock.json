@@ -12,7 +12,7 @@
     "project-rules": "46aa72c3b018a5680e3e6d2615b8e6489be8d014048bf9b8608f81f776752d1e"
   },
   "parameters_sha256": "af5c532cc1f9691784b11a327bce2bbca2923eabfab1d9cc6db2fb4919cc170c",
-  "role_inputs_sha256": "b5b60ca7f43bf27376f8f73a3e29465a40fd9ef6a8c8da2ac65f57e0a400a471",
+  "role_inputs_sha256": "b969eb2fa34bdf06ba863626c3aa870f4601c914203a5664aa3123d5381f70bd",
   "roles": [
     {
       "agent": "claude",
